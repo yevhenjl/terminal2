@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseRecording, type Recording } from "./recording";
 import { replayRest, type ReplayedRest } from "./rest-replay";
@@ -25,6 +25,38 @@ export function loadRecording(): Recording {
   return recording;
 }
 
+/**
+ * The Bybit full order book recordings (`fixtures/bybit/book-*.jsonl`, `bun run fixtures:record-bybit-book`), kept
+ * apart from the main recording: their REST snapshot and `orderbook.full.*` deltas only make sense together.
+ */
+export function loadBookRecordings(): Recording[] {
+  const dir = resolve(process.env.FIXTURES_BOOK_DIR ?? "fixtures/bybit");
+  const key = `books:${dir}`;
+  let all = booksCache.get(key);
+  if (!all) {
+    all = existsSync(dir)
+      ? readdirSync(dir).filter((f) => /^book-.+\.jsonl$/.test(f)).sort()
+        .map((f) => parseRecording(readFileSync(resolve(dir, f), "utf8")))
+      : [];
+    booksCache.set(key, all);
+  }
+  return all;
+}
+
+const booksCache = new Map<string, Recording[]>();
+
+/** The recording that holds `stream`: the main one first, then the book recordings; null when none does. */
+export function recordingWithStream(stream: string): Recording | null {
+  for (const recording of [loadRecording(), ...loadBookRecordings()]) {
+    if (recording.ws.some((e) => e.stream === stream)) return recording;
+  }
+  return null;
+}
+
 export function fixtureRest(path: string, params: Record<string, string>): ReplayedRest | null {
-  return replayRest(loadRecording(), path, params);
+  for (const recording of [loadRecording(), ...loadBookRecordings()]) {
+    const hit = replayRest(recording, path, params);
+    if (hit) return hit;
+  }
+  return null;
 }

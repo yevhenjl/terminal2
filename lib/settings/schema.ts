@@ -37,6 +37,8 @@ export const settingsSchema = {
   riskUsdt: finite.positive(),
   bookSource: z.enum(["bybit", "binance", "sum"]),
   rpi: z.boolean(),
+  bookShow: z.boolean(),
+  bookScale: z.enum(["linear", "sqrt", "log"]),
   directionMode: z.enum(["momentum", "meanReversion", "auto"]),
   reversalPlan: z.boolean(),
   impulseMode: z.enum(["move", "volatility"]),
@@ -66,6 +68,8 @@ export function defaultSettings(): Settings {
     riskUsdt: DEFAULTS.risk.usdt,
     bookSource: DEFAULTS.book.source,
     rpi: false,
+    bookShow: true, // PRD §6: the strip is part of the main chart; `B` hides it
+    bookScale: DEFAULTS.book.strip.scale,
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: false,
     impulseMode: DEFAULTS.screener.impulse.mode,

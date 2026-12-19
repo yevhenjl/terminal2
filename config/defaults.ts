@@ -123,6 +123,24 @@ export const DEFAULTS = {
     minNonzeroBins: 20,
     // `sum` when the symbol is on both exchanges, otherwise the one it is on
     source: "sum" as BookSource,
+    // The strip right of the candles (PRD §6 «Отрисовка»): 140–180 px wide, a bin ≈ 4 px high, redrawn ≤ 5 times a second
+    strip: {
+      widthPx: 160,
+      binPx: 4,
+      redrawMs: 200,
+      scale: "sqrt" as Settings["bookScale"],
+      colors: { bid: "#26a69a", ask: "#ef5350", coverage: "#9aa0a6" },
+      alpha: 0.5,
+      coverageDash: [4, 4] as readonly number[],
+    },
+    // Bybit `orderbook.full` sync (PRD §2): a snapshot older than the stream is asked again after this pause; a book
+    // that is not live this long after its last snapshot request starts over (the PRD's «пересобирается за 2 с»)
+    bybit: {
+      snapshotRetryMs: 300,
+      resyncSec: 2,
+      // Mapping or snapshot failed (Bybit down): try again after this
+      retrySec: 5,
+    },
   },
 
   fib: {

@@ -1206,6 +1206,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] }; // 5: V — обе линии; полосы σ; якоря Alt+Shift+клик, один на символ
   riskUsdt: number; bookSource: BookSource; rpi: boolean;
+  bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log'; // 6: B — полоса стакана; ширина полосы: линейная / корень / логарифм
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
   impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
   cvdAnchor: 'firstVisible' | 'utcDay'; } // 8: начало CVD — первая видимая свеча или 00:00 UTC

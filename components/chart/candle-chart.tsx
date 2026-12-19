@@ -34,6 +34,9 @@ import { FibPrimitive } from "@/lib/fib/fib-primitive";
 import { buildFibGrid, roundToTick } from "@/lib/fib/levels";
 import { buildVwapModel, hasMinuteGap, type VwapAnchorState } from "@/lib/chart/vwap-model";
 import { VwapOverlay } from "@/lib/chart/vwap-overlay";
+import { BookClient } from "@/lib/book/book-client";
+import { BookStripPrimitive } from "@/lib/book/book-primitive";
+import type { BookScale } from "@/lib/book/bins";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, Settings, Side, TF } from "@/lib/types";
@@ -61,6 +64,8 @@ export interface CandleChartProps {
   fib?: FibSettings;
   /** Session and anchored VWAP (PRD §5); no lines when absent. */
   vwap?: VwapSettings;
+  /** The order book strip (PRD §6, key `B`); no strip when absent. */
+  book?: { show: boolean; scale: BookScale };
 }
 
 export interface VwapSettings {
@@ -96,7 +101,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -106,6 +111,7 @@ export function CandleChart({
   const formingRef = useRef<Candle | null>(null);
   const panesRef = useRef<ChartPanes | null>(null);
   const fibRef = useRef<FibPrimitive | null>(null);
+  const bookRef = useRef<BookStripPrimitive | null>(null);
   // tickSize of the shown symbol (decimal string), null until it is loaded
   const tickSizeRef = useRef<{ symbol: string; tickSize: string } | null>(null);
   const rebuildFibRef = useRef<() => void>(() => {});
@@ -199,9 +205,13 @@ export function CandleChart({
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
+    const bookPrimitive = new BookStripPrimitive();
+    seriesRef.current.attachPrimitive(bookPrimitive);
+    bookRef.current = bookPrimitive;
     return () => {
       chart.remove();
       fibRef.current = null;
+      bookRef.current = null;
       vwapRef.current = null;
       chartRef.current = null;
       panesRef.current = null;
@@ -560,6 +570,69 @@ export function CandleChart({
     chart.subscribeClick(onClick);
     return () => chart.unsubscribeClick(onClick);
   }, []);
+
+  // Order book strip (PRD §6): the Bybit book lives in a Web Worker, which is asked for the bins of the visible price
+  // range at most every `book.strip.redrawMs`; the socket is closed while the strip is hidden
+  const bookShow = book?.show ?? false;
+  const bookScale = book?.scale ?? DEFAULTS.book.strip.scale;
+  const [bookClient, setBookClient] = useState<BookClient | null>(null);
+  useEffect(() => {
+    const client = new BookClient();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the worker exists only in the browser, after mount
+    setBookClient(client);
+    return () => client.dispose();
+  }, []);
+  useEffect(() => {
+    bookRef.current?.setScale(bookScale);
+  }, [bookScale]);
+  useEffect(() => {
+    const primitive = bookRef.current;
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const container = containerRef.current;
+    if (!primitive || !chart || !series || !container || !bookClient) return;
+    primitive.setShown(bookShow);
+    container.dataset.book = bookShow ? "on" : "off";
+    primitive.setFrame(null);
+    primitive.setStatus("loading");
+    if (!bookShow) {
+      bookClient.close();
+      container.dataset.bookStatus = "";
+      container.dataset.bookBins = "";
+      return;
+    }
+    bookClient.onStatus((s, status) => {
+      if (s !== symbol) return;
+      primitive.setStatus(status);
+      container.dataset.bookStatus = status;
+    });
+    bookClient.onFrame((frame) => {
+      if (frame.symbol !== symbol) return;
+      primitive.setFrame(frame);
+      // Read by the e2e tests: the strip itself is drawn on the canvas
+      container.dataset.bookStatus = frame.status;
+      container.dataset.bookStep = String(frame.step);
+      container.dataset.bookBins = frame.bins.map((b) => `${b.from}:${Math.round(b.bidUsdt)}:${Math.round(b.askUsdt)}`).join(" ");
+      container.dataset.bookCoverage = `${frame.coverage.bid ?? ""}:${frame.coverage.ask ?? ""}`;
+      container.dataset.bookTs = String(frame.ts);
+      container.dataset.bookFrameAt = String(Date.now());
+    });
+    bookClient.open(symbol);
+    const request = () => {
+      const height = chart.panes()[0]?.getHeight() ?? 0;
+      const top = series.coordinateToPrice(0);
+      const bottom = series.coordinateToPrice(height);
+      if (height <= 0 || top === null || bottom === null) return;
+      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
+      bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick });
+    };
+    const timer = setInterval(request, DEFAULTS.book.strip.redrawMs);
+    return () => {
+      clearInterval(timer);
+      bookClient.onFrame(() => {});
+      bookClient.onStatus(() => {});
+    };
+  }, [symbol, bookShow, bookClient]);
 
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
