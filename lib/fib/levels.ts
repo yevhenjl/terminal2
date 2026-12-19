@@ -3,8 +3,10 @@
 import { atrWilder } from "@/lib/indicators/core";
 import { precisionFromTickSize } from "@/lib/chart/price-format";
 import type { Candle, Settings } from "@/lib/types";
+import { lastSwingLeg, type SwingLeg, type SwingLegRule } from "./zigzag";
 
 export type FibOrientation = Settings["fibOrientation"];
+export type FibAnchorMode = Settings["fibAnchor"];
 
 export interface FibLevel {
   k: number;
@@ -96,6 +98,8 @@ export function inZone(price: number, a: number, b: number): boolean {
 
 export interface FibGridInput {
   orientation: FibOrientation;
+  /** «Свеча» or «Колено» (PRD §7, setting `fibAnchor`, key `Z`). */
+  anchorMode: FibAnchorMode;
   /** The forming candle instead of the last closed one (setting «Текущая (формирующаяся) свеча»). */
   forming: boolean;
   /** Open time (ms) of a candle picked by `Alt+click`, or null for the auto anchor. */
@@ -105,21 +109,46 @@ export interface FibGridInput {
   nowMs: number;
   ks: readonly number[];
   doji: DojiRule;
+  zigzag: SwingLegRule;
 }
 
 export interface FibGridModel {
+  /** The anchor candle: the candle itself, or point B of the Swing Leg. */
   index: number;
   candle: Candle;
   levels: FibLevel[];
-  anchor: "auto" | "fallback" | "manual";
+  /**
+   * How the anchor was chosen: the auto candle, the auto candle past a doji, `Alt+click`, the Swing Leg, or the
+   * auto candle because no Swing Leg was found in «Колено» mode.
+   */
+  anchor: "auto" | "fallback" | "manual" | "leg" | "noLeg";
+  /** The Swing Leg in «Колено» mode, indices into the candles. */
+  leg: SwingLeg | null;
 }
 
+/** Levels over a Swing Leg (PRD §7 item 3): the candle formulas with Low / High replaced by A / B. */
+export const legRange = (leg: SwingLeg): FibRange => ({
+  high: Math.max(leg.a.price, leg.b.price), low: Math.min(leg.a.price, leg.b.price), up: leg.up,
+});
+
 /**
- * The grid the chart shows (PRD §7): a manual anchor when that candle is loaded, otherwise the auto one (the last
- * closed or the forming candle) moved back past a doji. Null without candles.
+ * The grid the chart shows (PRD §7): a manual anchor when that candle is loaded; in «Колено» mode the last Swing Leg
+ * of the closed candles (the forming one never counts); otherwise the auto candle (the last closed or the forming
+ * one) moved back past a doji, which «Колено» mode also falls back to while no leg is found. Null without candles.
  */
 export function buildFibGrid(candles: readonly Candle[], input: FibGridInput): FibGridModel | null {
   const manual = input.manualT === null ? -1 : candles.findIndex((c) => c.t === input.manualT);
+  if (manual < 0 && input.anchorMode === "swingLeg") {
+    const lastClosed = autoAnchorIndex(candles, input.tfMs, input.nowMs, false);
+    const leg = lastClosed < 0 ? null : lastSwingLeg(candles.slice(0, lastClosed + 1), input.zigzag);
+    if (leg) {
+      const candle = candles[leg.b.index];
+      return {
+        index: leg.b.index, candle, anchor: "leg", leg,
+        levels: fibLevels(legRange(leg), input.orientation, input.ks, input.tickSize),
+      };
+    }
+  }
   let index: number;
   let anchor: FibGridModel["anchor"];
   if (manual >= 0) {
@@ -128,9 +157,9 @@ export function buildFibGrid(candles: readonly Candle[], input: FibGridInput): F
   } else {
     const auto = adequateAnchor(candles, autoAnchorIndex(candles, input.tfMs, input.nowMs, input.forming), input.tickSize, input.doji);
     index = auto.index;
-    anchor = auto.fallback ? "fallback" : "auto";
+    anchor = input.anchorMode === "swingLeg" ? "noLeg" : auto.fallback ? "fallback" : "auto";
   }
   if (index < 0) return null;
   const candle = candles[index];
-  return { index, candle, anchor, levels: fibLevels(candleRange(candle), input.orientation, input.ks, input.tickSize) };
+  return { index, candle, anchor, leg: null, levels: fibLevels(candleRange(candle), input.orientation, input.ks, input.tickSize) };
 }

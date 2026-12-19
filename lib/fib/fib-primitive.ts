@@ -12,6 +12,7 @@ const EMPHASIZED: readonly number[] = DEFAULTS.fib.zones.emphasized;
 const { accent: ACCENT, level: LEVEL_COLOR } = DEFAULTS.fib.colors;
 const FLASH_BLINK_MS = DEFAULTS.fib.blinkMs;
 const ALPHA = DEFAULTS.fib.alpha;
+const LEG_DASH = [...DEFAULTS.fib.legDash];
 // Height a label takes above or below its line; a dim label that would cross a zone label is left out
 const LABEL_PX = 14;
 
@@ -24,8 +25,10 @@ export interface FibGrid {
   high: number;
   /** Every level of `DEFAULTS.fib.levels`; drawing filters them by `visible`. */
   levels: FibLevel[];
-  /** How the anchor was chosen: auto, auto past a doji, or by `Alt+click`. */
-  anchor: "auto" | "fallback" | "manual";
+  /** How the anchor was chosen: auto, auto past a doji, by `Alt+click`, the Swing Leg, or no Swing Leg found. */
+  anchor: "auto" | "fallback" | "manual" | "leg" | "noLeg";
+  /** The Swing Leg A → B (chart times in seconds), drawn dashed; null for a candle anchor. */
+  leg?: { aTime: number; aPrice: number; bTime: number; bPrice: number } | null;
 }
 
 /** Level labels: «1.414 — 102.83». */
@@ -33,7 +36,10 @@ export const levelLabel = (k: number, price: string): string => `${k} — ${pric
 
 /** Marker text above an anchor that is not the plain auto one. */
 export const anchorMarker = (anchor: FibGrid["anchor"]): string | null =>
-  anchor === "fallback" ? "Фибо: пред. свеча" : anchor === "manual" ? "Фибо: вручную" : null;
+  anchor === "fallback" ? "Фибо: пред. свеча"
+    : anchor === "manual" ? "Фибо: вручную"
+      : anchor === "noLeg" ? "Фибо: колено не найдено"
+        : null;
 
 /**
  * The Fib grid of PRD §7 as one series primitive: lines from the anchor candle to the right edge, the 1.414–1.618
@@ -70,6 +76,7 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
   /** Replaces the grid (a rebuild after a close, a new anchor, a new orientation), or removes it with null. */
   setGrid(grid: FibGrid | null): void {
     const same = grid && this.grid && grid.time === this.grid.time && grid.anchor === this.grid.anchor
+      && grid.leg?.aTime === this.grid.leg?.aTime
       && grid.levels.every((l, i) => this.grid?.levels[i]?.price === l.price);
     this.grid = grid;
     if (!same) {
@@ -185,6 +192,7 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
     // blinking: bright and dim halves of each FLASH_BLINK_MS period
     const bright = this.flashing() && Math.floor(this.now() / FLASH_BLINK_MS) % 2 === 0;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      if (grid.leg) this.drawLeg(ctx, grid.leg);
       const right = mediaSize.width;
       const left = Math.max(0, x0);
       if (left >= right) return;
@@ -247,5 +255,25 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
       }
       ctx.globalAlpha = 1;
     });
+  }
+
+  /** The Swing Leg A–B as a dashed accent line (PRD §7 item 4). */
+  private drawLeg(ctx: CanvasRenderingContext2D, leg: NonNullable<FibGrid["leg"]>): void {
+    const ts = this.params?.chart.timeScale();
+    const xa = ts?.timeToCoordinate(leg.aTime as Time) ?? null;
+    const xb = ts?.timeToCoordinate(leg.bTime as Time) ?? null;
+    const ya = this.y(leg.aPrice);
+    const yb = this.y(leg.bPrice);
+    if (xa === null || xb === null || ya === null || yb === null) return;
+    ctx.save();
+    ctx.globalAlpha = ALPHA.leg;
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(LEG_DASH);
+    ctx.beginPath();
+    ctx.moveTo(xa, ya);
+    ctx.lineTo(xb, yb);
+    ctx.stroke();
+    ctx.restore();
   }
 }

@@ -71,6 +71,21 @@ describe("FibPrimitive", () => {
     expect(primitive.flashing()).toBe(false);
   });
 
+  it("draws the Swing Leg dashed from A to B", () => {
+    const { primitive } = attach(() => 0);
+    primitive.setGrid({ ...grid(), anchor: "leg", leg: { aTime: 1, aPrice: 100, bTime: 2, bPrice: 102 } });
+    const calls: string[] = [];
+    const ctx = new Proxy({}, {
+      get: (_, key) => (key === "measureText" ? () => ({ width: 10 }) : (...args: unknown[]) => calls.push(`${String(key)}(${args.join(",")})`)),
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const renderer = primitive.paneViews()[0].renderer();
+    renderer?.draw({ useMediaCoordinateSpace: (f: (s: unknown) => void) => f({ context: ctx, mediaSize: { width: 500, height: 300 } }) } as never);
+    expect(calls).toContain(`setLineDash(${DEFAULTS.fib.legDash.join(",")})`);
+    expect(calls).toContain(`moveTo(10,${1000 - 100})`);
+    expect(calls).toContain(`lineTo(10,${1000 - 102})`);
+  });
+
   it("redraws only when the grid really changes", () => {
     const { primitive, requestUpdate } = attach(() => 0);
     primitive.setGrid(grid());
@@ -86,5 +101,7 @@ describe("FibPrimitive", () => {
     expect(anchorMarker("auto")).toBeNull();
     expect(anchorMarker("fallback")).toMatch(/пред/);
     expect(anchorMarker("manual")).toMatch(/вручную/);
+    expect(anchorMarker("leg")).toBeNull();
+    expect(anchorMarker("noLeg")).toMatch(/колено не найдено/);
   });
 });

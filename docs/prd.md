@@ -1228,6 +1228,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | book.imbalance.bandPct | 0.5% | 6, H13 |
 | fib.zones | 1.414–1.618 (подсветка), 1.0, 2.0, 2.618 | 7 |
 | fib.zigzag.atrMult | 1.5 | 7 |
+| fib.zigzag.atrPeriod | 14 | 7 |
+| fib.zigzag.minLegAtr | 2 | 7 |
 | screener.breakout.lookback | 20 свечей 15m | 10 |
 | screener.breakout.atrPeriod | 14 (Wilder) | 10 |
 | screener.breakout.nearAtr | 0.3 × ATR | 10 |

@@ -131,7 +131,7 @@ describe("buildFibGrid", () => {
   const forming = candle(20, 102, 103, 101, 102.5, false);
   const input = {
     orientation: "extension" as const, forming: false, manualT: null, tickSize: "0.1", tfMs: STEP, nowMs: 20 * STEP + 1,
-    ks: KS, doji: DEFAULTS.fib.doji,
+    ks: KS, doji: DEFAULTS.fib.doji, anchorMode: "candle" as const, zigzag: DEFAULTS.fib.zigzag,
   };
 
   it("stands on the last closed candle and rebuilds when the forming one closes", () => {
@@ -156,5 +156,32 @@ describe("buildFibGrid", () => {
 
   it("is null without candles", () => {
     expect(buildFibGrid([], input)).toBeNull();
+  });
+
+  describe("«Колено» mode", () => {
+    // rise 100 → 130 over candles 0..15, fall to 110 by 25, rise again to 125 by 35 (forming candle last)
+    const mid = (i: number) => (i <= 15 ? 100 + 2 * i : i <= 25 ? 130 - 2 * (i - 15) : 110 + 1.5 * (i - 25));
+    const legCandles = Array.from({ length: 36 }, (_, i) => candle(i, mid(i) - 0.2, mid(i) + 0.5, mid(i) - 0.5, mid(i) + 0.2, i < 35));
+    const legInput = { ...input, anchorMode: "swingLeg" as const, tickSize: "0.01", nowMs: 35 * STEP + 1 };
+
+    it("anchors on the last Swing Leg: A + (B − A)·k, grid from candle B", () => {
+      const grid = buildFibGrid(legCandles, legInput);
+      expect(grid).toMatchObject({ anchor: "leg", index: 25, leg: { a: { index: 15, price: 130.5 }, b: { index: 25, price: 109.5 }, up: false } });
+      const levels = byK(grid!.levels);
+      // A = 130.5, B = 109.5, B − A = −21
+      expect([levels[0], levels[1], levels[1.414], levels[1.618]]).toEqual([130.5, 109.5, 100.81, 96.52]);
+      const ret = byK(buildFibGrid(legCandles, { ...legInput, orientation: "retracement" })!.levels);
+      expect([ret[0], ret[1], ret[1.414], ret[1.618]]).toEqual([109.5, 130.5, 139.19, 143.48]);
+    });
+
+    it("ignores the forming candle, and a manual anchor still wins", () => {
+      const grid = buildFibGrid(legCandles, { ...legInput, forming: true });
+      expect(grid?.leg?.b.index).toBe(25);
+      expect(buildFibGrid(legCandles, { ...legInput, manualT: 3 * STEP })).toMatchObject({ index: 3, anchor: "manual", leg: null });
+    });
+
+    it("falls back to the candle, marked, while no leg is found", () => {
+      expect(buildFibGrid([...base, forming], { ...input, anchorMode: "swingLeg" })).toMatchObject({ index: 19, anchor: "noLeg", leg: null });
+    });
   });
 });
