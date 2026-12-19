@@ -6,8 +6,8 @@ PRD: §2 «Bybit V5» (orderbook.full, proxy), §6 «Данные», «Агре�
 
 **Blocked by:** 05 Full chart; 11 Bybit market-wide OI
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Bybit book on fixture matches the snapshot
-- [ ] Bin sum matches manual calculation from REST snapshot (< 1% diff)
-- [ ] ≥ 50 FPS with the strip on
+- [x] Bybit book on fixture matches the snapshot
+- [x] Bin sum matches manual calculation from REST snapshot (< 1% diff)
+- [x] ≥ 50 FPS with the strip on

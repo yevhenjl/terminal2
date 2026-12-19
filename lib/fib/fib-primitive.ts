@@ -86,6 +86,15 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
     }
   }
 
+  /** Labels move left by this many px, out of the way of the order book strip along the right edge (PRD §6). */
+  setLabelInset(px: number): void {
+    if (px === this.labelInset) return;
+    this.labelInset = px;
+    this.update();
+  }
+
+  private labelInset = 0;
+
   setVisibleLevels(ks: readonly number[]): void {
     this.visible = new Set(ks);
     this.update();
@@ -235,7 +244,7 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
         ctx.fillStyle = isZone ? ACCENT : LEVEL_COLOR;
         ctx.font = isZone ? "bold 12px sans-serif" : "10px sans-serif";
         ctx.textBaseline = below ? "top" : "bottom";
-        ctx.fillText(levelLabel(level.k, this.format(level.price)), right - 6, below ? y + 3 : y - 3);
+        ctx.fillText(levelLabel(level.k, this.format(level.price)), right - this.labelInset - 6, below ? y + 3 : y - 3);
       }
       const marker = anchorMarker(grid.anchor);
       const yHigh = this.y(grid.high);

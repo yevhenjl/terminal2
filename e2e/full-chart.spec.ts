@@ -84,10 +84,13 @@ test("the header shows funding normalised to 8 h with a timer to the next charge
 });
 
 test("scrolling left loads 500 older candles, without duplicates", async ({ page }) => {
-  const backend = await mockBackend(page, { initialBars: 200 });
+  // 300 bars: the default zoom starts at bar 150, clear of the 50-bar trigger. With 200 it started exactly on it, and
+  // the pane growing by a few px once the price axis took its final width (tickSize, the book strip's room) moved the
+  // first visible bar under 50 and loaded a page before any scroll
+  const backend = await mockBackend(page, { initialBars: 300 });
   await page.goto("/");
   await loaded(page, "BTCUSDT|5m");
-  await expect(chart(page)).toHaveAttribute("data-bars", "200");
+  await expect(chart(page)).toHaveAttribute("data-bars", "300");
   expect(backend.klinesRequests.filter((r) => r.endTime !== undefined)).toHaveLength(0);
 
   const box = await chart(page).boundingBox();
@@ -98,11 +101,11 @@ test("scrolling left loads 500 older candles, without duplicates", async ({ page
   await page.mouse.move(box.x + box.width - 100, y, { steps: 10 });
   await page.mouse.up();
 
-  await expect(chart(page)).toHaveAttribute("data-bars", "700");
+  await expect(chart(page)).toHaveAttribute("data-bars", "800");
   const olderPages = backend.klinesRequests.filter((r) => r.endTime !== undefined);
   expect(olderPages).toHaveLength(1);
   const older = olderPages[0];
-  const newest = makeCandles("5m", 200);
+  const newest = makeCandles("5m", 300);
   expect(older.limit).toBe(500);
   expect(older.endTime).toBe(newest[0].t - 1);
 });

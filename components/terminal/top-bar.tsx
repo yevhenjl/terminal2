@@ -40,9 +40,12 @@ export interface TopBarProps {
   /** Session and anchored VWAP shown (PRD §5); the button and `V` switch them. */
   vwapOn?: boolean;
   onToggleVwap?: () => void;
+  /** Order book strip shown (PRD §6); the button and `B` switch it. */
+  bookOn?: boolean;
+  onToggleBook?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -80,6 +83,15 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           data-testid="vwap-toggle"
         >
           VWAP
+        </button>
+      )}
+      {onToggleBook && (
+        <button
+          type="button" onClick={onToggleBook} aria-pressed={!!bookOn} title="Полоса стакана Bybit (B)"
+          className={`rounded-md border px-2 py-0.5 text-xs ${bookOn ? "border-[#26a69a] text-[#26a69a]" : "border-input text-muted-foreground hover:text-foreground"}`}
+          data-testid="book-toggle"
+        >
+          Стакан
         </button>
       )}
       {clockWarningMs !== null && (

@@ -19,3 +19,10 @@ describe("firstVisibleIndex (i₀ of CVD, PRD §8)", () => {
     expect(firstVisibleIndex({ from: 2 }, 0)).toBe(0);
   });
 });
+
+test("makes room right of the last candle for the book strip", () => {
+  // 150 bars + offset over 1000 px, 168 px kept free: offset = ceil(150·168 / 832) = 31
+  expect(defaultLogicalRange(1000, { reservePx: 168, paneWidthPx: 1000 })).toEqual({ from: 850, to: 1030 });
+  // a pane too narrow to spare it keeps the plain offset
+  expect(defaultLogicalRange(1000, { reservePx: 168, paneWidthPx: 300 })).toEqual({ from: 850, to: 1011 });
+});

@@ -71,6 +71,11 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         options={[["firstVisible", "Первая видимая свеча"], ["utcDay", "00:00 UTC"]]}
         onChange={(cvdAnchor) => onChange({ cvdAnchor })}
       />
+      <SelectField
+        label="Стакан: ширина полосы" value={settings.bookScale}
+        options={[["sqrt", "Корень (по умолчанию)"], ["linear", "Линейная"], ["log", "Логарифм"]]}
+        onChange={(bookScale) => onChange({ bookScale })}
+      />
       <CheckboxField
         label="VWAP сессии: полосы ±1σ, ±2σ, ±2,5σ" checked={settings.vwap.bands}
         onChange={(bands) => onChange({ vwap: { ...settings.vwap, bands } })}

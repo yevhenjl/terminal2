@@ -163,6 +163,23 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleVwap]);
+  // `B` and the top-bar «Стакан» button show and hide the order book strip (PRD §4, §6), saved like `F`
+  const bookShowRef = useRef(settings.bookShow);
+  useEffect(() => { bookShowRef.current = settings.bookShow; }, [settings.bookShow]);
+  const toggleBook = useCallback(() => {
+    bookShowRef.current = !bookShowRef.current;
+    update({ bookShow: bookShowRef.current });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyB" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleBook();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleBook]);
+  const book = useMemo(() => ({ show: settings.bookShow, scale: settings.bookScale }), [settings.bookShow, settings.bookScale]);
   // `Alt+Shift+click`: the anchor of this symbol, kept in settings (one per symbol, newest last); null forgets it
   const setVwapAnchor = useCallback((t: number | null) => {
     const others = vwapRef.current.anchors.filter((a) => a.symbol !== symbol);
@@ -228,7 +245,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
         soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
-        vwapOn={settings.vwap.session} onToggleVwap={toggleVwap}
+        vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -240,7 +257,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
-            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap}
+            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

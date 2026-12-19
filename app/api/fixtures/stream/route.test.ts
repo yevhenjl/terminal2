@@ -50,5 +50,17 @@ describe("GET /api/fixtures/stream", () => {
       expect(new TextDecoder().decode(first.value)).toBe('data: {"n":1}\n\n');
       await reader.cancel();
     });
+
+    it("finds a Bybit book stream in the book recordings (fixtures/bybit/book-*.jsonl)", async () => {
+      const book = new Recorder(() => 0);
+      book.ws("orderbook.full.BTCUSDT", { u: 5 });
+      writeFileSync(join(dir, "book-BTCUSDT.jsonl"), serializeRecording(book.finish()));
+      vi.stubEnv("FIXTURES_BOOK_DIR", dir);
+      const res = await get("?stream=orderbook.full.BTCUSDT&speed=20");
+      expect(res.headers.get("x-fixture-stream")).toBeNull();
+      const reader = res.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: {"u":5}\n\n');
+      await reader.cancel();
+    });
   });
 });
