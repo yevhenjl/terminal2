@@ -6,8 +6,8 @@ PRD: §7 (except Swing Leg anchor), §4 colors. Glossary: Fib Extension / Fib Re
 
 **Blocked by:** 05 Full chart
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Levels match formula to 1 tick (unit test incl. the §7 example table)
-- [ ] 1.414–1.618 zone always on screen under autoscale
-- [ ] Grid rebuilds ≤ 1 s after candle close
+- [x] Levels match formula to 1 tick (unit test incl. the §7 example table)
+- [x] 1.414–1.618 zone always on screen under autoscale
+- [x] Grid rebuilds ≤ 1 s after candle close

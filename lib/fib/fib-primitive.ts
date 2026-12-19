@@ -1,0 +1,234 @@
+import type {
+  AutoscaleInfo, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView,
+  SeriesAttachedParameter, Time,
+} from "lightweight-charts";
+import { DEFAULTS } from "@/config/defaults";
+import { autoscaleRange, inZone, type FibLevel } from "./levels";
+
+type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+
+const [ZONE_FROM, ZONE_TO] = DEFAULTS.fib.zones.highlight;
+const EMPHASIZED: readonly number[] = DEFAULTS.fib.zones.emphasized;
+const { accent: ACCENT, level: LEVEL_COLOR } = DEFAULTS.fib.colors;
+const FLASH_BLINK_MS = 250;
+
+export interface FibGrid {
+  /** Open time of the anchor candle in seconds (chart time). */
+  time: number;
+  /** High of the anchor candle: the marker stands above it. */
+  high: number;
+  /** Every level of `DEFAULTS.fib.levels`; drawing filters them by `visible`. */
+  levels: FibLevel[];
+  /** How the anchor was chosen: auto, auto past a doji, or by `Alt+click`. */
+  anchor: "auto" | "fallback" | "manual";
+}
+
+/** Level labels: «1.414 — 102.83». */
+export const levelLabel = (k: number, price: string): string => `${k} — ${price}`;
+
+/** Marker text above an anchor that is not the plain auto one. */
+export const anchorMarker = (anchor: FibGrid["anchor"]): string | null =>
+  anchor === "fallback" ? "Фибо: пред. свеча" : anchor === "manual" ? "Фибо: вручную" : null;
+
+/**
+ * The Fib grid of PRD §7 as one series primitive: lines from the anchor candle to the right edge, the 1.414–1.618
+ * zone filled in the accent colour with 2 px lines and bold labels, its two prices on the price axis, the other
+ * levels thin and grey. `autoscaleInfo()` keeps every level up to 1.618 on screen.
+ */
+export class FibPrimitive implements ISeriesPrimitive<Time> {
+  private params: SeriesAttachedParameter<Time> | null = null;
+  private grid: FibGrid | null = null;
+  private visible = new Set<number>(DEFAULTS.fib.levels);
+  private shown = true;
+  private inside: boolean | null = null;
+  private flashUntil = 0;
+  private flashTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly paneView: IPrimitivePaneView;
+  private readonly views: readonly IPrimitivePaneView[];
+  private axisViews: readonly ISeriesPrimitiveAxisView[] = [];
+
+  constructor(private readonly now: () => number = Date.now) {
+    this.paneView = { renderer: () => (this.drawable() ? { draw: (target) => this.draw(target) } : null) };
+    this.views = [this.paneView];
+    this.axisViews = this.makeAxisViews();
+  }
+
+  attached(params: SeriesAttachedParameter<Time>): void {
+    this.params = params;
+  }
+
+  detached(): void {
+    this.params = null;
+    this.stopFlash();
+  }
+
+  /** Replaces the grid (a rebuild after a close, a new anchor, a new orientation), or removes it with null. */
+  setGrid(grid: FibGrid | null): void {
+    const same = grid && this.grid && grid.time === this.grid.time && grid.anchor === this.grid.anchor
+      && grid.levels.every((l, i) => this.grid?.levels[i]?.price === l.price);
+    this.grid = grid;
+    if (!same) {
+      // A new grid only remembers where the price is: entering it later flashes, standing in it now does not
+      this.inside = null;
+      this.update();
+    }
+  }
+
+  setVisibleLevels(ks: readonly number[]): void {
+    this.visible = new Set(ks);
+    this.update();
+  }
+
+  setShown(shown: boolean): void {
+    if (shown === this.shown) return;
+    this.shown = shown;
+    if (!shown) this.stopFlash();
+    this.update();
+  }
+
+  /** The last price; entering the 1.414–1.618 zone from outside makes the fill blink for `flashMs`. */
+  setPrice(price: number | null): void {
+    const zone = this.zone();
+    if (price === null || !zone) return;
+    const now = inZone(price, zone[0].price, zone[1].price);
+    const entered = this.inside === false && now;
+    this.inside = now;
+    if (entered && this.shown) this.startFlash();
+  }
+
+  /** True while the zone fill is blinking. */
+  flashing(): boolean {
+    return this.now() < this.flashUntil;
+  }
+
+  autoscaleInfo(): AutoscaleInfo | null {
+    if (!this.drawable() || !this.grid) return null;
+    const range = autoscaleRange(this.grid.levels, ZONE_TO);
+    return range ? { priceRange: range } : null;
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    return this.axisViews;
+  }
+
+  updateAllViews(): void {}
+
+  private drawable(): boolean {
+    return this.shown && this.grid !== null;
+  }
+
+  private zone(): [FibLevel, FibLevel] | null {
+    const from = this.grid?.levels.find((l) => l.k === ZONE_FROM);
+    const to = this.grid?.levels.find((l) => l.k === ZONE_TO);
+    return from && to ? [from, to] : null;
+  }
+
+  private update(): void {
+    // a new array tells lightweight-charts the axis labels changed
+    this.axisViews = this.makeAxisViews();
+    this.params?.requestUpdate();
+  }
+
+  private startFlash(): void {
+    this.flashUntil = this.now() + DEFAULTS.fib.flashMs;
+    this.params?.requestUpdate();
+    if (this.flashTimer) return;
+    this.flashTimer = setInterval(() => {
+      this.params?.requestUpdate();
+      if (!this.flashing()) this.stopFlash();
+    }, FLASH_BLINK_MS);
+  }
+
+  private stopFlash(): void {
+    if (this.flashTimer) clearInterval(this.flashTimer);
+    this.flashTimer = null;
+    this.flashUntil = 0;
+  }
+
+  private format(price: number): string {
+    return this.params?.series.priceFormatter().format(price) ?? String(price);
+  }
+
+  private y(price: number): number | null {
+    return this.params?.series.priceToCoordinate(price) ?? null;
+  }
+
+  private makeAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    if (!this.drawable()) return [];
+    const zone = this.zone();
+    if (!zone) return [];
+    return zone.map((level) => ({
+      coordinate: () => this.y(level.price) ?? -100,
+      text: () => this.format(level.price),
+      textColor: () => "#000000",
+      backColor: () => ACCENT,
+      visible: () => this.y(level.price) !== null,
+    }));
+  }
+
+  private draw(target: Target): void {
+    const grid = this.grid;
+    const params = this.params;
+    if (!grid || !params) return;
+    const x0 = params.chart.timeScale().timeToCoordinate(grid.time as Time) ?? 0;
+    const zone = this.zone();
+    // blinking: bright and dim halves of each FLASH_BLINK_MS period
+    const bright = this.flashing() && Math.floor(this.now() / FLASH_BLINK_MS) % 2 === 0;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const right = mediaSize.width;
+      const left = Math.max(0, x0);
+      if (left >= right) return;
+      if (zone) {
+        const ya = this.y(zone[0].price);
+        const yb = this.y(zone[1].price);
+        if (ya !== null && yb !== null) {
+          ctx.globalAlpha = bright ? 0.4 : 0.15;
+          ctx.fillStyle = ACCENT;
+          ctx.fillRect(left, Math.min(ya, yb), right - left, Math.abs(yb - ya));
+        }
+      }
+      ctx.textAlign = "right";
+      for (const level of grid.levels) {
+        const isZone = level.k === ZONE_FROM || level.k === ZONE_TO;
+        if (!isZone && !this.visible.has(level.k)) continue;
+        const y = this.y(level.price);
+        if (y === null) continue;
+        ctx.globalAlpha = isZone ? 1 : EMPHASIZED.includes(level.k) ? 0.6 : 0.4;
+        ctx.strokeStyle = isZone ? ACCENT : LEVEL_COLOR;
+        ctx.lineWidth = isZone ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(left, Math.round(y) + (isZone ? 0 : 0.5));
+        ctx.lineTo(right, Math.round(y) + (isZone ? 0 : 0.5));
+        ctx.stroke();
+        ctx.fillStyle = isZone ? ACCENT : LEVEL_COLOR;
+        ctx.font = isZone ? "bold 12px sans-serif" : "10px sans-serif";
+        // the zone's two labels sit outside it, so a thin zone does not stack them on each other
+        const other = isZone && zone ? this.y((level.k === ZONE_FROM ? zone[1] : zone[0]).price) : null;
+        const below = other !== null && y > other;
+        ctx.textBaseline = below ? "top" : "bottom";
+        ctx.fillText(levelLabel(level.k, this.format(level.price)), right - 6, below ? y + 3 : y - 3);
+      }
+      const marker = anchorMarker(grid.anchor);
+      const yHigh = this.y(grid.high);
+      if (marker && x0 >= 0 && yHigh !== null) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ACCENT;
+        ctx.beginPath();
+        ctx.moveTo(x0 - 4, yHigh - 10);
+        ctx.lineTo(x0 + 4, yHigh - 10);
+        ctx.lineTo(x0, yHigh - 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.font = "10px sans-serif";
+        ctx.fillText(marker, x0, yHigh - 12);
+      }
+      ctx.globalAlpha = 1;
+    });
+  }
+}

@@ -1,0 +1,95 @@
+import { expect, test, type Page } from "@playwright/test";
+import { makeCandles, mockBackend, type Backend } from "./support/backend";
+
+// PRD §7: the Fib grid on the last closed candle, rebuilt at the close, `F` toggle, `Alt+click` anchor
+
+const chart = (page: Page) => page.getByTestId("candle-chart");
+const level = async (page: Page, k: number) => {
+  const text = (await chart(page).getAttribute("data-fib-levels")) ?? "";
+  return Number(text.split(" ").find((p) => p.startsWith(`${k}:`))?.split(":")[1]);
+};
+
+function closeForming(backend: Backend, h: number, l: number) {
+  const forming = makeCandles("5m", 1)[0];
+  backend.push({
+    e: "kline", E: Date.now(), s: "BTCUSDT",
+    k: {
+      t: forming.t, T: forming.t + 299_999, s: "BTCUSDT", i: "5m", o: String(l + 10), c: String(h - 10), h: String(h), l: String(l),
+      v: "20", n: 500, x: true, q: "900000", V: "9", Q: "400000", B: "0", f: 1, L: 2,
+    },
+  });
+  return forming.t;
+}
+
+test("the grid stands on the last closed candle and moves to the next one at its close", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
+  await expect.poll(() => backend.messages.some((m) => m.params.includes("btcusdt@kline_5m"))).toBe(true);
+
+  const candles = makeCandles("5m", 2);
+  const closed = candles[0];
+  await expect(chart(page)).toHaveAttribute("data-fib", "on");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed.t));
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "auto");
+  // green candle, «Продолжение»: Low + R·k on the 0.10 tick
+  const r = closed.h - closed.l;
+  expect(await level(page, 1.414)).toBeCloseTo(Math.round((closed.l + r * 1.414) * 10) / 10, 6);
+  expect(await level(page, 1.618)).toBeCloseTo(Math.round((closed.l + r * 1.618) * 10) / 10, 6);
+
+  const t = closeForming(backend, 46_000, 45_900);
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(t), { timeout: 1000 });
+  expect(await level(page, 1.618)).toBe(46_061.8);
+});
+
+test("F and the «Фибо» button hide and show the grid, and the choice is saved", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-fib", "on");
+  await expect(page.getByTestId("fib-toggle")).toHaveAttribute("aria-pressed", "true");
+
+  await page.keyboard.press("f");
+  await expect(chart(page)).toHaveAttribute("data-fib", "off");
+  await expect(page.getByTestId("fib-toggle")).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => backend.settingsPuts.at(-1)?.fibShow).toBe(false);
+
+  await page.getByTestId("fib-toggle").click();
+  await expect(chart(page)).toHaveAttribute("data-fib", "on");
+  await expect.poll(() => backend.settingsPuts.at(-1)?.fibShow).toBe(true);
+});
+
+test("«Откат» mirrors the grid; the forming candle setting moves the anchor to it", async ({ page }) => {
+  await mockBackend(page, { settings: { fibOrientation: "retracement", fibForming: true } });
+  await page.goto("/");
+  const forming = makeCandles("5m", 1)[0];
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(forming.t));
+  const r = forming.h - forming.l;
+  expect(await level(page, 1.618)).toBeCloseTo(Math.round((forming.h - r * 1.618) * 10) / 10, 6);
+});
+
+test("Alt+click on a candle anchors the grid there; Alt+click on empty space returns to auto", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await expect.poll(() => backend.messages.some((m) => m.params.includes("btcusdt@kline_5m"))).toBe(true);
+  const closed = makeCandles("5m", 2)[0];
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-xy", /^\d+,\d+$/);
+  const [x, y] = ((await chart(page).getAttribute("data-fib-anchor-xy")) ?? "").split(",").map(Number);
+  const box = (await chart(page).boundingBox())!;
+
+  await page.keyboard.down("Alt");
+  await page.mouse.click(box.x + x, box.y + y);
+  await page.keyboard.up("Alt");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "manual");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed.t));
+
+  // the close of the next candle does not move a manual anchor
+  closeForming(backend, 46_000, 45_900);
+  await page.waitForTimeout(700);
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed.t));
+
+  await page.keyboard.down("Alt");
+  await page.mouse.click(box.x + 20, box.y + 8);
+  await page.keyboard.up("Alt");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "auto");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(makeCandles("5m", 1)[0].t));
+});

@@ -132,6 +132,13 @@ export const DEFAULTS = {
       emphasized: [1.0, 2.0, 2.618],
     },
     zigzag: { atrMult: 1.5 },
+    // §7 «Крайние случаи»: a candle with R < 0.15·ATR(14) or R < 3 ticks is a doji; the grid takes the nearest
+    // adequate candle before it, looking back at most maxLookback candles
+    doji: { atrFrac: 0.15, atrPeriod: 14, minTicks: 3, maxLookback: 50 },
+    // How long the 1.414–1.618 fill glows after the price entered the zone
+    flashMs: 1500,
+    // §4 colors: 1.414 / 1.618 accent, the rest muted grey
+    colors: { accent: "#f5c518", level: "#9aa0a6" },
   },
 
   screener: {

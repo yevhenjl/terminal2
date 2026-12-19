@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { SoundKind } from "@/lib/notify/filter";
 import { notificationPermission, requestNotificationPermission, type Permission } from "@/lib/notify/notifier";
+import { DEFAULTS } from "@/config/defaults";
 import type { Settings } from "@/lib/types";
 
 export interface SettingsPanelProps {
@@ -48,6 +49,12 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         options={[["candle", "Свеча"], ["swingLeg", "Колено"]]}
         onChange={(fibAnchor) => onChange({ fibAnchor })}
       />
+      <SelectField
+        label="Фибоначчи: свеча" value={settings.fibForming ? "forming" : "closed"}
+        options={[["closed", "Последняя закрытая"], ["forming", "Текущая (формирующаяся)"]]}
+        onChange={(v) => onChange({ fibForming: v === "forming" })}
+      />
+      <FibLevelsField levels={settings.fibLevels} onChange={(fibLevels) => onChange({ fibLevels })} />
       <SelectField
         label="Направление рейтинга" value={settings.directionMode}
         options={[["auto", "Авто"], ["momentum", "Импульс"], ["meanReversion", "Возврат к среднему"]]}
@@ -181,6 +188,29 @@ function NotifySettings({ notify, onChange, onTestSound }: {
           ))}
         </div>
       )}
+    </fieldset>
+  );
+}
+
+/** Visible Fib levels (PRD §7); 1.414 and 1.618 are the zone and always shown. */
+function FibLevelsField({ levels, onChange }: { levels: number[]; onChange: (levels: number[]) => void }) {
+  const zone: readonly number[] = DEFAULTS.fib.zones.highlight;
+  const toggle = (k: number, on: boolean) =>
+    onChange(DEFAULTS.fib.levels.filter((x) => (x === k ? on : levels.includes(x))));
+  return (
+    <fieldset className="flex flex-col gap-1" data-testid="fib-levels">
+      <legend className="text-xs text-muted-foreground">Фибоначчи: видимые уровни</legend>
+      <div className="grid grid-cols-4 gap-x-2 gap-y-1">
+        {DEFAULTS.fib.levels.map((k) => (
+          <label key={k} className="flex items-center gap-1 text-xs">
+            <input
+              type="checkbox" checked={zone.includes(k) || levels.includes(k)} disabled={zone.includes(k)}
+              onChange={(e) => toggle(k, e.target.checked)}
+            />
+            {k}
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 }

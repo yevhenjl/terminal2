@@ -16,6 +16,9 @@ export const settingsSchema = {
   favorites: z.array(symbol).refine((list) => new Set(list).size === list.length, "a symbol is listed twice"),
   fibOrientation: z.enum(["extension", "retracement"]),
   fibAnchor: z.enum(["candle", "swingLeg"]),
+  fibShow: z.boolean(),
+  fibForming: z.boolean(),
+  fibLevels: z.array(finite).refine((list) => new Set(list).size === list.length, "a level is listed twice"),
   hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),
   srWeights: z.object({
     eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
@@ -48,6 +51,9 @@ export function defaultSettings(): Settings {
     favorites: [],
     fibOrientation: "extension", // PRD §7: «Продолжение» by default
     fibAnchor: "candle",
+    fibShow: true,
+    fibForming: false, // PRD §7: the last closed candle; the forming one makes the levels jump on every tick
+    fibLevels: [...DEFAULTS.fib.levels],
     hints: {}, // per-rule entries appear with the hint rules; a rule without one uses its own default
     srWeights: { ...DEFAULTS.rating.weights },
     notify: {
