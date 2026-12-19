@@ -203,7 +203,9 @@ test("CVD from 00:00 UTC (setting): the sum starts with the first candle of the 
   await expect(chart(page)).toHaveAttribute("data-cvd-from", "");
   await expect(async () => {
     const step = 300_000;
-    const lastOpen = Math.floor(Date.now() / step) * step;
+    // the newest candle the page holds, not the test's clock: no kline arrives after the mock's history
+    const lastOpen = Number(await chart(page).getAttribute("data-last-t"));
+    expect(lastOpen).toBeGreaterThan(0);
     const dayStart = Math.floor(lastOpen / 86_400_000) * 86_400_000;
     const today = Math.min(300, (lastOpen - dayStart) / step + 1);
     expect(Number(await chart(page).getAttribute("data-volume-last"))).toBe(-50_000 * today);
@@ -219,7 +221,7 @@ test("the gear switches the CVD start and saves it on the server", async ({ page
   await page.getByRole("button", { name: /настройки/i }).click();
   await page.getByLabel("CVD: начало отсчёта").selectOption("utcDay");
   await expect(page.getByTestId("cvd-anchor")).toHaveText("с 00:00 UTC");
-  expect(backend.settingsPuts).toContainEqual({ cvdAnchor: "utcDay" });
+  await expect.poll(() => backend.settingsPuts).toContainEqual({ cvdAnchor: "utcDay" });
 });
 
 test("delta cross-check: a candle seen whole on @aggTrade matches its kline delta", async ({ page }) => {

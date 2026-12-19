@@ -1218,6 +1218,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | --- | --- | --- |
 | chart.defaultTf | 5m | 4 |
 | chart.historyBars | 1000 | 5 |
+| chart.cvdAnchor | firstVisible (первая видимая свеча; иначе utcDay — 00:00 UTC) | 8 |
+| chart.deltaCheckTolerancePct | 0.5 (% объёма свечи: допустимое расхождение дельты kline и суммы aggTrade) | 8 |
 | book.snapshotLimit | 1000 (Binance REST) и 10 000 (Bybit orderbook.full) | 6 |
 | book.rangePct | ±3% от цены | 6 |
 | book.wall.zRobust | 4 | 6 |

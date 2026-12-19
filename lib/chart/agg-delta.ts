@@ -1,3 +1,4 @@
+import { DEFAULTS } from "@/config/defaults";
 import { candleDelta } from "@/lib/indicators/delta";
 import type { Candle } from "@/lib/types";
 
@@ -32,7 +33,7 @@ export interface DeltaCheck {
  * Largest difference between the kline delta and the aggTrade delta, in % of the candle's quote volume, that still
  * counts as a match. The kline sums the same trades, so only the rounding of `p·q` and RPI bookkeeping differ.
  */
-export const DELTA_CHECK_TOLERANCE_PCT = 0.5;
+export const DELTA_CHECK_TOLERANCE_PCT = DEFAULTS.chart.deltaCheckTolerancePct;
 /** Candles of the past the tracker keeps sums for: the close of a candle arrives a little after the boundary. */
 const KEEP_BUCKETS = 3;
 
@@ -49,6 +50,8 @@ interface Bucket { delta: number; qv: number; complete: boolean; }
 export class AggDeltaCheck {
   private readonly buckets = new Map<number, Bucket>();
   private lastId: number | null = null;
+  /** Candle of the last trade seen: after a gap, every candle from it on may have lost trades. */
+  private lastOpen = -Infinity;
   private newestBucket = -Infinity;
   private readonly closed = new Map<number, Candle>();
   private last: DeltaCheck | null = null;
@@ -67,14 +70,14 @@ export class AggDeltaCheck {
       bucket.complete = false;
     }
     if (!consecutive) {
-      // The missed trades may belong to the candle before this one as well
-      const before = this.buckets.get(open - this.tfMs);
-      if (before) before.complete = false;
+      // The missed trades may belong to any candle from the one of the last trade seen up to this one
+      for (const [t, b] of this.buckets) if (t >= this.lastOpen) b.complete = false;
     }
     const quote = trade.price * trade.qty;
     bucket.qv += quote;
     bucket.delta += trade.sellerAggressor ? -quote : quote;
     this.lastId = trade.lastId;
+    this.lastOpen = open;
     if (open > this.newestBucket) {
       this.newestBucket = open;
       for (const t of this.buckets.keys()) if (t < open - KEEP_BUCKETS * this.tfMs) this.buckets.delete(t);
@@ -93,7 +96,7 @@ export class AggDeltaCheck {
     return this.last;
   }
 
-  /** Δ of the forming candle from aggTrades, when it has been seen from its first trade on. */
+  /** Δ of the forming candle from aggTrades, when it has been seen from its first trade on (for the per-second delta of ticket 33). */
   formingDelta(openTime: number): number | null {
     const bucket = this.buckets.get(openTime);
     return bucket?.complete ? bucket.delta : null;

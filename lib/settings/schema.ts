@@ -63,7 +63,7 @@ export function defaultSettings(): Settings {
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: false,
     impulseMode: DEFAULTS.screener.impulse.mode,
-    cvdAnchor: "firstVisible", // PRD §8: CVD from the first visible candle unless 00:00 UTC is picked
+    cvdAnchor: DEFAULTS.chart.cvdAnchor,
   };
 }
 

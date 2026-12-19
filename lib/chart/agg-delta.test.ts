@@ -56,6 +56,16 @@ describe("aggTrade cross-check of the delta (PRD §8)", () => {
     expect(check.formingDelta(T)).toBeNull();
   });
 
+  test("a gap spanning several candles leaves every candle it may cover unchecked", () => {
+    const check = primed(T);
+    check.addTrade(trade(T + 1_000, 100, 1, false));
+    check.addTrade(trade(T + 2_000, 100, 1, false));
+    // disconnect: the next trade seen is two candles later, ids far ahead
+    check.addTrade(trade(3 * T + 1_000, 100, 1, false, { firstId: nextId + 500 }));
+    check.addCandles([candle(T, 6000, 0)]);
+    expect(check.lastCheck()).toBeNull();
+  });
+
   test("the first candle after the start is never checked: its earlier trades were not seen", () => {
     nextId = 100;
     const check = new AggDeltaCheck(T);

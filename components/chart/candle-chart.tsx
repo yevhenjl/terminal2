@@ -27,7 +27,7 @@ import { SeriesCache } from "@/lib/chart/series-cache";
 import type { VolumeMode, VolumeUnit } from "@/lib/chart/volume-series";
 import type { CvdAnchor } from "@/lib/indicators/delta";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
-import { defaultLogicalRange } from "@/lib/chart/viewport";
+import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
@@ -54,12 +54,6 @@ export interface CandleChartProps {
   cvdAnchor?: Settings["cvdAnchor"];
 }
 
-/** First candle whose centre is on screen: the i₀ of CVD «от первой видимой свечи» (PRD §8). */
-export function firstVisibleIndex(range: { from: number } | null, count: number): number {
-  if (!range || count === 0) return 0;
-  return Math.min(count - 1, Math.max(0, Math.ceil(range.from)));
-}
-
 export function CandleChart({
   symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible",
 }: CandleChartProps) {
@@ -74,13 +68,17 @@ export function CandleChart({
   const shownRef = useRef<Candle[]>([]);
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
   const [volumeMode, setVolumeMode] = useState<VolumeMode>("volume");
-  const [deltaCheck, setDeltaCheck] = useState<DeltaCheck | null>(null);
+  // Tagged with the symbol and timeframe they belong to, so a switch never shows the previous one's
+  const [deltaCheck, setDeltaCheck] = useState<{ key: string; check: DeltaCheck | null }>({ key: "", check: null });
   const [oiUnit, setOiUnit] = useState<OiUnit>("usdt");
   // «Сумма Binance + Bybit» by default: one exchange's OI is incomplete (PRD §8)
   const [oiSource, setOiSource] = useState<OiSource>("sum");
-  const [volumeReadout, setVolumeReadout] = useState<{ value: number | null; sma: number | null }>({ value: null, sma: null });
+  // Tagged with the mode it was drawn in: right after a switch the legend shows «—», not the other mode's number
+  const [volumeReadout, setVolumeReadout] = useState<{ mode: VolumeMode; value: number | null; sma: number | null }>(
+    { mode: "volume", value: null, sma: null },
+  );
   // aggTrade sums per candle of the shown symbol and timeframe: the cross-check of the delta (PRD §8)
-  const aggCheck = useMemo(() => new AggDeltaCheck(tfMs(tf)), [symbol, tf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const aggCheckRef = useRef<{ key: string; check: AggDeltaCheck } | null>(null);
   // Top edges of the panes in px (comma separated), measured so the legends follow dragged separators
   const [tops, setTops] = useState("0,0,0");
   const drawVolumeRef = useRef<(full: boolean) => void>(() => {});
@@ -144,7 +142,15 @@ export function CandleChart({
     };
   }, []);
 
-  useEffect(() => ticker.subscribeTrades((trade) => aggCheck.addTrade(trade)), [ticker, aggCheck]);
+  useEffect(() => {
+    const entry = { key: `${symbol}|${tf}`, check: new AggDeltaCheck(tfMs(tf)) };
+    aggCheckRef.current = entry;
+    const off = ticker.subscribeTrades((trade) => entry.check.addTrade(trade));
+    return () => {
+      off();
+      if (aggCheckRef.current === entry) aggCheckRef.current = null;
+    };
+  }, [ticker, symbol, tf]);
 
   // Volume pane: bars, SMA20 and the projection of the forming candle, or delta, or CVD (PRD §8)
   useEffect(() => {
@@ -168,7 +174,8 @@ export function CandleChart({
       panes.setVolume(candles, {
         unit: volumeUnit, tfMs: tfMs(tf), nowMs: Date.now() + clockOffsetRef.current, full: redraw, mode: volumeMode, cvdAnchor: anchor,
       });
-      aggCheck.addCandles(candles.slice(-3));
+      aggCheckRef.current?.check.addCandles(candles.slice(-3));
+      container.dataset.lastT = String(candles.at(-1)?.t ?? "");
       container.dataset.volumeBars = String(candles.length);
       container.dataset.volumeUnit = volumeUnit;
       container.dataset.volumeMode = volumeMode;
@@ -186,11 +193,12 @@ export function CandleChart({
     const timer = setInterval(() => {
       draw(false);
       const readout = panes.volumeReadout();
+      const next = { mode: readout?.mode ?? volumeMode, value: readout?.value ?? null, sma: readout?.sma ?? null };
       setVolumeReadout((prev) =>
-        prev.value === (readout?.value ?? null) && prev.sma === (readout?.sma ?? null)
-          ? prev : { value: readout?.value ?? null, sma: readout?.sma ?? null });
-      const check = aggCheck.lastCheck();
-      setDeltaCheck(check);
+        prev.mode === next.mode && prev.value === next.value && prev.sma === next.sma ? prev : next);
+      const checker = aggCheckRef.current;
+      const check = checker?.check.lastCheck() ?? null;
+      setDeltaCheck((prev) => (prev.key === checker?.key && prev.check === check ? prev : { key: checker?.key ?? "", check }));
       container.dataset.deltaCheck = check ? `${check.ok ? "ok" : "mismatch"}:${check.diffPct.toFixed(3)}` : "";
       setTops(panes.tops(container).map(Math.round).join(","));
       container.dataset.paneHeights = panes.heights().map(Math.round).join(",");
@@ -200,7 +208,7 @@ export function CandleChart({
       timeScale.unsubscribeVisibleLogicalRangeChange(onRange);
       drawVolumeRef.current = () => {};
     };
-  }, [tf, volumeUnit, volumeMode, cvdAnchor, aggCheck]);
+  }, [tf, volumeUnit, volumeMode, cvdAnchor]);
 
   // OI pane: points of the feed laid on the candles; scrolling to the left edge of the loaded OI loads older ones
   useEffect(() => {
@@ -408,7 +416,9 @@ export function CandleChart({
       <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
-        value={volumeReadout.value} sma={volumeReadout.sma} cvdAnchor={cvdAnchor} check={deltaCheck}
+        value={volumeReadout.mode === volumeMode ? volumeReadout.value : null}
+        sma={volumeReadout.mode === volumeMode ? volumeReadout.sma : null}
+        cvdAnchor={cvdAnchor} check={deltaCheck.key === `${symbol}|${tf}` ? deltaCheck.check : null}
       />
       <OiLegend
         top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
