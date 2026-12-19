@@ -6,8 +6,12 @@ PRD: §10.4, §13.1. Original task: T21a.
 
 **Blocked by:** 06 Server settings store; 09 Impulse end-to-end; 12 Breakout 15m end-to-end
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Notification arrives when the tab is unfocused, not when focused
-- [ ] Sound plays only after the first click; `M` mutes
-- [ ] Filters respected (e2e on fixture)
+- [x] Notification arrives when the tab is unfocused, not when focused
+- [x] Sound plays only after the first click; `M` mutes
+- [x] Filters respected (e2e on fixture)
+
+## Comments
+
+- 2026-12-19 · Done on branch `claude/project-thread-a2oequ`. `lib/notify/` (filter, Web Audio sounds, `SignalNotifier`), wired in `Terminal` through `useSignalNotifications`; «Уведомления о сигналах» in the gear panel; `M` and the top-bar speaker switch the sound. `e2e/notifications.spec.ts` checks focus, the first click, `M` and the filters on a scripted stream. Decisions are in `DECISIONS.md`.

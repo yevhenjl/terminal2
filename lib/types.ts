@@ -88,7 +88,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
-  minSr: number; favoritesOnly: boolean }; layout: '1x1' | '2x2';
+  minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; bookSource: BookSource; rpi: boolean;

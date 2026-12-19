@@ -54,7 +54,7 @@ test("a later update replaces the earlier value of the same key", () => {
 
 test("nested values are replaced as a whole, not merged", () => {
   const store = memoryStore();
-  const notify = { browser: false, telegram: true, minSr: 80, favoritesOnly: true };
+  const notify = { browser: false, telegram: true, minSr: 80, favoritesOnly: true, sound: false, volume: 0.3 };
   expect(store.update({ notify }).notify).toEqual(notify);
 });
 

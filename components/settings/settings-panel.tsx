@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
+import type { SoundKind } from "@/lib/notify/filter";
+import { notificationPermission, requestNotificationPermission, type Permission } from "@/lib/notify/notifier";
 import type { Settings } from "@/lib/types";
 
 export interface SettingsPanelProps {
@@ -9,10 +11,12 @@ export interface SettingsPanelProps {
   saveError: string | null;
   onChange: (patch: Partial<Settings>) => void;
   onClose: () => void;
+  /** Plays a signal sound at the given volume (the «Проверить» buttons); absent where there is no player. */
+  onTestSound?: (kind: SoundKind, volume: number) => void;
 }
 
 // PRD §4 gear: the panel grows with the tickets that introduce settings. First ones: risk, Fibo, direction mode.
-export function SettingsPanel({ settings, saveError, onChange, onClose }: SettingsPanelProps) {
+export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSound }: SettingsPanelProps) {
   // Esc closes the panel (PRD §4 hotkey table)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -22,7 +26,7 @@ export function SettingsPanel({ settings, saveError, onChange, onClose }: Settin
 
   return (
     <section
-      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col gap-4 border-l border-border bg-background p-4 shadow-lg"
+      className="absolute inset-y-0 right-0 z-20 flex w-80 flex-col gap-4 overflow-y-auto border-l border-border bg-background p-4 shadow-lg"
       data-testid="settings-panel"
       aria-label="Настройки"
     >
@@ -55,6 +59,8 @@ export function SettingsPanel({ settings, saveError, onChange, onClose }: Settin
         onChange={(impulseMode) => onChange({ impulseMode })}
       />
 
+      <NotifySettings notify={settings.notify} onChange={(notify) => onChange({ notify })} onTestSound={onTestSound} />
+
       {saveError && (
         <p role="alert" className="text-xs text-red-500">Не сохранено: {saveError}</p>
       )}
@@ -73,19 +79,23 @@ function Field({ label, id, children }: { label: string; id: string; children: R
 
 const CONTROL = "h-8 rounded-md border border-input bg-transparent px-2 text-sm";
 
-// Saves on blur or Enter, not per keystroke, so "2" on the way to "25" is never stored
-function NumberField({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number) => void }) {
+// Saves on blur or Enter, not per keystroke, so "2" on the way to "25" is never stored. Without `min` only a
+// positive number is taken; with `min` / `max` the number must lie within them.
+function NumberField({ label, value, onCommit, min, max }: {
+  label: string; value: number; onCommit: (value: number) => void; min?: number; max?: number;
+}) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
+  const inRange = (n: number) => (min === undefined ? n > 0 : n >= min) && (max === undefined || n <= max);
   const commit = () => {
     const parsed = Number(draft);
-    if (draft !== null && draft.trim() !== "" && Number.isFinite(parsed) && parsed > 0 && parsed !== value) onCommit(parsed);
+    if (draft !== null && draft.trim() !== "" && Number.isFinite(parsed) && inRange(parsed) && parsed !== value) onCommit(parsed);
     setDraft(null); // show the stored value again (the new one, or the old one when the input was refused)
   };
   return (
     <Field label={label} id={id}>
       <input
-        id={id} type="number" min="0" step="any" className={CONTROL}
+        id={id} type="number" min={min ?? 0} max={max} step="any" className={CONTROL}
         value={draft ?? String(value)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -104,6 +114,93 @@ function SelectField<T extends string>({
       <select id={id} className={CONTROL} value={value} onChange={(e) => onChange(e.target.value as T)}>
         {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
       </select>
+    </Field>
+  );
+}
+
+const PERMISSION_TEXT: Record<Permission, string> = {
+  granted: "разрешены",
+  denied: "запрещены в браузере",
+  default: "не разрешены",
+  unsupported: "браузер не поддерживает",
+};
+
+/**
+ * «Уведомления» (PRD §13.1, ticket 14): browser notifications on/off and the permission button (the permission is
+ * asked only from here, never on load), favorites only, the Breakout Strength threshold, sound on/off and volume.
+ */
+function NotifySettings({ notify, onChange, onTestSound }: {
+  notify: Settings["notify"];
+  onChange: (notify: Settings["notify"]) => void;
+  onTestSound?: (kind: SoundKind, volume: number) => void;
+}) {
+  const [permission, setPermission] = useState<Permission>(notificationPermission);
+  const set = (patch: Partial<Settings["notify"]>) => onChange({ ...notify, ...patch });
+  const ask = () => { void requestNotificationPermission().then(setPermission, () => setPermission(notificationPermission())); };
+  return (
+    <fieldset className="flex flex-col gap-3 border-t border-border pt-3" data-testid="notify-settings">
+      <legend className="text-xs font-semibold">Уведомления о сигналах</legend>
+      <CheckboxField label="В браузере, когда вкладка не в фокусе" checked={notify.browser} onChange={(browser) => set({ browser })} />
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span data-testid="notify-permission" data-permission={permission}>Уведомления {PERMISSION_TEXT[permission]}</span>
+        {(permission === "default" || permission === "denied") && (
+          <button
+            type="button" onClick={ask} disabled={permission === "denied"}
+            className="rounded-md border border-input px-2 py-1 text-foreground disabled:opacity-50"
+            title={permission === "denied" ? "Разрешите уведомления для сайта в настройках браузера" : undefined}
+          >
+            Разрешить
+          </button>
+        )}
+      </div>
+      <CheckboxField label="Только избранное" checked={notify.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
+      <NumberField label="Пробой: сила не ниже (0–100)" value={notify.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
+      <CheckboxField label="Звук (M — вкл/выкл)" checked={notify.sound} onChange={(sound) => set({ sound })} />
+      <VolumeField value={notify.volume} disabled={!notify.sound} onCommit={(volume) => set({ volume })} />
+      {onTestSound && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          Проверить:
+          {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"]] as [SoundKind, string][]).map(([kind, text]) => (
+            <button
+              key={kind} type="button" onClick={() => onTestSound(kind, notify.volume)}
+              className="rounded-md border border-input px-2 py-1 text-foreground"
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+function CheckboxField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <label htmlFor={id} className="text-xs">{label}</label>
+    </div>
+  );
+}
+
+// Volume 0–100% in the field, 0..1 in the settings. The slider moves freely and is saved when let go
+// (pointer up, a key released, or focus leaving), not on every step of a drag.
+function VolumeField({ value, disabled, onCommit }: { value: number; disabled: boolean; onCommit: (value: number) => void }) {
+  const id = useId();
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? Math.round(value * 100);
+  const commit = () => {
+    if (draft !== null && draft / 100 !== value) onCommit(draft / 100);
+    setDraft(null);
+  };
+  return (
+    <Field label={`Громкость: ${shown}%`} id={id}>
+      <input
+        id={id} type="range" min="0" max="100" step="5" value={shown} disabled={disabled}
+        onChange={(e) => setDraft(Number(e.target.value))}
+        onPointerUp={commit} onKeyUp={commit} onBlur={commit}
+      />
     </Field>
   );
 }
