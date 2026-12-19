@@ -91,7 +91,8 @@ describe("ImpulseTracker", () => {
     t.step("X", up(5.5), null, T0);
     t.step("X", null, null, T0 + MIN);
     const again = t.step("X", up(5.5), null, T0 + 15 * MIN);
-    expect(again.map((e) => e.type)).toEqual(["raised"]);
+    // the old Signal (still in its tail) gets its last journal line before the new one is raised
+    expect(again.map((e) => [e.type, e.row.since])).toEqual([["expired", T0], ["raised", T0 + 15 * MIN]]);
     expect(t.rows()[0].since).toBe(T0 + 15 * MIN);
   });
 
@@ -100,11 +101,11 @@ describe("ImpulseTracker", () => {
     t.step("X", up(5.2), null, T0);
     expect(t.step("X", up(7.69), null, T0 + 1000)).toEqual([]);
     const stepped = t.step("X", up(7.7), null, T0 + 2000);
-    expect(stepped.map((e) => e.type)).toEqual(["raised"]);
+    expect(stepped.map((e) => [e.type, e.row.state])).toEqual([["expired", "expired"], ["raised", "active"]]);
     expect(t.rows()).toHaveLength(1);
     // the next step is measured from the new Signal's move
     expect(t.step("X", up(10.1), null, T0 + 3000)).toEqual([]);
-    expect(t.step("X", up(10.2), null, T0 + 4000).map((e) => e.type)).toEqual(["raised"]);
+    expect(t.step("X", up(10.2), null, T0 + 4000).map((e) => e.type)).toEqual(["expired", "raised"]);
   });
 
   test("the other side is a new event: the row is replaced at once", () => {
@@ -118,7 +119,7 @@ describe("ImpulseTracker", () => {
   test("short side: −2.5 points further counts as the step", () => {
     const t = new ImpulseTracker();
     t.step("X", down(-5), null, T0);
-    expect(t.step("X", down(-7.5), null, T0 + 1000).map((e) => e.type)).toEqual(["raised"]);
+    expect(t.step("X", down(-7.5), null, T0 + 1000).map((e) => e.type)).toEqual(["expired", "raised"]);
   });
 
   test("symbols are independent", () => {
@@ -132,5 +133,34 @@ describe("ImpulseTracker", () => {
     const t = new ImpulseTracker();
     expect(t.step("X", null, 1, T0)).toEqual([]);
     expect(t.rows()).toEqual([]);
+  });
+
+  test("every Signal ends with an `expired` line, whatever replaced it", () => {
+    const t = new ImpulseTracker();
+    const ids = new Set<string>();
+    const ended = new Set<string>();
+    const run = (events: ReturnType<ImpulseTracker["step"]>) => {
+      for (const e of events) {
+        ids.add(e.row.id);
+        if (e.type === "expired") ended.add(e.row.id);
+      }
+    };
+    run(t.step("X", up(5), null, T0)); // raised
+    run(t.step("X", up(7.6), null, T0 + 1000)); // stepped
+    run(t.step("X", down(-6), null, T0 + 2000)); // flipped
+    run(t.step("X", null, null, T0 + 3000)); // tail
+    run(t.step("X", null, null, T0 + 3000 + 10 * MIN)); // gone
+    expect(ids.size).toBe(3);
+    expect(ended).toEqual(ids);
+  });
+
+  test("forgets a symbol once its row is gone and the repeat window is over", () => {
+    const t = new ImpulseTracker();
+    t.step("X", up(5), null, T0);
+    t.step("X", null, null, T0 + 1000);
+    t.step("X", null, null, T0 + 1000 + 10 * MIN);
+    expect(t.symbols()).toEqual(["X"]); // still remembers the Signal for the 15 min rule
+    t.step("X", null, null, T0 + 15 * MIN);
+    expect(t.symbols()).toEqual([]);
   });
 });

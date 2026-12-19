@@ -40,14 +40,15 @@ test("a gap in seconds still drops what fell out of the window", () => {
   expect(w.max()).toEqual({ sec: 1000, price: 100 });
 });
 
-test("the same second pushed twice keeps the newer price; an older second is ignored", () => {
+test("a second pushed again, or an older one, is ignored and cannot corrupt the extremes", () => {
   const w = new MinMaxWindow(300);
   w.push(10, 100);
-  w.push(10, 120);
-  expect(w.max()).toEqual({ sec: 10, price: 120 });
-  expect(w.min()).toEqual({ sec: 10, price: 120 });
+  w.push(11, 90);
+  w.push(11, 110); // would have evicted the 100 from the max deque and the 90 from the min deque
+  expect(w.min()).toEqual({ sec: 11, price: 90 });
+  expect(w.max()).toEqual({ sec: 10, price: 100 });
   w.push(5, 1);
-  expect(w.min()!.price).toBe(120);
+  expect(w.min()!.price).toBe(90);
 });
 
 test("empty and cleared windows report nothing", () => {

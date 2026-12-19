@@ -99,6 +99,7 @@ export class ScreenerEngine {
 
   stop(): void {
     this.started = false;
+    this.coldStarted = false; // a later start fills the buffer again
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -187,9 +188,10 @@ export class ScreenerEngine {
       }
       impulseEvents.push(...this.impulseStep(symbol, state, sec, ts, mode));
     }
-    // A symbol that dropped out of the list (delisted) lets its Signal run out like any other
-    for (const row of this.impulses.rows()) {
-      if (!this.listed?.has(row.symbol)) impulseEvents.push(...this.impulses.step(row.symbol, null, null, ts));
+    // A symbol that dropped out of the list (delisted) lets its Signal run out like any other, and its
+    // repeat-rule memory is forgotten in time
+    for (const symbol of this.impulses.symbols()) {
+      if (!this.listed?.has(symbol)) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
@@ -324,6 +326,8 @@ export class ScreenerEngine {
     };
     await Promise.all(Array.from({ length: COLD_START_CONCURRENCY }, worker));
     this.log.info("screener: impulse cold start done", { symbols: symbols.length, filled, failed });
+    // Nothing came back (REST down at boot): try again with the next exchangeInfo refresh
+    if (filled === 0 && failed > 0) this.coldStarted = false;
   }
 
   private backfill(symbol: string, candles: Candle[]): void {

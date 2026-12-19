@@ -11,14 +11,12 @@ export class MinMaxWindow {
 
   constructor(private readonly windowSec: number) {}
 
-  /** Adds the price of second `sec` (seconds must not go back; a repeat of the newest second replaces it). */
+  /**
+   * Adds the price of second `sec`. Seconds must go forward: a repeat of the newest second, or an older
+   * one, is ignored, because the deques cannot give back what the first push of that second evicted.
+   */
   push(sec: number, price: number): void {
-    if (sec < this.newest) return;
-    if (sec === this.newest) {
-      // the same second again: the newer price wins (rare: a timer that fired twice within a second)
-      this.minQ.popBackIf((s) => s === sec);
-      this.maxQ.popBackIf((s) => s === sec);
-    }
+    if (sec <= this.newest) return;
     this.newest = sec;
     while (!this.minQ.empty() && this.minQ.backPrice() >= price) this.minQ.popBack();
     this.minQ.pushBack(sec, price);
@@ -65,10 +63,6 @@ class Deque {
   popBack(): void {
     this.secs.pop();
     this.prices.pop();
-  }
-
-  popBackIf(match: (sec: number) => boolean): void {
-    if (!this.empty() && match(this.secs[this.secs.length - 1])) this.popBack();
   }
 
   popFront(): void {

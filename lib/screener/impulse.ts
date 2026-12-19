@@ -28,10 +28,13 @@ export class ImpulseWindow {
     this.window.push(sec, price);
   }
 
-  /** Rebuilds the deques from a price source (cold start fills older seconds after live ones arrived). */
+  /**
+   * Rebuilds the deques from a price source (cold start fills older seconds after live ones arrived),
+   * up to the second before `nowSec`: the tick of `nowSec` pushes the live price itself.
+   */
   rebuild(nowSec: number, priceAt: (sec: number) => number | null): void {
     this.window.clear();
-    for (let sec = nowSec - CFG.windowSec; sec <= nowSec; sec++) {
+    for (let sec = nowSec - CFG.windowSec; sec < nowSec; sec++) {
       const price = priceAt(sec);
       if (price !== null) this.window.push(sec, price);
     }
@@ -119,6 +122,11 @@ export class ImpulseTracker {
     this.stepPct = opts.stepPct ?? CFG.repeat.stepPct;
   }
 
+  /** Every symbol the tracker remembers (a row, or repeat-rule memory). */
+  symbols(): string[] {
+    return [...this.entries.keys()];
+  }
+
   /** The rows of the «Импульс» tab as of now. */
   rows(): ImpulseRow[] {
     const rows: ImpulseRow[] = [];
@@ -155,10 +163,13 @@ export class ImpulseTracker {
         entry.current = { ...current, ...live, state: "active", tailSince: null };
         if (woke) events.push({ type: "state", row: entry.current });
       } else {
-        if (current && current.side !== side) {
+        const replaced = fresh || stepped;
+        // the row's Signal ends here when the other side takes over or a new Signal of this side replaces it,
+        // so every Signal gets its last journal line
+        if (current && (current.side !== side || replaced)) {
           events.push({ type: "expired", row: { ...current, state: "expired" } });
         }
-        if (fresh || stepped) {
+        if (replaced) {
           const row: ImpulseRow = {
             id: `impulse5m-${symbol}-${side}-${nowMs}`, symbol, side, state: "active", ...live, since: nowMs, tailSince: null,
           };

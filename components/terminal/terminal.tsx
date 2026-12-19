@@ -71,11 +71,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const openPanel = useCallback(() => showPanel("settings"), [showPanel]);
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
-  const toggleRecommended = useCallback(() => setPanel((current) => {
-    const next = current === "recommended" ? null : "recommended";
-    writeLastPanel(next);
-    return next;
-  }), []);
+  const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
   const { impulses, pulse } = useSignals();
   const badges = useMemo(() => new Map(impulses.map((r) => [r.symbol, "⚡"])), [impulses]);
   const ticker = useLiveTicker(symbol);
@@ -107,7 +103,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   // `R` opens and closes «Рекомендуемые» (PRD §4); by key position, so К on the Russian layout works too
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "KeyR" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      if (e.code !== "KeyR" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
       e.preventDefault();
       toggleRecommended();
     };
