@@ -29,7 +29,7 @@ import { defaultLogicalRange } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
@@ -46,9 +46,11 @@ export interface CandleChartProps {
   onLastCandle?: (candle: Candle) => void;
   /** Called with the arrival time of every live kline event. */
   onData?: (at: number) => void;
+  /** A Breakout level to draw dashed (PRD §10.4), or null. */
+  levelLine?: { price: number; side: Side } | null;
 }
 
-export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData }: CandleChartProps) {
+export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -233,6 +235,25 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
       refreshPriceLineRef.current = () => {};
     };
   }, [ticker, tf]);
+
+  // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
+  const levelPrice = levelLine?.price ?? null;
+  const levelSide = levelLine?.side ?? null;
+  useEffect(() => {
+    const series = seriesRef.current;
+    const container = containerRef.current;
+    if (!series || !container || levelPrice === null || levelSide === null) return;
+    const line = series.createPriceLine({
+      price: levelPrice, color: levelSide === "long" ? UP_COLOR : DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed,
+      axisLabelVisible: true, title: levelSide === "long" ? "пробой H" : "пробой L",
+    });
+    // Read by the e2e tests: the line itself is drawn on the canvas
+    container.dataset.level = String(levelPrice);
+    return () => {
+      seriesRef.current?.removePriceLine(line);
+      delete container.dataset.level;
+    };
+  }, [levelPrice, levelSide]);
 
   // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
   useEffect(() => {

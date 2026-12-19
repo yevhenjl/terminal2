@@ -1,22 +1,33 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
-import type { ImpulseRow } from "@/lib/screener/events";
-import { minutesAgo, sortImpulses } from "@/lib/signals/signal-store";
+import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
+import { minutesAgo, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
+import type { Side, TF } from "@/lib/types";
+
+export type RecommendedTab = "impulse" | "breakoutLong" | "breakoutShort";
 
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];
+  breakouts?: readonly BreakoutRow[];
+  warmup?: WarmupStatus;
   activeSymbol: string;
   onSelect: (symbol: string) => void;
+  /** A Breakout row: click opens the symbol on 5m with the level drawn, double-click on 15m (PRD §10.4). */
+  onOpenBreakout?: (row: BreakoutRow, tf: TF) => void;
   onClose: () => void;
+  /** The tab shown first (default «Импульс»). */
+  initialTab?: RecommendedTab;
 }
 
-// One entry per grid column: symbol · direction · M₅ · R₅ · ΔOI 15 min · signal time (PRD §10.2; RVOL, SR
-// and reversal are added by later tickets)
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_72px_64px_64px_80px_120px] items-center gap-2 px-4";
+// One entry per grid column: symbol · direction · M₅ · R₅ · RVOL · ΔOI 15 min · signal time (PRD §10.2; SR and
+// reversal are added by later tickets)
+const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_60px_60px_48px_72px_112px] items-center gap-2 px-4";
+// symbol · status · level · distance (% and ATR) · RVOL · ΔOI 45 min · strength · time (PRD §10.3)
+const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px_36px_44px] items-center gap-2 px-4";
 
 const oiTone = (pct: number | null) =>
   pct === null ? "text-muted-foreground" : pct > 0 ? "text-emerald-400" : pct < 0 ? "text-red-400" : "";
@@ -24,19 +35,53 @@ const oiTone = (pct: number | null) =>
 const timeOf = (ms: number) =>
   new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
+const shortTime = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+const formatRvol = (x: number | null) => (x === null ? "—" : `${x.toFixed(1)}×`);
+
+/** Up to 6 significant digits, so a level of BTC and of a meme coin both read naturally. */
+const formatLevel = (x: number) => (x >= 1000 ? x.toFixed(1) : Number(x.toPrecision(6)).toString());
+
+const signed = (x: number, digits: number) => `${x > 0 ? "+" : ""}${x.toFixed(digits)}`;
+
+export const BREAKOUT_STATE_LABEL: Record<BreakoutRow["state"], string> = {
+  preparing: "Готовится",
+  breaking: "Пробой",
+  confirmed: "Подтверждён",
+  failed: "Ложный пробой",
+  expired: "Завершён",
+};
+
+const stateTone = (row: BreakoutRow) => {
+  if (row.state === "failed") return "text-muted-foreground line-through";
+  if (row.state === "preparing") return "text-yellow-400";
+  return row.side === "long" ? "text-emerald-400" : "text-red-400";
+};
+
 /**
- * «Рекомендуемые» (PRD §4, §10.4): a 640 px panel sliding over the chart. Only the «Импульс ≥5%/5m»
- * tab exists so far; «Топ для скальпа» and the Breakout tabs arrive with their tickets. A row click
- * opens the symbol and leaves the panel open; Esc or `R` close it.
+ * «Рекомендуемые» (PRD §4, §10.4): a 640 px panel sliding over the chart with the «Импульс ≥5%/5m», «Пробой
+ * ЛОНГ» and «Пробой ШОРТ» tabs («Топ для скальпа» arrives with the scalp rating). A row click opens the symbol and
+ * leaves the panel open; Esc or `R` close it.
  */
-export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: RecommendedPanelProps) {
+export function RecommendedPanel({
+  impulses, breakouts = [], warmup, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "impulse",
+}: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
-  const rows = useMemo(() => sortImpulses(impulses), [impulses]);
+  const [tab, setTab] = useState<RecommendedTab>(initialTab);
+  const impulseRows = useMemo(() => sortImpulses(impulses), [impulses]);
+  const longRows = useMemo(() => sortBreakouts(breakouts, "long"), [breakouts]);
+  const shortRows = useMemo(() => sortBreakouts(breakouts, "short"), [breakouts]);
   const now = useNow(); // «сигнал X мин назад»
+
+  const tabs: { id: RecommendedTab; label: string; count: number }[] = [
+    { id: "impulse", label: "Импульс ≥5%/5m", count: impulseRows.length },
+    { id: "breakoutLong", label: "Пробой ЛОНГ", count: longRows.length },
+    { id: "breakoutShort", label: "Пробой ШОРТ", count: shortRows.length },
+  ];
 
   return (
     <section
@@ -51,15 +96,46 @@ export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: 
         </button>
       </header>
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2 text-xs" role="tablist" aria-label="Вкладки рекомендуемых">
-        <button type="button" role="tab" aria-selected className="rounded-md bg-muted px-2 py-1 text-foreground">
-          Импульс ≥5%/5m{rows.length > 0 ? ` ${rows.length}` : ""}
-        </button>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            data-testid={`recommended-tab-${t.id}`}
+            onClick={() => setTab(t.id)}
+            className={`rounded-md px-2 py-1 ${tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            {t.label}{t.count > 0 ? ` ${t.count}` : ""}
+          </button>
+        ))}
       </div>
-      <div className={`${COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
+      {tab === "impulse" ? (
+        <ImpulseTable rows={impulseRows} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
+      ) : (
+        <BreakoutTable
+          side={tab === "breakoutLong" ? "long" : "short"}
+          rows={tab === "breakoutLong" ? longRows : shortRows}
+          warmup={warmup}
+          activeSymbol={activeSymbol}
+          onOpen={(row, tf) => (onOpenBreakout ? onOpenBreakout(row, tf) : onSelect(row.symbol))}
+        />
+      )}
+    </section>
+  );
+}
+
+function ImpulseTable({ rows, now, activeSymbol, onSelect }: {
+  rows: ImpulseRow[]; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
+}) {
+  return (
+    <>
+      <div className={`${IMPULSE_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
         <span>Символ</span>
         <span>Направление</span>
         <span className="text-right">M₅</span>
         <span className="text-right">R₅</span>
+        <span className="text-right" title="Объём текущей 5m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут">ΔOI 15м</span>
         <span className="text-right">Время сигнала</span>
       </div>
@@ -77,16 +153,14 @@ export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: 
               data-state={row.state}
               aria-current={row.symbol === activeSymbol ? "true" : undefined}
               onClick={() => onSelect(row.symbol)}
-              className={`${COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${tail ? "opacity-60" : ""}`}
+              className={`${IMPULSE_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${tail ? "opacity-60" : ""}`}
             >
               <span className="truncate font-medium">⚡ {tickerOf(row.symbol)}</span>
               <span className={color}>{row.side === "long" ? "▲ вверх" : "▼ вниз"}</span>
               <span className={`text-right font-mono tabular-nums ${color}`}>{formatPct(row.m5Pct)}</span>
               <span className="text-right font-mono text-muted-foreground tabular-nums">{formatPct(row.r5Pct)}</span>
-              <span
-                className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`}
-                data-testid="impulse-oi"
-              >
+              <span className="text-right font-mono tabular-nums" data-testid="impulse-rvol">{formatRvol(row.rvol5m)}</span>
+              <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`} data-testid="impulse-oi">
                 {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
               </span>
               <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>
@@ -101,6 +175,70 @@ export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: 
           </p>
         )}
       </div>
-    </section>
+    </>
+  );
+}
+
+function BreakoutTable({ side, rows, warmup, activeSymbol, onOpen }: {
+  side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; activeSymbol: string; onOpen: (row: BreakoutRow, tf: TF) => void;
+}) {
+  const warming = warmup !== undefined && warmup.ready < warmup.total;
+  return (
+    <>
+      {warming && (
+        <p className="shrink-0 border-b border-border px-4 py-1 text-[11px] text-yellow-500" data-testid="breakout-warmup">
+          прогрев: {warmup.ready} из {warmup.total} монет готовы, остальные без сигналов пробоя
+        </p>
+      )}
+      <div className={`${BREAKOUT_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
+        <span>Символ</span>
+        <span>Статус</span>
+        <span className="text-right">{side === "long" ? "Уровень H" : "Уровень L"}</span>
+        <span className="text-right" title="Расстояние от уровня в сторону пробоя: % и ATR; минус — уровень ещё не пройден">До уровня</span>
+        <span className="text-right" title="Объём текущей 15m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
+        <span className="text-right" title="Изменение открытого интереса на Bybit за 45 минут (3 свечи 15m)">ΔOI 45м</span>
+        <span className="text-right" title="Сила пробоя 0–100">Сила</span>
+        <span className="text-right">Время</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label={side === "long" ? "Пробой ЛОНГ" : "Пробой ШОРТ"}>
+        {rows.map((row) => (
+          <div
+            key={row.symbol}
+            role="row"
+            tabIndex={-1}
+            data-testid="breakout-row"
+            data-symbol={row.symbol}
+            data-state={row.state}
+            aria-current={row.symbol === activeSymbol ? "true" : undefined}
+            // the second click of a double click is not a new 5m open: the double click itself opens 15m
+            onClick={(e) => { if (e.detail <= 1) onOpen(row, "5m"); }}
+            onDoubleClick={() => onOpen(row, "15m")}
+            title="Клик — 5m с уровнем пробоя, двойной клик — 15m"
+            className={`${BREAKOUT_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${row.state === "failed" ? "opacity-60" : ""}`}
+          >
+            <span className="truncate font-medium">{side === "long" ? "▲" : "▼"} {tickerOf(row.symbol)}</span>
+            <span className={`truncate ${stateTone(row)}`} data-testid="breakout-state">
+              {BREAKOUT_STATE_LABEL[row.state]}
+              {row.overheated && <span className="ml-1 text-orange-400" title="Тело пробойной свечи больше 3 ATR: вход вдогонку обычно хуже">перегрет</span>}
+            </span>
+            <span className="text-right font-mono tabular-nums" data-testid="breakout-level">{formatLevel(row.level)}</span>
+            <span className="text-right font-mono tabular-nums text-muted-foreground">
+              {signed(row.distPct, 2)}% · {signed(row.distAtr, 2)}
+            </span>
+            <span className="text-right font-mono tabular-nums">{formatRvol(row.rvol)}</span>
+            <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg3Pct)}`}>
+              {row.oiChg3Pct === null ? "—" : formatPct(row.oiChg3Pct)}
+            </span>
+            <span className="text-right font-mono font-semibold tabular-nums" data-testid="breakout-strength">{row.strength}</span>
+            <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>{shortTime(row.stateSince)}</span>
+          </div>
+        ))}
+        {rows.length === 0 && (
+          <p className="p-4 text-xs text-muted-foreground" data-testid="breakout-empty">
+            Сейчас нет монет у уровня или в пробое {side === "long" ? "вверх" : "вниз"}
+          </p>
+        )}
+      </div>
+    </>
   );
 }

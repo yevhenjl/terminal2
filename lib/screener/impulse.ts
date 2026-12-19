@@ -171,7 +171,7 @@ export class ImpulseTracker {
         }
         if (replaced) {
           const row: ImpulseRow = {
-            id: `impulse5m-${symbol}-${side}-${nowMs}`, symbol, side, state: "active", ...live, since: nowMs, tailSince: null, oiChg15mPct: null,
+            id: `impulse5m-${symbol}-${side}-${nowMs}`, symbol, side, state: "active", ...live, since: nowMs, tailSince: null, oiChg15mPct: null, rvol5m: null,
           };
           entry.current = row;
           entry.last[side] = { ts: nowMs, absMovePct: abs, row };

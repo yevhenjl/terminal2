@@ -1,17 +1,17 @@
 import { expect, test, vi } from "vitest";
-import type { ImpulseRow } from "@/lib/screener/events";
-import { activeCount, minutesAgo, SignalStore, sortImpulses } from "./signal-store";
+import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
+import { activeCount, minutesAgo, signalBadges, SignalStore, sortBreakouts, sortImpulses } from "./signal-store";
 
 const row = (symbol: string, over: Partial<ImpulseRow> = {}): ImpulseRow => ({
-  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.5, r5Pct: 4, since: 1000, tailSince: null, oiChg15mPct: null, ...over,
+  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.5, r5Pct: 4, since: 1000, tailSince: null, oiChg15mPct: null, rvol5m: null, ...over,
 });
 
 test("snapshot sets the rows, diff updates and removes them", () => {
   const store = new SignalStore();
-  store.applySnapshot([row("A"), row("B")]);
-  store.applyDiff({ ts: 2, impulses: [row("A", { state: "tail", tailSince: 2 }), row("C")], removed: ["B"] });
+  store.applySnapshot({ impulses: [row("A"), row("B")] });
+  store.applyDiff({ ts: 2, impulses: [row("A", { state: "tail", tailSince: 2 }), row("C")], removed: ["B"], breakouts: [], removedBreakouts: [] });
   expect(store.getImpulses().map((r) => [r.symbol, r.state]).sort()).toEqual([["A", "tail"], ["C", "active"]]);
-  store.applyDiff({ ts: 3, impulses: [row("C", { state: "expired" })], removed: [] });
+  store.applyDiff({ ts: 3, impulses: [row("C", { state: "expired" })], removed: [], breakouts: [], removedBreakouts: [] });
   expect(store.getImpulses().map((r) => r.symbol)).toEqual(["A"]);
 });
 
@@ -19,7 +19,7 @@ test("rows keep their identity until a change, and `signal` bumps the pulse", ()
   const store = new SignalStore();
   const listener = vi.fn();
   store.subscribe(listener);
-  store.applySnapshot([row("A")]);
+  store.applySnapshot({ impulses: [row("A")] });
   const rows = store.getImpulses();
   expect(store.getImpulses()).toBe(rows);
   expect(store.getPulse()).toBe(0);
@@ -42,4 +42,28 @@ test("the counter counts active rows only; minutes ago are whole minutes", () =>
   expect(activeCount([row("A"), row("B", { state: "tail" })])).toBe(1);
   expect(minutesAgo(0, 179_999)).toBe(2);
   expect(minutesAgo(10, 0)).toBe(0);
+});
+
+const breakout = (symbol: string, over: Partial<BreakoutRow> = {}): BreakoutRow => ({
+  id: `b-${symbol}`, symbol, side: "long", state: "breaking", level: 100, price: 100.4, distPct: 0.4, distAtr: 0.2, rvol: 2,
+  oiChg3Pct: 1, strength: 60, overheated: false, since: 1000, stateSince: 1000, ...over,
+});
+
+test("Breakout rows: snapshot, diff by SYMBOL:side, warm-up status", () => {
+  const store = new SignalStore();
+  store.applySnapshot({ impulses: [], breakouts: [breakout("A"), breakout("A", { side: "short", level: 90 })], warmup: { ready: 3, total: 10 } });
+  expect(store.getBreakouts()).toHaveLength(2);
+  expect(store.getWarmup()).toEqual({ ready: 3, total: 10 });
+  store.applyDiff({ ts: 2, impulses: [], removed: [], breakouts: [breakout("B", { state: "preparing" })], removedBreakouts: ["A:short"], warmup: { ready: 10, total: 10 } });
+  expect(store.getBreakouts().map((r) => `${r.symbol}:${r.side}`).sort()).toEqual(["A:long", "B:long"]);
+  expect(store.getWarmup()).toEqual({ ready: 10, total: 10 });
+});
+
+test("Breakout tabs sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {
+  const rows = [breakout("A", { strength: 40 }), breakout("B", { strength: 80 }), breakout("C", { side: "short", strength: 90 })];
+  expect(sortBreakouts(rows, "long").map((r) => r.symbol)).toEqual(["B", "A"]);
+  expect(sortBreakouts(rows, "short").map((r) => r.symbol)).toEqual(["C"]);
+  const badges = signalBadges([row("A")], [...rows, breakout("D", { state: "failed" }), breakout("A", { side: "short" })]);
+  expect(Object.fromEntries(badges)).toEqual({ A: "⚡▲▼", B: "▲", C: "▼" });
+  expect(activeCount([row("A")], [...rows, breakout("E", { state: "preparing" }), breakout("F", { state: "confirmed" })])).toBe(5);
 });

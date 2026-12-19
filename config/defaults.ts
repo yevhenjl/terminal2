@@ -75,6 +75,8 @@ export const DEFAULTS = {
     topicsPerConnection: 300,
     // Window of the «изменение OI за 15 мин» column (PRD §10.2); a sample is kept every minute
     oiChangeMin: 15,
+    // Samples are kept for the longest window read from them: ΔOI 45 min of the Breakout (§10.3)
+    oiSampleKeepMin: 45,
     // Background loads (instruments) may wait; a chart request must not hang on a blackholed Bybit
     restTimeoutMs: 10_000,
     requestTimeoutMs: 3000,
@@ -141,7 +143,44 @@ export const DEFAULTS = {
       nearAtr: 0.3,
       confirmRvol: 1.5,
       falseAtr: 0.25,
+      // §10.3 «Пробой»: price beyond the level by this much ATR (a buffer against one-tick pokes)
+      breakAtr: 0.1,
+      // §10.3 touches: candles of the N whose high (low) is within touchAtr × ATR of H_N (L_N); at least minTouches
+      touchAtr: 0.25,
+      minTouches: 2,
+      // §10.3 consolidation: (H_N − L_N) / ATR ≤ rangeAtr, or Squeeze ≥ squeezeMin
+      consolidation: { rangeAtr: 6, squeezeMin: 0.75 },
+      // §10.3 Squeeze = 1 − PercentRank₁₀₀(BBW₂₀), RVOL = V̂ / SMA₂₀(V), trend vs EMA50
+      bbwPeriod: 20,
+      squeezeRankPeriod: 100,
+      rvolPeriod: 20,
+      trendEmaPeriod: 50,
+      // §10.3 «Подтверждён» holds this many 15m candles; «Ложный пробой» counts within failWithinBars of the break
+      confirmedHoldBars: 2,
+      failWithinBars: 2,
+      // §10.3 «Ложный пробой» is shown this long, then removed
+      failedShowMin: 5,
+      // §10.3 «перегрет»: body of the breakout candle above this many ATR
+      overheatBodyAtr: 3,
+      // A «Готовится» row whose condition lapses stays this long before it is removed (no flicker on the 0.3 ATR edge)
+      preparingGraceSec: 60,
+      // §10.3 Breakout Strength weights (sum 100); the OI term uses ΔOI over oiChangeMin minutes (3 candles of 15m)
+      strength: { rvol: 30, squeeze: 20, touches: 15, oi: 15, taker: 10, trend: 10 },
+      strengthScale: { rvolMinus1: 2, touches: 4, oiPct: 3, takerShare: 0.15 },
+      oiChangeMin: 45,
     },
+    // §10.1 Universe: what the Breakout and (later) the scalp rating scan
+    universe: {
+      minQuoteVol24h: 20_000_000,
+      minListingDays: 3,
+      // Membership is recomputed this often from the live 24h turnover
+      refreshSec: 60,
+      // A symbol that left the Universe keeps its candles and kline streams this long, so a turnover dip does not cost a new warm-up
+      keepDroppedMin: 60,
+    },
+    // §10.3 live candles: `kline_15m` and `kline_5m` on two `/market` connections, SUBSCRIBE in batches of
+    // subscribeChunk streams with at least subscribeGapMs between commands
+    klines: { subscribeChunk: 200, subscribeGapMs: 150 },
     impulse: {
       pct5m: 5,
       repeat: { minIntervalMin: 15, stepPct: 2.5 },
@@ -184,6 +223,15 @@ export const DEFAULTS = {
     // Warm-up REST requests use at most this share of the Binance weight limit (2400/min; never above rest.budgetFrac),
     // so ~2000 weight for ~500 symbols spreads over about 3 minutes (§10.3)
     maxWeightFrac: 0.5,
+    // What the warm-up itself spends per minute: 0.3 × 2400 = 720 weight, ~180 symbols a minute, so ~500 symbols
+    // take ~3 minutes and the rest of the 50% budget stays free for the chart's own requests (§10.3)
+    paceFrac: 0.3,
+    // Requests in flight at once
+    concurrency: 2,
+    // Progress and X-MBX-USED-WEIGHT-1M are logged this often while a warm-up runs
+    logSec: 10,
+    // Pause after a failed request (REST down, 429) before the symbol is tried again
+    retrySec: 10,
   },
 
   rating: {

@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
+import type { Ticker24h } from "@/lib/exchange/binance/tickers";
+import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
+import { WsManager } from "@/lib/ws/ws-manager";
+import type { JournalEntry } from "@/lib/signals/journal";
+import type { Candle, TF } from "@/lib/types";
+import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "./breakout-screener";
+import { ScreenerEngine, type EngineEvent } from "./engine";
+
+const quietLog = { info: vi.fn(), warn: vi.fn() };
+const NOW = 1_800_000_000_000;
+const DAY = 86_400_000;
+const TF_MS: Partial<Record<TF, number>> = { "5m": 300_000, "15m": 900_000 };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+afterEach(() => vi.useRealTimers());
+
+const info = (symbol: string, onboardDate = NOW - 30 * DAY): SymbolInfo => ({ symbol, baseAsset: symbol, tickSize: "0.01", pricePrecision: 2, onboardDate });
+
+/**
+ * `limit` candles of `tf` ending with the forming one: a calm range 99.5…100.5 around 100. A «hot» symbol's
+ * forming 15m candle trades at 101 with ten times the usual volume: a long Breakout as soon as it is warm.
+ */
+function history(tf: TF, limit: number, hot: boolean, now = Date.now()): Candle[] {
+  const step = TF_MS[tf]!;
+  const formingT = Math.floor(now / step) * step;
+  return Array.from({ length: limit }, (_, i) => {
+    const t = formingT - (limit - 1 - i) * step;
+    const forming = i === limit - 1;
+    const c = forming && hot && tf === "15m" ? 101 : 100;
+    return { t, o: 100, h: Math.max(100.5, c), l: 99.5, c, v: 10, qv: forming && hot ? 50_000 : 1000, takerBuyQv: forming && hot ? 40_000 : 500, trades: 10, closed: !forming };
+  });
+}
+
+function makeScreener(server: FakeWsServer, hot: Set<string>, loads: { symbol: string; tf: TF; limit: number; at: number }[] = []) {
+  const ws = new WsManager<KlineRoute>({ baseUrl: "wss://fake.test", protocol: KLINE_PROTOCOL, createSocket: server.createSocket, log: quietLog });
+  return new BreakoutScreener({
+    ws, log: quietLog,
+    loadKlines: async (symbol, tf, limit) => {
+      loads.push({ symbol, tf, limit, at: Date.now() });
+      await new Promise((r) => setTimeout(r, 150));
+      return history(tf, limit, hot.has(symbol));
+    },
+    weightLimit: () => 2400,
+    usedWeight1m: () => 0,
+  });
+}
+
+test("the Universe: ≥ 20M turnover and listed ≥ 3 days; kline streams in batches of 200, ≥ 150 ms apart, on two connections", async () => {
+  const server = new FakeWsServer();
+  const screener = makeScreener(server, new Set());
+  screener.start();
+  const listed = [
+    info("NEWUSDT", NOW - 2 * DAY), info("THINUSDT"),
+    ...Array.from({ length: 450 }, (_, i) => info(`S${i}USDT`)),
+  ];
+  const turnover = (s: string) => (s === "THINUSDT" ? 19_000_000 : 30_000_000);
+  screener.refreshUniverse(listed, turnover, NOW, true);
+  expect(screener.members().size).toBe(450);
+  expect(screener.members().has("NEWUSDT")).toBe(false);
+  expect(screener.members().has("THINUSDT")).toBe(false);
+  await vi.advanceTimersByTimeAsync(2000);
+
+  expect(server.live).toHaveLength(2);
+  for (const conn of server.live) {
+    expect(conn.url).toBe("wss://fake.test/market/ws");
+    const subs = conn.sent.filter((m) => m.method === "SUBSCRIBE");
+    expect(subs.map((m) => m.params!.length)).toEqual([200, 200, 50]);
+    const times = conn.sentAt.slice(0, 3);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(150);
+  }
+  const streams = server.live.flatMap((c) => [...c.subscriptions]);
+  expect(streams).toContain("s0usdt@kline_15m");
+  expect(streams).toContain("s0usdt@kline_5m");
+  expect(screener.warmup().total).toBe(450);
+  screener.stop();
+});
+
+test("warm-up loads 200 closed 15m + 300 closed 5m candles per symbol (limit 201 / 301), largest turnover first", async () => {
+  const server = new FakeWsServer();
+  const loads: { symbol: string; tf: TF; limit: number; at: number }[] = [];
+  const screener = makeScreener(server, new Set(), loads);
+  screener.start();
+  screener.refreshUniverse([info("AUSDT"), info("BUSDT"), info("CUSDT")], (s) => ({ AUSDT: 3e7, BUSDT: 9e7, CUSDT: 5e7 })[s] ?? 0, NOW, true);
+  expect(screener.warmup()).toEqual({ ready: 0, total: 3 });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(loads.filter((l) => l.tf === "15m").map((l) => l.symbol)).toEqual(["BUSDT", "CUSDT", "AUSDT"]);
+  expect(new Set(loads.map((l) => `${l.tf}:${l.limit}`))).toEqual(new Set(["15m:201", "5m:301"]));
+  expect(screener.warmup()).toEqual({ ready: 3, total: 3 });
+  expect(screener.rvol5m("AUSDT", Date.now())).not.toBeNull();
+  screener.stop();
+});
+
+test("after a restart, a Breakout is on the stream ≤ 60 s later (500 symbols, the hot one among the larger)", async () => {
+  const symbols = Array.from({ length: 500 }, (_, i) => `S${String(i).padStart(3, "0")}USDT`);
+  const hotSymbol = symbols[150]; // the 151st largest turnover
+  const marketServer = new FakeWsServer();
+  const klineServer = new FakeWsServer();
+  const breakout = makeScreener(klineServer, new Set([hotSymbol]));
+  const engine = new ScreenerEngine({
+    ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: marketServer.createSocket, log: quietLog }),
+    loadListed: async () => symbols.map((s) => info(s)),
+    loadTickers: async () => symbols.map((symbol, i): Ticker24h => ({ symbol, last: 100, change24hPct: 0, quoteVolume24h: 1e9 - i * 1e6 })),
+    now: () => Date.now(),
+    breakout,
+    journal: (entries) => journal.push(...entries),
+    log: quietLog,
+  });
+  const journal: JournalEntry[] = [];
+  const events: { at: number; event: EngineEvent }[] = [];
+  engine.onEvent((event) => events.push({ at: Date.now(), event }));
+  const startedAt = Date.now();
+  engine.start();
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  const signal = events.find((e) => e.event.type === "signal" && e.event.data.signal.kind === "breakout15m");
+  expect(signal, "no Breakout signal within 60 s").toBeDefined();
+  expect(signal!.at - startedAt).toBeLessThanOrEqual(60_000);
+  expect(signal!.event.type === "signal" && signal!.event.data.signal).toMatchObject({ symbol: hotSymbol, side: "long", state: "breaking", level: 100.5 });
+  const row = engine.snapshot().breakouts.find((r) => r.symbol === hotSymbol);
+  expect(row).toMatchObject({ state: "breaking", level: 100.5, distPct: 0.5 });
+  expect(row!.rvol).toBeGreaterThan(1.5);
+  // journaled in `signals` (PRD §10.4)
+  expect(journal.find((j) => j.kind === "breakout15m")).toMatchObject({ symbol: hotSymbol, event: "raised", state: "breaking", side: "long" });
+  // the warm-up is still running for the smaller symbols, and the stream says so
+  const warmup = engine.snapshot().warmup;
+  expect(warmup.total).toBe(500);
+  expect(warmup.ready).toBeGreaterThan(150);
+  expect(warmup.ready).toBeLessThan(500);
+  engine.stop();
+});
+
+test("a symbol whose series goes stale ends its rows instead of freezing them; a 50-candle page repairs it", async () => {
+  const server = new FakeWsServer();
+  const loads: { symbol: string; tf: TF; limit: number; at: number }[] = [];
+  const screener = makeScreener(server, new Set(["AUSDT"]), loads);
+  screener.start();
+  screener.refreshUniverse([info("AUSDT")], () => 5e7, NOW, true);
+  await vi.advanceTimersByTimeAsync(2000);
+  const events = screener.tick(Date.now(), () => 101);
+  expect(events.map((e) => [e.type, e.row.state])).toEqual([["raised", "breaking"]]);
+
+  // the stream skips a close: the 15m series is stale, the row ends at the next tick
+  const formingT = Math.floor(Date.now() / 900_000) * 900_000;
+  server.push("market", { e: "kline", E: Date.now(), s: "AUSDT", k: { t: formingT + 900_000, i: "15m", x: false, n: 1, o: "101", h: "101", l: "101", c: "101", v: "1", q: "100", Q: "50" } });
+  expect(screener.warmup().ready).toBe(0);
+  expect(screener.tick(Date.now(), () => 101).map((e) => e.type)).toEqual(["expired"]);
+  expect(screener.rows()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(loads.at(-1)).toMatchObject({ symbol: "AUSDT", tf: "15m", limit: 51 });
+  screener.stop();
+});

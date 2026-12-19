@@ -45,7 +45,7 @@ export class ServerStream {
       });
     on("snapshot", (raw) => snapshotEvent.parse(raw), (e) => {
       this.assets.applySnapshot(e);
-      this.signals.applySnapshot(e.impulses);
+      this.signals.applySnapshot(e);
     });
     on("tickers", (raw) => tickersEvent.parse(raw), (e) => this.assets.applyTickers(e));
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));

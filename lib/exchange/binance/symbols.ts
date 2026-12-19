@@ -9,12 +9,18 @@ const exchangeInfo = z.object({
       status: z.string(),
       quoteAsset: z.string(),
       pricePrecision: z.number().int(),
+      // listing time, ms (PRD §10.1: the Universe wants ≥ 3 days of history)
+      onboardDate: z.number().optional(),
       filters: z.array(z.object({ filterType: z.string() }).loose()),
     }),
   ),
 });
 
-export interface SymbolInfo { symbol: string; baseAsset: string; tickSize: string; pricePrecision: number; }
+export interface SymbolInfo {
+  symbol: string; baseAsset: string; tickSize: string; pricePrecision: number;
+  /** Listing time in ms from exchangeInfo; undefined when Binance does not send it. */
+  onboardDate?: number;
+}
 
 /** Base assets that are themselves stablecoins: a stablecoin-vs-USDT perpetual never moves (PRD §9). */
 const STABLECOIN_BASES: ReadonlySet<string> = new Set([
@@ -34,7 +40,10 @@ export function parseExchangeInfo(raw: unknown): SymbolInfo[] {
     const price = s.filters.find((f) => f.filterType === "PRICE_FILTER");
     const tickSize = z.string().safeParse(price?.tickSize);
     if (!tickSize.success) continue;
-    out.push({ symbol: s.symbol, baseAsset: s.baseAsset, tickSize: tickSize.data, pricePrecision: s.pricePrecision });
+    out.push({
+      symbol: s.symbol, baseAsset: s.baseAsset, tickSize: tickSize.data, pricePrecision: s.pricePrecision,
+      ...(s.onboardDate !== undefined && { onboardDate: s.onboardDate }),
+    });
   }
   return out;
 }

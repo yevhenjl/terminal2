@@ -220,3 +220,20 @@ test("«ΔOI 15м» falls back to the minute before when the 15-minute sample wa
   expect(service.change15mPct("BTCUSDT")).toBeCloseTo(4, 6);
   service.stop();
 });
+
+test("ΔOI 45 min of the Breakout (PRD §10.3) reads the sample of 45 minutes ago; samples are kept that long", async () => {
+  const { service } = setup();
+  service.start();
+  await vi.advanceTimersByTimeAsync(50);
+  bybit.push(snapshot("BTCUSDT", "50000"));
+  await vi.advanceTimersByTimeAsync(5000);
+  for (let minute = 1; minute <= 45; minute++) {
+    bybit.push(delta("BTCUSDT", String(50000 + minute * 100)));
+    await vi.advanceTimersByTimeAsync(60_000);
+  }
+  // 54500 against 50000 → +9%; 15 minutes: 54500 against 53000
+  expect(service.changePct("BTCUSDT", 45)).toBeCloseTo(9, 6);
+  expect(service.change15mPct("BTCUSDT")).toBeCloseTo((54500 / 53000 - 1) * 100, 6);
+  expect(service.changePct("BTCUSDT", 60)).toBeNull();
+  service.stop();
+});

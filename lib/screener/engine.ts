@@ -5,7 +5,9 @@ import { consoleLogger, type Logger } from "@/lib/log";
 import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { Candle } from "@/lib/types";
-import type { DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent } from "./events";
+import type { BreakoutEvent } from "./breakout";
+import type { BreakoutScreener } from "./breakout-screener";
+import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { PriceRing } from "./price-ring";
 
@@ -26,6 +28,8 @@ export interface ScreenerEngineOptions {
   impulseMode?: () => ImpulseMode;
   /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown. */
   oiChange15m?: (symbol: string) => number | null;
+  /** Breakout 15m over the Universe (PRD §10.3); without it the engine runs the Impulse only. */
+  breakout?: BreakoutScreener;
   log?: Logger;
 }
 
@@ -71,10 +75,16 @@ const sameRow = (a: TickerRow | null, b: TickerRow) =>
 export class ScreenerEngine {
   private readonly states = new Map<string, SymbolState>();
   private listed: Set<string> | null = null;
+  private listedInfo: SymbolInfo[] = [];
+  /** Set when the list or the turnovers were (re)loaded: the Universe is recomputed at the next tick. */
+  private universeDirty = false;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
   private readonly impulses = new ImpulseTracker();
   /** The Impulse row of each symbol as last sent, to put only changes into `diff`. */
   private readonly emittedImpulses = new Map<string, string>();
+  /** The same for Breakout rows, by `SYMBOL:side`. */
+  private readonly emittedBreakouts = new Map<string, string>();
+  private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
   private coldStarted = false;
   private readonly log: Logger;
@@ -94,6 +104,7 @@ export class ScreenerEngine {
     this.started = true;
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
+    this.opts.breakout?.start();
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -102,6 +113,7 @@ export class ScreenerEngine {
   stop(): void {
     this.started = false;
     this.coldStarted = false; // a later start fills the buffer again
+    this.opts.breakout?.stop();
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -118,7 +130,7 @@ export class ScreenerEngine {
       const row = this.rowOf(symbol, state, sec);
       if (row) tickers.push(row);
     }
-    return { ts, tickers, impulses: this.impulseRows() };
+    return { ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus() };
   }
 
   /** Every event the engine publishes (`tickers` once a second, `diff` and `signal` when there are any). */
@@ -195,9 +207,10 @@ export class ScreenerEngine {
     for (const symbol of this.impulses.symbols()) {
       if (!this.listed?.has(symbol)) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
+    const breakoutEvents = this.breakoutStep(ts);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
-    this.publishImpulses(ts, impulseEvents);
+    this.publishSignals(ts, impulseEvents, breakoutEvents);
   }
 
   /** The Impulse of one symbol at this second (PRD §10.2): only symbols at or above the turnover floor are scanned. */
@@ -218,8 +231,31 @@ export class ScreenerEngine {
     }
   }
 
-  /** Journal, `diff` (rows that changed and rows that left) and one `signal` per new Signal. */
-  private publishImpulses(ts: number, events: ImpulseEvent[]): void {
+  /** The Breakout of this second: the Universe follows the list and the live turnovers (PRD §10.1). */
+  private breakoutStep(ts: number): BreakoutEvent[] {
+    const breakout = this.opts.breakout;
+    if (!breakout || !this.listed || !this.tickers24hLoaded) return [];
+    try {
+      const turnover = (symbol: string) => this.states.get(symbol)?.quoteVolume24h ?? 0;
+      breakout.refreshUniverse(this.listedInfo, turnover, ts, this.universeDirty);
+      this.universeDirty = false;
+      return breakout.tick(ts, (symbol) => this.states.get(symbol)?.last ?? null);
+    } catch (error) {
+      this.log.warn("screener: breakout step failed", { error: String(error) });
+      return [];
+    }
+  }
+
+  private breakoutRows(): BreakoutRow[] {
+    return this.opts.breakout?.rows() ?? [];
+  }
+
+  private warmupStatus(): WarmupStatus {
+    return this.opts.breakout?.warmup() ?? { ready: 0, total: 0 };
+  }
+
+  /** Journal, `diff` (rows that changed and rows that left) and one `signal` per new Signal or Breakout step. */
+  private publishSignals(ts: number, events: ImpulseEvent[], breakoutEvents: BreakoutEvent[]): void {
     const journal: JournalEntry[] = [];
     const signals: SignalEvent[] = [];
     for (const event of events) {
@@ -231,6 +267,16 @@ export class ScreenerEngine {
       });
       if (event.type === "raised") signals.push({ ts, signal: event.signal });
     }
+    for (const event of breakoutEvents) {
+      const { row } = event;
+      journal.push({
+        signalId: row.id, ts, symbol: row.symbol, kind: "breakout15m", side: row.side,
+        event: event.type === "raised" ? "raised" : "state", state: row.state, payload: row,
+      });
+      // what a trader acts on reaches the browser as `signal` (pulse, later the notifications of PRD §10.4): a break
+      // and its confirmation. «Готовится» and «Ложный пробой» are journaled and shown, but do not pulse
+      if (event.type !== "expired" && (row.state === "breaking" || row.state === "confirmed")) signals.push({ ts, signal: event.signal });
+    }
     if (journal.length > 0 && this.opts.journal) {
       try {
         this.opts.journal(journal);
@@ -240,7 +286,7 @@ export class ScreenerEngine {
     }
 
     const upserts: ImpulseRow[] = [];
-    const current = new Map(this.impulseRows().map((r) => [r.symbol, r]));
+    const current = new Map(this.impulseRows(ts).map((r) => [r.symbol, r]));
     for (const [symbol, row] of current) {
       const json = JSON.stringify(row);
       if (this.emittedImpulses.get(symbol) === json) continue;
@@ -253,13 +299,38 @@ export class ScreenerEngine {
       this.emittedImpulses.delete(symbol);
       removed.push(symbol);
     }
-    if (upserts.length > 0 || removed.length > 0) this.publish({ type: "diff", data: { ts, impulses: upserts, removed } });
+    const breakouts: BreakoutRow[] = [];
+    const currentBreakouts = new Map(this.breakoutRows().map((r) => [`${r.symbol}:${r.side}`, r]));
+    for (const [key, row] of currentBreakouts) {
+      const json = JSON.stringify(row);
+      if (this.emittedBreakouts.get(key) === json) continue;
+      this.emittedBreakouts.set(key, json);
+      breakouts.push(row);
+    }
+    const removedBreakouts: string[] = [];
+    for (const key of this.emittedBreakouts.keys()) {
+      if (currentBreakouts.has(key)) continue;
+      this.emittedBreakouts.delete(key);
+      removedBreakouts.push(key);
+    }
+    const warmup = this.warmupStatus();
+    const warmupJson = JSON.stringify(warmup);
+    const warmupChanged = warmupJson !== this.emittedWarmup;
+    this.emittedWarmup = warmupJson;
+    if (upserts.length > 0 || removed.length > 0 || breakouts.length > 0 || removedBreakouts.length > 0 || warmupChanged) {
+      this.publish({
+        type: "diff",
+        data: { ts, impulses: upserts, removed, breakouts, removedBreakouts, ...(warmupChanged && { warmup }) },
+      });
+    }
     for (const signal of signals) this.publish({ type: "signal", data: signal });
   }
 
-  /** The tracker's rows with the OI column filled in. */
-  private impulseRows(): ImpulseRow[] {
-    return this.impulses.rows().map((row) => ({ ...row, oiChg15mPct: this.oiChange(row.symbol) }));
+  /** The tracker's rows with the OI and RVOL columns filled in. */
+  private impulseRows(ts: number): ImpulseRow[] {
+    return this.impulses.rows().map((row) => ({
+      ...row, oiChg15mPct: this.oiChange(row.symbol), rvol5m: this.opts.breakout?.rvol5m(row.symbol, ts) ?? null,
+    }));
   }
 
   private oiChange(symbol: string): number | null {
@@ -287,6 +358,8 @@ export class ScreenerEngine {
     try {
       const symbols = await this.opts.loadListed();
       this.listed = new Set(symbols.map((s) => s.symbol));
+      this.listedInfo = symbols;
+      this.universeDirty = true;
       for (const state of this.states.values()) state.emitted = null; // a changed list re-sends everything
       delayMs = DEFAULTS.rest.exchangeInfoCacheMin * 60_000;
       this.log.info("screener: list loaded", { symbols: this.listed.size });
@@ -307,6 +380,7 @@ export class ScreenerEngine {
         state.quoteVolume24h = t.quoteVolume24h;
       }
       this.tickers24hLoaded = true;
+      this.universeDirty = true;
       void this.coldStart();
     } catch (error) {
       this.log.warn("screener: 24h tickers load failed, retrying", { error: String(error) });
