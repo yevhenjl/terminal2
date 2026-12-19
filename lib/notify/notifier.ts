@@ -15,6 +15,9 @@ export interface NotifyEnv {
 
 export interface NotifyOutcome { sound: boolean; notification: boolean }
 
+/** A notification closes itself after this long. */
+const NOTIFICATION_TTL_MS = 5 * 60_000;
+
 /** How many signal ids are remembered to drop repeats. */
 const SEEN_MAX = 500;
 
@@ -34,19 +37,20 @@ export class SignalNotifier {
 
   handle(signal: Signal): NotifyOutcome {
     const none = { sound: false, notification: false };
-    // the same Signal again (another stream connection, a repeated event) is not news
-    if (this.seen.has(signal.id)) return none;
-    this.seen.add(signal.id);
-    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
-
+    // the same event again (a repeated `signal`) is not news; a Breakout's break and its confirmation share one id
+    // and are two events, each judged by its own strength (a break at 65 that confirms at 78 is notified once, at 78)
+    const key = `${signal.id}:${signal.state ?? ""}`;
+    if (this.seen.has(key)) return none;
     const { notify, favorites } = this.current();
     if (!shouldNotify(signal, notify, favorites)) return none;
+    this.seen.add(key);
+    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
 
     const sound = notify.sound && this.player.play(soundKind(signal), notify.volume);
     let notification = false;
     if (notify.browser && !this.env.hasFocus() && this.env.permission() === "granted") {
       const { title, body } = notificationText(signal);
-      this.env.show(title, { body, tag: signal.id, onClick: () => this.onOpen(signal) });
+      this.env.show(title, { body, tag: key, onClick: () => this.onOpen(signal) });
       notification = true;
     }
     return { sound, notification };
@@ -66,6 +70,8 @@ export function browserEnv(): NotifyEnv {
           onClick();
           n.close();
         };
+        // a 5m signal is stale after a few minutes: do not let them pile up in the notification centre
+        setTimeout(() => n.close(), NOTIFICATION_TTL_MS);
       } catch (error) {
         // e.g. Chrome on Android allows notifications only from a service worker
         console.warn("notify: notification not shown:", error);

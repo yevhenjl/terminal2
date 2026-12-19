@@ -22,7 +22,7 @@ function setup(opts: { focused?: boolean; permission?: Permission; notify?: Part
 test("a notification only when the tab is not focused; the sound either way", () => {
   const { notifier, state, shown, play } = setup();
   expect(notifier.handle(signal({ id: "a" }))).toEqual({ sound: true, notification: true });
-  expect(shown[0]).toMatchObject({ title: "SOLUSDT ▲", tag: "a" });
+  expect(shown[0]).toMatchObject({ title: "SOLUSDT ▲", tag: "a:" });
   state.focused = true;
   expect(notifier.handle(signal({ id: "b" }))).toEqual({ sound: true, notification: false });
   expect(shown).toHaveLength(1);
@@ -62,4 +62,17 @@ test("the same Signal twice is handled once; a click on the notification opens t
   expect(notifier.handle(signal())).toEqual({ sound: false, notification: false });
   shown[0].onClick();
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
+});
+
+test("a Breakout's break and its confirmation are two events: a break below the threshold that confirms above it is notified once, at the confirmation", () => {
+  const { notifier, shown } = setup();
+  const b = { id: "br", kind: "breakout15m" as const, side: "long" as const, level: 10 };
+  expect(notifier.handle(signal({ ...b, state: "breaking", strength: 65 })).notification).toBe(false);
+  expect(notifier.handle(signal({ ...b, state: "confirmed", strength: 78 })).notification).toBe(true);
+  expect(notifier.handle(signal({ ...b, state: "confirmed", strength: 78 })).notification).toBe(false);
+  expect(shown.map((n) => n.body)).toEqual(["Пробой 15m подтверждён вверх · сила 78"]);
+  const { notifier: n2, shown: s2 } = setup();
+  n2.handle(signal({ ...b, state: "breaking", strength: 80 }));
+  n2.handle(signal({ ...b, state: "confirmed", strength: 82 }));
+  expect(s2).toHaveLength(2);
 });

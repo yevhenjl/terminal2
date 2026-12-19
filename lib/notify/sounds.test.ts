@@ -45,11 +45,20 @@ test("the three sounds differ; volume scales the level and 0 plays nothing", () 
   expect(peaks[2]).toBeCloseTo(0.1);
 });
 
-test("a context the browser suspended is resumed on the next gesture", () => {
-  const { ctx } = fakeContext("suspended");
+test("a suspended context plays nothing and says so; a later gesture resumes it", () => {
+  const { ctx, started } = fakeContext("suspended");
+  const state = ctx as { state: string };
   const player = new SoundPlayer(() => ctx);
-  player.unlock();
+  player.unlock(); // e.g. a key press the browser did not count as a gesture
   expect(ctx.resume).toHaveBeenCalledTimes(1);
+  expect(player.unlocked).toBe(false);
+  expect(player.play("long", 1)).toBe(false);
+  expect(started).toEqual([]);
+  state.state = "running";
+  expect(player.play("long", 1)).toBe(true);
+  state.state = "suspended"; // the browser suspended it again later
+  player.unlock();
+  expect(ctx.resume).toHaveBeenCalledTimes(3);
 });
 
 test("without Web Audio the player stays locked", () => {

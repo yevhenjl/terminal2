@@ -34,11 +34,15 @@ export class SoundPlayer {
 
   constructor(private readonly createContext: () => AudioContextLike | null = defaultContext) {}
 
+  /** A context exists and is running: sound can be played now. */
   get unlocked(): boolean {
-    return this.context !== null;
+    return this.context?.state === "running";
   }
 
-  /** Call from a user gesture; later calls only resume a context the browser suspended. */
+  /**
+   * Call from every user gesture: the first creates the context, later ones resume it if the browser suspended it
+   * (a key press that did not count as a gesture, a background tab in Safari, a changed audio output).
+   */
   unlock(): void {
     if (!this.context) this.context = this.createContext();
     if (this.context?.state === "suspended") void this.context.resume().catch(() => {});
@@ -48,6 +52,10 @@ export class SoundPlayer {
   play(kind: SoundKind, volume: number): boolean {
     const ctx = this.context;
     if (!ctx || volume <= 0) return false;
+    if (ctx.state !== "running") {
+      void ctx.resume().catch(() => {}); // may work if the page still has a recent gesture; this sound is lost
+      return false;
+    }
     const start = ctx.currentTime + 0.01;
     for (const tone of SOUNDS[kind]) {
       const osc = ctx.createOscillator();

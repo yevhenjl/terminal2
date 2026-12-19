@@ -36,4 +36,5 @@ test("notification text names the symbol, direction and the number that matters"
   expect(notificationText(impulse())).toEqual({ title: "SOLUSDT ▲", body: "Импульс ≥5%/5m +5.53%" });
   expect(notificationText(impulse({ side: "short", movePct: -6.1 }))).toEqual({ title: "SOLUSDT ▼", body: "Импульс ≥5%/5m -6.10%" });
   expect(notificationText(breakout({ strength: 78.4 }))).toEqual({ title: "ETHUSDT ▼", body: "Пробой 15m вниз · сила 78" });
+  expect(notificationText(breakout({ state: "confirmed", side: "long", strength: 81 })).body).toBe("Пробой 15m подтверждён вверх · сила 81");
 });

@@ -30,5 +30,6 @@ export function notificationText(signal: Signal): { title: string; body: string 
     return { title, body: `Импульс ≥5%/5m${move}` };
   }
   const strength = signal.strength === undefined ? "" : ` · сила ${Math.round(signal.strength)}`;
-  return { title, body: `Пробой 15m ${signal.side === "long" ? "вверх" : "вниз"}${strength}` };
+  const what = signal.state === "confirmed" ? "Пробой 15m подтверждён" : "Пробой 15m";
+  return { title, body: `${what} ${signal.side === "long" ? "вверх" : "вниз"}${strength}` };
 }

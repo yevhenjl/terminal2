@@ -103,7 +103,7 @@ const IMPULSE = [1320, 1320, 1320];
 
 test("notification only when unfocused, sound only after the first click, M mutes, filters hold", async ({ page }) => {
   await installRecorders(page);
-  await mockBackend(page, {
+  const backend = await mockBackend(page, {
     assets: true,
     settings: { favorites: ["SOLUSDT", "ETHUSDT"], notify: { ...defaultSettings().notify, favoritesOnly: true } },
   });
@@ -139,6 +139,7 @@ test("notification only when unfocused, sound only after the first click, M mute
   // 4. `M` mutes (saved in the settings, shown in the top bar): a new Impulse makes no sound
   await page.locator("body").press("m");
   await expect(page.getByTestId("sound-toggle")).toHaveAttribute("data-sound", "off");
+  expect(backend.settingsPuts.at(-1)?.notify?.sound).toBe(false); // saved on the server, so it survives a reload
   stream.release([impulse("SOLUSDT", "short")]);
   await expect.poll(() => stream.delivered()).toBe(true); // the signal reached the page
   await page.waitForTimeout(300);
@@ -147,6 +148,7 @@ test("notification only when unfocused, sound only after the first click, M mute
   // 5. `M` again: sound is back
   await page.locator("body").press("m");
   await expect(page.getByTestId("sound-toggle")).toHaveAttribute("data-sound", "on");
+  expect(backend.settingsPuts.at(-1)?.notify?.sound).toBe(true);
   stream.release([impulse("SOLUSDT")]);
   await expect.poll(() => tones(page)).toEqual([...SHORT, ...LONG, ...IMPULSE, ...IMPULSE]);
 

@@ -18,12 +18,8 @@ export function useSignalNotifications(settings: Settings, onOpen: (signal: Sign
   useEffect(() => { latest.current = { settings, onOpen }; }, [settings, onOpen]);
 
   useEffect(() => {
-    const unlock = () => {
-      player.unlock();
-      if (!player.unlocked) return; // no Web Audio in this browser: keep listening costs nothing
-      window.removeEventListener("pointerdown", unlock, true);
-      window.removeEventListener("keydown", unlock, true);
-    };
+    // kept for the page's life: the browser can suspend the context again later, and a gesture resumes it
+    const unlock = () => player.unlock();
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", unlock, true);
     return () => {

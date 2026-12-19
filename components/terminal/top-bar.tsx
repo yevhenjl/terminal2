@@ -57,8 +57,8 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
       </span>
       {onToggleSound && (
         <button
-          type="button" onClick={onToggleSound} aria-pressed={!soundOn}
-          aria-label={soundOn ? "Выключить звук (M)" : "Включить звук (M)"} title={soundOn ? "Звук сигналов включён (M)" : "Звук сигналов выключен (M)"}
+          type="button" onClick={onToggleSound} aria-pressed={!!soundOn}
+          aria-label="Звук сигналов (M)" title={soundOn ? "Звук сигналов включён (M)" : "Звук сигналов выключен (M)"}
           className={soundOn ? "text-muted-foreground hover:text-foreground" : "text-yellow-500 hover:text-yellow-400"}
           data-testid="sound-toggle" data-sound={soundOn ? "on" : "off"}
         >

@@ -135,6 +135,8 @@ function NotifySettings({ notify, onChange, onTestSound }: {
   onTestSound?: (kind: SoundKind, volume: number) => void;
 }) {
   const [permission, setPermission] = useState<Permission>(notificationPermission);
+  // the slider position while it is dragged, so «Проверить» plays at the volume being chosen
+  const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
   const set = (patch: Partial<Settings["notify"]>) => onChange({ ...notify, ...patch });
   const ask = () => { void requestNotificationPermission().then(setPermission, () => setPermission(notificationPermission())); };
   return (
@@ -156,13 +158,16 @@ function NotifySettings({ notify, onChange, onTestSound }: {
       <CheckboxField label="Только избранное" checked={notify.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
       <NumberField label="Пробой: сила не ниже (0–100)" value={notify.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
       <CheckboxField label="Звук (M — вкл/выкл)" checked={notify.sound} onChange={(sound) => set({ sound })} />
-      <VolumeField value={notify.volume} disabled={!notify.sound} onCommit={(volume) => set({ volume })} />
+      <VolumeField
+        value={notify.volume} disabled={!notify.sound} draft={volumeDraft} onDraft={setVolumeDraft}
+        onCommit={(volume) => set({ volume })}
+      />
       {onTestSound && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           Проверить:
           {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"]] as [SoundKind, string][]).map(([kind, text]) => (
             <button
-              key={kind} type="button" onClick={() => onTestSound(kind, notify.volume)}
+              key={kind} type="button" onClick={() => onTestSound(kind, volumeDraft === null ? notify.volume : volumeDraft / 100)}
               className="rounded-md border border-input px-2 py-1 text-foreground"
             >
               {text}
@@ -186,9 +191,10 @@ function CheckboxField({ label, checked, onChange }: { label: string; checked: b
 
 // Volume 0–100% in the field, 0..1 in the settings. The slider moves freely and is saved when let go
 // (pointer up, a key released, or focus leaving), not on every step of a drag.
-function VolumeField({ value, disabled, onCommit }: { value: number; disabled: boolean; onCommit: (value: number) => void }) {
+function VolumeField({ value, disabled, draft, onDraft: setDraft, onCommit }: {
+  value: number; disabled: boolean; draft: number | null; onDraft: (draft: number | null) => void; onCommit: (value: number) => void;
+}) {
   const id = useId();
-  const [draft, setDraft] = useState<number | null>(null);
   const shown = draft ?? Math.round(value * 100);
   const commit = () => {
     if (draft !== null && draft / 100 !== value) onCommit(draft / 100);
