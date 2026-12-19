@@ -31,6 +31,8 @@ export interface CandleFeedOptions {
   onStatus: (status: FeedStatus) => void;
   /** Called with the arrival time of every kline event of this stream (feeds the «данные устарели» check). */
   onData?: (at: number) => void;
+  /** Candles of the first history request (default `chart.historyBars`). */
+  historyLimit?: number;
   log?: Logger;
 }
 
@@ -152,7 +154,7 @@ export class CandleFeed {
   }
 
   private async loadSnapshot(): Promise<void> {
-    const history = await this.fetchWithRetry(DEFAULTS.chart.historyBars);
+    const history = await this.fetchWithRetry(this.opts.historyLimit ?? DEFAULTS.chart.historyBars);
     if (!history || this.stopped) return;
     const merged = mergeHistoryWithBuffer(history, [...this.buffer.values()]);
     this.buffer.clear();

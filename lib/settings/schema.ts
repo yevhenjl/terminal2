@@ -32,7 +32,7 @@ export const settingsSchema = {
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
   vwap: z.object({
     session: z.boolean(), bands: z.boolean(),
-    anchors: z.array(z.object({ symbol: z.string(), t: finite })),
+    anchors: z.array(z.object({ symbol: z.string(), t: finite })).max(DEFAULTS.vwap.maxAnchors),
   }),
   riskUsdt: finite.positive(),
   bookSource: z.enum(["bybit", "binance", "sum"]),
@@ -62,7 +62,7 @@ export function defaultSettings(): Settings {
     },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,
-    vwap: { session: false, bands: false, anchors: [] },
+    vwap: { session: false, bands: true, anchors: [] }, // bands only show with the lines (`V`), so on by default
     riskUsdt: DEFAULTS.risk.usdt,
     bookSource: DEFAULTS.book.source,
     rpi: false,

@@ -6,7 +6,7 @@ PRD: §5 «VWAP». Original task: T08b.
 
 **Blocked by:** 05 Full chart; 18 Fib Swing Leg anchor
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] VWAP matches hand calculation to 1 tick on fixture
-- [ ] Changing TF does not change the line value
+- [x] VWAP matches hand calculation to 1 tick on fixture
+- [x] Changing TF does not change the line value
