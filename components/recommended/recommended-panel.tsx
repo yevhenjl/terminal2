@@ -14,9 +14,12 @@ export interface RecommendedPanelProps {
   onClose: () => void;
 }
 
-// One entry per grid column: symbol · direction · M₅ · R₅ · signal time (PRD §10.2; RVOL, ΔOI, SR and
-// reversal are added by later tickets)
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_72px_72px_72px_120px] items-center gap-2 px-4";
+// One entry per grid column: symbol · direction · M₅ · R₅ · ΔOI 15 min · signal time (PRD §10.2; RVOL, SR
+// and reversal are added by later tickets)
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_72px_64px_64px_80px_120px] items-center gap-2 px-4";
+
+const oiTone = (pct: number | null) =>
+  pct === null ? "text-muted-foreground" : pct > 0 ? "text-emerald-400" : pct < 0 ? "text-red-400" : "";
 
 const timeOf = (ms: number) =>
   new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -57,6 +60,7 @@ export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: 
         <span>Направление</span>
         <span className="text-right">M₅</span>
         <span className="text-right">R₅</span>
+        <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут">ΔOI 15м</span>
         <span className="text-right">Время сигнала</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label="Импульс ≥5%/5m">
@@ -79,6 +83,12 @@ export function RecommendedPanel({ impulses, activeSymbol, onSelect, onClose }: 
               <span className={color}>{row.side === "long" ? "▲ вверх" : "▼ вниз"}</span>
               <span className={`text-right font-mono tabular-nums ${color}`}>{formatPct(row.m5Pct)}</span>
               <span className="text-right font-mono text-muted-foreground tabular-nums">{formatPct(row.r5Pct)}</span>
+              <span
+                className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`}
+                data-testid="impulse-oi"
+              >
+                {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
+              </span>
               <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>
                 {tail ? `сигнал ${minutesAgo(row.since, now || row.since)} мин назад` : timeOf(row.since)}
               </span>

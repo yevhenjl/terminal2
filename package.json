@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "fixtures:record": "bun scripts/fixtures-record.ts",
     "fixtures:record-oi": "bun scripts/record-oi.ts",
+    "fixtures:record-bybit-oi": "bun scripts/record-bybit-oi.ts",
     "backtest": "echo 'backtest is not implemented yet (ticket 41)' && exit 1"
   },
   "dependencies": {

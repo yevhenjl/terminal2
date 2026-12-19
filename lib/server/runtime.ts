@@ -9,7 +9,9 @@ import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import type { ImpulseMode } from "@/lib/screener/impulse";
 import { SignalJournal } from "@/lib/signals/journal";
+import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
 import { WsManager } from "@/lib/ws/ws-manager";
+import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi";
 import type { WsHealth } from "./health";
 import { getSymbols, getTickers24h } from "./market-data";
 import { settingsDb, settingsStore } from "./settings-store";
@@ -29,8 +31,9 @@ export async function fetchExchangeTime(): Promise<number> {
 
 interface Runtime {
   clock: ClockSync;
-  wsManagers: Map<string, WsManager>;
+  wsManagers: Map<string, Pick<WsManager<string>, "health">>;
   screener: ScreenerEngine | null;
+  bybitOi: BybitOiService | null;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -43,6 +46,7 @@ function runtime(): Runtime {
     clock: new ClockSync({ fetchTime: fetchExchangeTime }),
     wsManagers: new Map(),
     screener: null,
+    bybitOi: null,
   });
 }
 
@@ -93,6 +97,7 @@ export function screenerEngine(): ScreenerEngine {
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
       impulseMode: cachedImpulseMode(),
+      oiChange15m: (symbol) => bybitOi().change15mPct(symbol),
     });
   }
   return rt.screener;
@@ -110,15 +115,41 @@ function cachedImpulseMode(): () => ImpulseMode {
   };
 }
 
-/** Starts the screener engine (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
+/**
+ * Bybit OI for the whole screener (PRD §2, ADR-0001), one per process like the screener. With FIXTURES=1 it
+ * stays off: the recording has no Bybit, and nothing may leave the process.
+ */
+export function bybitOi(): BybitOiService {
+  const rt = runtime();
+  if (!rt.bybitOi) {
+    const ws = new WsManager<string>({ baseUrl: BYBIT_WS, protocol: BYBIT_PROTOCOL, createSocket: (url) => new WebSocket(url) });
+    registerWsManager("bybit", ws);
+    const clock = serverClock();
+    rt.bybitOi = new BybitOiService({
+      ws,
+      now: () => clock.exchangeNow(),
+      enabled: !fixturesEnabled(),
+      loadBinance: async () => {
+        const result = await getSymbols();
+        if (!result.ok) throw new Error(`exchangeInfo answered ${result.error.status}`);
+        return result.value;
+      },
+      loadInstruments: () => loadBybitInstruments(),
+    });
+  }
+  return rt.bybitOi;
+}
+
+/** Starts the screener engine and Bybit OI (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
 export function startScreener(): ScreenerEngine {
   const engine = screenerEngine();
   engine.start();
+  bybitOi().start();
   return engine;
 }
 
 /** Lets `/api/health` report a server-side WebSocket manager. */
-export function registerWsManager(name: string, manager: WsManager): void {
+export function registerWsManager(name: string, manager: Pick<WsManager<string>, "health">): void {
   runtime().wsManagers.set(name, manager);
 }
 

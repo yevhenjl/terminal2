@@ -18,7 +18,7 @@ import { ChartPanes } from "@/lib/chart/chart-panes";
 import { tfMs } from "@/lib/chart/countdown";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { OiFeed } from "@/lib/chart/oi-feed";
-import { oiPeriod } from "@/lib/exchange/binance/open-interest";
+import { oiPeriod, type OiSource } from "@/lib/exchange/binance/open-interest";
 import type { OiUnit } from "@/lib/chart/oi-series";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
@@ -60,6 +60,8 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   const shownRef = useRef<Candle[]>([]);
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
   const [oiUnit, setOiUnit] = useState<OiUnit>("usdt");
+  // «Сумма Binance + Bybit» by default: one exchange's OI is incomplete (PRD §8)
+  const [oiSource, setOiSource] = useState<OiSource>("sum");
   const [volumeReadout, setVolumeReadout] = useState<{ value: number | null; sma: number | null }>({ value: null, sma: null });
   // Top edges of the panes in px (comma separated), measured so the legends follow dragged separators
   const [tops, setTops] = useState("0,0,0");
@@ -78,12 +80,12 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   const oiFeed = useMemo(
     () => new OiFeed({
       symbol, candleMs: tfMs(tf), stepMs: oiStepMs,
-      fetchHistory: (endTime) => fetchOiHistory(symbol, tf, undefined, endTime),
-      fetchLive: () => fetchOiLive(symbol),
+      fetchHistory: (endTime) => fetchOiHistory(symbol, tf, undefined, endTime, oiSource),
+      fetchLive: () => fetchOiLive(symbol, undefined, oiSource),
       getPrice: () => ticker.snapshot().markPrice ?? ticker.snapshot().lastPrice ?? formingRef.current?.c ?? null,
       now: () => Date.now() + clockOffsetRef.current,
     }),
-    [symbol, tf, oiStepMs, ticker],
+    [symbol, tf, oiStepMs, ticker, oiSource],
   );
   /* eslint-enable react-hooks/refs, react-hooks/purity */
 
@@ -341,7 +343,10 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
       <VolumeLegend top={volumeTop} unit={volumeUnit} onUnitChange={setVolumeUnit} value={volumeReadout.value} sma={volumeReadout.sma} />
-      <OiLegend top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} candleMs={tfMs(tf)} stepMs={oiStepMs} />
+      <OiLegend
+        top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
+        candleMs={tfMs(tf)} stepMs={oiStepMs}
+      />
     </div>
   );
 }

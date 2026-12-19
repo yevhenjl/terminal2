@@ -6,6 +6,9 @@ import { backoffDelayMs } from "@/lib/ws/ws-manager";
 const DAY_MS = 86_400_000;
 const PRICE_RETRY_MS = 1000;
 
+/** How Bybit's half of «Сумма Binance + Bybit» went; null when the pane shows Binance alone. */
+export type BybitState = "ok" | "absent" | "unavailable" | null;
+
 export interface OiSnapshot {
   /** History and live points on the candle grid, ascending. */
   points: OIPoint[];
@@ -13,7 +16,17 @@ export interface OiSnapshot {
   loaded: boolean;
   /** Nothing older exists (Binance keeps ~30 days): the pane shows «нет данных» beyond it. */
   exhausted: boolean;
+  /** Bybit's history: `unavailable` empties the pane («нет данных», ADR-0001), `absent` means Binance only. */
+  bybit: BybitState;
+  /** Bybit's live value, as of the last poll. */
+  bybitLive: BybitState;
 }
+
+/** One `/api/oi` page; `bybit` is set when the page is a sum. */
+export interface OiPage { points: OIPoint[]; bybit?: Exclude<BybitState, null>; }
+
+/** One `/api/oi/live` answer: OI in coins (Binance, or the sum when `bybit` is `ok`). */
+export interface OiLive { oi: number; bybit?: Exclude<BybitState, null>; }
 
 export interface OiFeedOptions {
   symbol: string;
@@ -22,9 +35,9 @@ export interface OiFeedOptions {
   /** Period of Binance's series, ms (the chart timeframe, but 5m on the 1m chart). */
   stepMs: number;
   /** Aligned points of one `/api/oi` page: the latest, or with `endTime` those up to it. */
-  fetchHistory: (endTime?: number) => Promise<OIPoint[]>;
+  fetchHistory: (endTime?: number) => Promise<OiPage>;
   /** `/api/oi/live`: open interest in coins. */
-  fetchLive: () => Promise<{ oi: number }>;
+  fetchLive: () => Promise<OiLive>;
   /** Mark price for coins → USDT; null while unknown. */
   getPrice: () => number | null;
   /** Exchange time now, ms. */
@@ -41,7 +54,7 @@ export interface OiFeedOptions {
 export class OiFeed {
   private history: OIPoint[] = [];
   private readonly live = new Map<number, OIPoint>();
-  private current: OiSnapshot = { points: [], loaded: false, exhausted: false };
+  private current: OiSnapshot = { points: [], loaded: false, exhausted: false, bybit: null, bybitLive: null };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -94,8 +107,11 @@ export class OiFeed {
     }
     this.loadingOlder = true;
     try {
-      const page = await this.opts.fetchHistory(first.t);
+      const answer = await this.opts.fetchHistory(first.t);
       if (this.stopped) return;
+      // A sum page without Bybit is not the end of the data: try again later
+      if (answer.bybit === "unavailable") throw new Error("Bybit is unavailable");
+      const page = answer.points;
       this.olderFailures = 0;
       const boundary = this.history[0].t;
       const older = page.filter((p) => p.t < boundary);
@@ -121,9 +137,14 @@ export class OiFeed {
       try {
         const page = await this.opts.fetchHistory();
         if (this.stopped) return;
-        this.history = page;
-        this.publish({ loaded: true });
-        return;
+        this.history = page.points;
+        if (page.bybit !== "unavailable") {
+          this.publish({ loaded: true, bybit: page.bybit ?? null });
+          return;
+        }
+        // Bybit down: the sum has no history («нет данных»); keep asking until it comes back
+        this.publish({ loaded: true, bybit: "unavailable" });
+        await new Promise<void>((resolve) => { this.retryTimer = setTimeout(resolve, backoffDelayMs(Math.min(attempt, 4))); });
       } catch (error) {
         if (this.stopped) return;
         this.log.warn("oi: history request failed, retrying", { symbol: this.opts.symbol, error: String(error) });
@@ -136,9 +157,14 @@ export class OiFeed {
     if (this.livePending || this.stopped) return;
     this.livePending = true;
     try {
-      const { oi } = await this.opts.fetchLive();
+      const { oi, bybit } = await this.opts.fetchLive();
       const price = this.opts.getPrice();
       if (this.stopped) return;
+      if (bybit === "unavailable") {
+        // Binance alone is not the sum: no live point until Bybit is back
+        this.publish({ bybitLive: "unavailable" });
+        return;
+      }
       if (price === null) {
         // No USDT value without a price (the ticker has not spoken yet): look again soon, not in 10 s
         this.priceRetry = setTimeout(() => void this.pollLive(), PRICE_RETRY_MS);
@@ -147,7 +173,7 @@ export class OiFeed {
       const { candleMs } = this.opts;
       const t = Math.floor(this.opts.now() / candleMs) * candleMs;
       this.live.set(t, { t, oi, oiUsdt: oi * price });
-      this.publish({});
+      this.publish({ bybitLive: bybit ?? null });
     } catch (error) {
       if (!this.stopped) this.log.warn("oi: live request failed", { symbol: this.opts.symbol, error: String(error) });
     } finally {

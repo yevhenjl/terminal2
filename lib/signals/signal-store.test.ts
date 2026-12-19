@@ -3,7 +3,7 @@ import type { ImpulseRow } from "@/lib/screener/events";
 import { activeCount, minutesAgo, SignalStore, sortImpulses } from "./signal-store";
 
 const row = (symbol: string, over: Partial<ImpulseRow> = {}): ImpulseRow => ({
-  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.5, r5Pct: 4, since: 1000, tailSince: null, ...over,
+  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.5, r5Pct: 4, since: 1000, tailSince: null, oiChg15mPct: null, ...over,
 });
 
 test("snapshot sets the rows, diff updates and removes them", () => {

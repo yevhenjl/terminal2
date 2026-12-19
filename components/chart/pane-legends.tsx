@@ -5,11 +5,13 @@ import { DEFAULTS } from "@/config/defaults";
 import { formatCompact, oiDeltas, type OiUnit } from "@/lib/chart/oi-series";
 import type { OiFeed, OiSnapshot } from "@/lib/chart/oi-feed";
 import type { VolumeUnit } from "@/lib/chart/volume-series";
+import type { OiSource } from "@/lib/exchange/binance/open-interest";
 
-const EMPTY: OiSnapshot = { points: [], loaded: false, exhausted: false };
+const EMPTY: OiSnapshot = { points: [], loaded: false, exhausted: false, bybit: null, bybitLive: null };
 const noop = () => () => {};
 const DASH = "—";
 const UNIT_OPTIONS: ["usdt" | "coins", string][] = [["usdt", "USDT"], ["coins", "монеты"]];
+const SOURCE_OPTIONS: [OiSource, string][] = [["binance", "Binance"], ["sum", "Сумма"]];
 
 const legendBox = "pointer-events-none absolute left-2 z-10 flex items-center gap-3 rounded bg-background/70 px-2 py-0.5 text-xs text-muted-foreground";
 
@@ -64,12 +66,17 @@ export interface OiLegendProps {
   feed: OiFeed | null;
   unit: OiUnit;
   onUnitChange: (unit: OiUnit) => void;
+  source: OiSource;
+  onSourceChange: (source: OiSource) => void;
   candleMs: number;
   stepMs: number;
 }
 
-/** Top-left of the OI pane (PRD §8): current OI, its change over 1, 3 and 12 candles, the USDT / coins switch. */
-export function OiLegend({ top, feed, unit, onUnitChange, candleMs, stepMs }: OiLegendProps) {
+/**
+ * Top-left of the OI pane (PRD §8): current OI, its change over 1, 3 and 12 candles, the Binance / «Сумма
+ * Binance + Bybit» switch and the USDT / coins switch. Without Bybit the sum is «нет данных» (ADR-0001).
+ */
+export function OiLegend({ top, feed, unit, onUnitChange, source, onSourceChange, candleMs, stepMs }: OiLegendProps) {
   const snapshot = useSyncExternalStore(feed?.subscribe ?? noop, feed?.snapshot ?? (() => EMPTY), () => EMPTY);
   const last = snapshot.points.at(-1);
   const deltas = oiDeltas(snapshot.points, unit, candleMs, stepMs);
@@ -85,7 +92,19 @@ export function OiLegend({ top, feed, unit, onUnitChange, candleMs, stepMs }: Oi
           Δ{n} <span className={`font-mono tabular-nums ${tone(deltas[n])}`} data-testid={`oi-delta-${n}`}>{percent(deltas[n])}</span>
         </span>
       ))}
-      {(snapshot.exhausted || empty) && <span data-testid="oi-no-data">нет данных</span>}
+      {(snapshot.exhausted || empty) && (
+        <span data-testid="oi-no-data" title={snapshot.bybit === "unavailable" ? "Bybit недоступен" : undefined}>нет данных</span>
+      )}
+      {snapshot.bybit !== "unavailable" && snapshot.bybitLive === "unavailable" && (
+        <span data-testid="oi-bybit-live-missing" title="Bybit недоступен: последняя точка суммы не обновляется">Bybit: нет данных</span>
+      )}
+      {snapshot.bybit === "absent" && (
+        <span data-testid="oi-bybit-absent" title="Символа нет на Bybit: сумма равна OI Binance">нет на Bybit</span>
+      )}
+      <UnitToggle
+        testId="oi-source" value={source} onChange={onSourceChange}
+        options={SOURCE_OPTIONS}
+      />
       <UnitToggle
         testId="oi-unit" value={unit} onChange={onUnitChange}
         options={UNIT_OPTIONS}

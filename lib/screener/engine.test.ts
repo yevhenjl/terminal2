@@ -213,6 +213,29 @@ describe("ScreenerEngine: Impulse", () => {
     engine.stop();
   });
 
+  test("Impulse rows carry «изменение OI за 15 мин» from Bybit, null when unknown; a change is a `diff`", async () => {
+    let oi: number | null = 1.23456;
+    const oiChange15m = vi.fn((symbol: string) => (symbol === "SOLUSDT" ? oi : null));
+    const { engine, events, journal } = setupImpulse({ oiChange15m });
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    expect(engine.snapshot().impulses[0].oiChg15mPct).toBe(1.23);
+    expect(of(events, "diff").at(-1)!.impulses[0].oiChg15mPct).toBe(1.23);
+    expect(journal[0].payload).toMatchObject({ oiChg15mPct: 1.23 });
+
+    oi = null; // Bybit went away
+    await advance(1000);
+    expect(of(events, "diff").at(-1)!.impulses[0].oiChg15mPct).toBeNull();
+    oiChange15m.mockImplementation(() => { throw new Error("boom"); });
+    await advance(1000);
+    expect(engine.snapshot().impulses[0].oiChg15mPct).toBeNull(); // a failing source never stops the screener
+    engine.stop();
+  });
+
   test("`diff` carries only changes: nothing while the row stands still, `removed` when it leaves", async () => {
     const { engine, events, journal } = setupImpulse();
     engine.start();

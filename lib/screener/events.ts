@@ -47,6 +47,8 @@ export interface ImpulseRow {
   since: number;
   /** When the condition stopped holding, or null while active. */
   tailSince: number | null;
+  /** «Изменение OI за 15 мин», percent, from Bybit (live, also in the tail); null = «нет данных». */
+  oiChg15mPct: number | null;
 }
 
 /** `snapshot`: everything on connect (PRD §10.5). */
@@ -77,6 +79,8 @@ const impulseRow = z.object({
   r5Pct: z.number().nullable(),
   since: z.number(),
   tailSince: z.number().nullable(),
+  // a server from before ticket 11 sends no OI column
+  oiChg15mPct: z.number().nullable().default(null),
 });
 
 /** `snapshot`: a server from before ticket 09 sends no `impulses`, read as none. */

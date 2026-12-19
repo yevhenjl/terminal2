@@ -8,7 +8,7 @@ import { RecommendedPanel } from "./recommended-panel";
 afterEach(cleanup);
 
 const row = (symbol: string, over: Partial<ImpulseRow> = {}): ImpulseRow => ({
-  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.53, r5Pct: 4.1, since: Date.now() - 1000, tailSince: null, ...over,
+  id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.53, r5Pct: 4.1, since: Date.now() - 1000, tailSince: null, oiChg15mPct: null, ...over,
 });
 
 test("rows show symbol, direction, M₅, R₅ and time, newest first; a tail row says how long ago", () => {
@@ -57,4 +57,15 @@ test("the button shows the count and pulses (a new element) on every new Signal"
   expect(after.textContent).toBe("2");
   expect(after.className).toContain("signal-pulse");
   expect(after).not.toBe(before);
+});
+
+test("the ΔOI 15м column shows Bybit's change, or «нет данных» without it", () => {
+  render(
+    <RecommendedPanel
+      impulses={[row("SOLUSDT", { oiChg15mPct: 2.5 }), row("DOGEUSDT", { since: Date.now() - 5000, oiChg15mPct: null })]}
+      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  const cells = screen.getAllByTestId("impulse-oi").map((c) => c.textContent);
+  expect(cells).toEqual(["+2.50%", "нет данных"]);
 });

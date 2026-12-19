@@ -8,6 +8,6 @@ PRD: §2 «Bybit V5», §8 OI (Sum), §10.2 columns. ADR-0001. Original task: T1
 
 **Status:** ready-for-agent
 
-- [ ] Bybit OI on fixture matches Bybit REST
-- [ ] Mapping unit-tested incl. `1000PEPE`-style prefixes and ambiguous cases
-- [ ] Bybit outage → «нет данных», no crash
+- [ ] Bybit OI on fixture matches Bybit REST (test in `lib/exchange/bybit/fixture.test.ts`; record with `bun run fixtures:record-bybit-oi`, needs api.bybit.com + stream.bybit.com)
+- [x] Mapping unit-tested incl. `1000PEPE`-style prefixes and ambiguous cases
+- [x] Bybit outage → «нет данных», no crash
