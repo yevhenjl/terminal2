@@ -129,7 +129,7 @@ const impulseRow = z.object({
   // a server from before ticket 12 sends no RVOL column
   rvol5m: z.number().nullable().default(null),
 });
-const breakoutRow = z.object({
+export const breakoutRow = z.object({
   id: z.string(),
   symbol: z.string(),
   side,

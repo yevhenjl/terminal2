@@ -39,17 +39,34 @@ export class SignalJournal {
     })();
   }
 
+  /**
+   * The Signals of `kind` whose newest line since `sinceTs` is not `expired`: what was open when the server stopped.
+   * One row per Signal (its newest line), oldest first.
+   */
+  open(kind: SignalKind, sinceTs: number): JournalRow[] {
+    const rows = this.db.prepare("SELECT * FROM signals WHERE kind = ? AND ts >= ? ORDER BY id").all(kind, sinceTs) as RawRow[];
+    const last = new Map<string, RawRow>();
+    for (const r of rows) last.set(r.signal_id, r);
+    return [...last.values()].filter((r) => r.state !== "expired").map(toRow);
+  }
+
   /** The newest entries first; `symbol` narrows to one symbol. */
   recent(limit = 100, symbol?: string): JournalRow[] {
     const rows = (symbol
       ? this.db.prepare("SELECT * FROM signals WHERE symbol = ? ORDER BY id DESC LIMIT ?").all(symbol, limit)
-      : this.db.prepare("SELECT * FROM signals ORDER BY id DESC LIMIT ?").all(limit)) as {
-      id: number; signal_id: string; ts: number; symbol: string; kind: SignalKind; side: "long" | "short";
-      event: "raised" | "state"; state: string; payload: string;
-    }[];
-    return rows.map((r) => ({
-      id: r.id, signalId: r.signal_id, ts: r.ts, symbol: r.symbol, kind: r.kind, side: r.side,
-      event: r.event, state: r.state, payload: JSON.parse(r.payload) as unknown,
-    }));
+      : this.db.prepare("SELECT * FROM signals ORDER BY id DESC LIMIT ?").all(limit)) as RawRow[];
+    return rows.map(toRow);
   }
+}
+
+interface RawRow {
+  id: number; signal_id: string; ts: number; symbol: string; kind: SignalKind; side: "long" | "short";
+  event: "raised" | "state"; state: string; payload: string;
+}
+
+function toRow(r: RawRow): JournalRow {
+  return {
+    id: r.id, signalId: r.signal_id, ts: r.ts, symbol: r.symbol, kind: r.kind, side: r.side,
+    event: r.event, state: r.state, payload: JSON.parse(r.payload) as unknown,
+  };
 }

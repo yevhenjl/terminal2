@@ -158,3 +158,33 @@ describe("state machine (long; short is the mirror)", () => {
     expect(tracker.rows()).toEqual([]);
   });
 });
+
+describe("restart: open Signals taken back from the journal", () => {
+  test("a restored break keeps its id and state, raises nothing new and confirms as usual", () => {
+    const first = new BreakoutTracker();
+    const [raised] = first.step("A", input(100.5, { rvol: 2 }), T0 + TF15_MS + MIN);
+    if (raised.type !== "raised") throw new Error("expected a raise");
+
+    const tracker = new BreakoutTracker();
+    const now = T0 + TF15_MS + 3 * MIN;
+    tracker.restore([{ row: raised.row, memo: raised.memo }], now, 5 * MIN);
+    expect(tracker.rows()).toEqual([raised.row]);
+    // the symbol is not warm yet: the row waits instead of ending
+    expect(tracker.step("A", null, now + 1000)).toEqual([]);
+    // warm again: no new `raised`, and the close above the level confirms the same Signal
+    expect(tracker.step("A", input(100.6, { rvol: 2 }), now + 60_000)).toEqual([]);
+    const closing = { candle: { ...candle(T0 + TF15_MS, 98, 100.5), closed: true }, rvol: 1.8 };
+    const [confirmed] = tracker.step("A", input(100.6, { lastClosed: closing }, ctx({ t: T0 + TF15_MS })), T0 + 2 * TF15_MS + 1000);
+    expect(confirmed).toMatchObject({ type: "state", row: { id: raised.row.id, state: "confirmed", level: 100 } });
+  });
+
+  test("a restored row whose symbol does not come back ends after the wait", () => {
+    const first = new BreakoutTracker();
+    const [raised] = first.step("A", input(99.5), T0 + TF15_MS + MIN);
+    if (raised.type !== "raised") throw new Error("expected a raise");
+    const tracker = new BreakoutTracker();
+    tracker.restore([{ row: raised.row, memo: raised.memo }], T0 + TF15_MS + 2 * MIN, 5 * MIN);
+    expect(tracker.step("A", null, T0 + TF15_MS + 6 * MIN)).toEqual([]);
+    expect(tracker.step("A", null, T0 + TF15_MS + 7 * MIN)).toMatchObject([{ type: "expired" }]);
+  });
+});

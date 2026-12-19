@@ -125,6 +125,7 @@ function createBreakoutScreener(): BreakoutScreener {
       return parseKlineRows(await result.response.json(), result.fetchedAt);
     },
     oiChange45m: (symbol) => bybitOi().changePct(symbol, DEFAULTS.screener.breakout.oiChangeMin),
+    loadOpen: (sinceTs) => new SignalJournal(settingsDb()).open("breakout15m", sinceTs),
     weightLimit: () => restLimiter.state().weightLimit1m,
     usedWeight1m: () => restLimiter.state().usedWeight1m,
   });

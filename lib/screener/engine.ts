@@ -104,7 +104,7 @@ export class ScreenerEngine {
     this.started = true;
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
-    this.opts.breakout?.start();
+    this.opts.breakout?.start(this.opts.now());
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -271,7 +271,9 @@ export class ScreenerEngine {
       const { row } = event;
       journal.push({
         signalId: row.id, ts, symbol: row.symbol, kind: "breakout15m", side: row.side,
-        event: event.type === "raised" ? "raised" : "state", state: row.state, payload: row,
+        event: event.type === "raised" ? "raised" : "state", state: row.state,
+        // the memo lets a restart take the Signal back instead of raising it again
+        payload: event.type === "expired" ? row : { ...row, memo: event.memo },
       });
       // what a trader acts on reaches the browser as `signal` (pulse, later the notifications of PRD §10.4): a break
       // and its confirmation. «Готовится» and «Ложный пробой» are journaled and shown, but do not pulse

@@ -74,3 +74,14 @@ test("retain drops waiting symbols that are no longer wanted", async () => {
   await vi.advanceTimersByTimeAsync(3 * 60_000);
   expect(ran).toEqual(["A", "B", "C", "E"]);
 });
+
+test("adding nothing new logs nothing (the Universe refresh calls add every minute)", async () => {
+  logs.length = 0;
+  const queue = new WarmupQueue({ weightLimit: () => 2400, usedWeight1m: () => 0, log });
+  queue.add([{ symbol: "A", weight: 4, run: async () => true }]);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(logs.filter((l) => l.message === "warm-up: done")).toHaveLength(1);
+  queue.add([]);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(logs.filter((l) => l.message === "warm-up: done")).toHaveLength(1);
+});

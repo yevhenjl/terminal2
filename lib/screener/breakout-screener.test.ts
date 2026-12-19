@@ -3,7 +3,8 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
-import type { JournalEntry } from "@/lib/signals/journal";
+import { openDb } from "@/lib/db/open";
+import { SignalJournal, type JournalEntry } from "@/lib/signals/journal";
 import type { Candle, TF } from "@/lib/types";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "./breakout-screener";
 import { ScreenerEngine, type EngineEvent } from "./engine";
@@ -36,7 +37,9 @@ function history(tf: TF, limit: number, hot: boolean, now = Date.now()): Candle[
   });
 }
 
-function makeScreener(server: FakeWsServer, hot: Set<string>, loads: { symbol: string; tf: TF; limit: number; at: number }[] = []) {
+function makeScreener(
+  server: FakeWsServer, hot: Set<string>, loads: { symbol: string; tf: TF; limit: number; at: number }[] = [], journal?: SignalJournal,
+) {
   const ws = new WsManager<KlineRoute>({ baseUrl: "wss://fake.test", protocol: KLINE_PROTOCOL, createSocket: server.createSocket, log: quietLog });
   return new BreakoutScreener({
     ws, log: quietLog,
@@ -47,6 +50,7 @@ function makeScreener(server: FakeWsServer, hot: Set<string>, loads: { symbol: s
     },
     weightLimit: () => 2400,
     usedWeight1m: () => 0,
+    ...(journal && { loadOpen: (since: number) => journal.open("breakout15m", since) }),
   });
 }
 
@@ -153,4 +157,33 @@ test("a symbol whose series goes stale ends its rows instead of freezing them; a
   await vi.advanceTimersByTimeAsync(2000);
   expect(loads.at(-1)).toMatchObject({ symbol: "AUSDT", tf: "15m", limit: 51 });
   screener.stop();
+});
+
+test("a restart takes the open Breakouts back from the journal: same id at once, no second `signal`", async () => {
+  const journal = new SignalJournal(openDb(":memory:"));
+  const run = async () => {
+    const breakout = makeScreener(new FakeWsServer(), new Set(["AUSDT"]), [], journal);
+    const engine = new ScreenerEngine({
+      ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: new FakeWsServer().createSocket, log: quietLog }),
+      loadListed: async () => [info("AUSDT")],
+      loadTickers: async () => [{ symbol: "AUSDT", last: 101, change24hPct: 0, quoteVolume24h: 5e7 }],
+      now: () => Date.now(), journal: (entries) => journal.record(entries), breakout, log: quietLog,
+    });
+    const signals: string[] = [];
+    engine.onEvent((e) => { if (e.type === "signal") signals.push(e.data.signal.id); });
+    engine.start();
+    const atStart = engine.snapshot().breakouts.map((r) => r.id);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const rows = engine.snapshot().breakouts.map((r) => r.id);
+    engine.stop();
+    return { signals, atStart, rows };
+  };
+  const first = await run();
+  expect(first.signals).toHaveLength(1);
+  expect(first.atStart).toEqual([]);
+  const second = await run();
+  expect(second.atStart).toEqual(first.rows); // shown straight from the journal, before the warm-up
+  expect(second.rows).toEqual(first.rows);
+  expect(second.signals).toEqual([]);
+  expect(journal.recent(100).filter((r) => r.event === "raised")).toHaveLength(1);
 });

@@ -116,9 +116,22 @@ export interface BreakoutInput {
 
 /** What the tracker reports for the journal and the stream (same shape as the Impulse's). */
 export type BreakoutEvent =
-  | { type: "raised"; row: BreakoutRow; signal: Signal }
-  | { type: "state"; row: BreakoutRow; signal: Signal }
+  | { type: "raised"; row: BreakoutRow; signal: Signal; memo: BreakoutMemo }
+  | { type: "state"; row: BreakoutRow; signal: Signal; memo: BreakoutMemo }
   | { type: "expired"; row: BreakoutRow };
+
+/**
+ * What the state machine needs beyond the row to carry a Signal over a server restart; journaled with every
+ * `raised` / `state` line, so a restart takes the open Signals back instead of raising them again.
+ */
+export interface BreakoutMemo {
+  atr: number;
+  breakCandleT: number | null;
+  confirmedAt: number | null;
+  confirmRvol: number | null;
+  failedAt: number | null;
+  seenClosedT: number;
+}
 
 interface Entry {
   row: BreakoutRow;
@@ -135,12 +148,17 @@ interface Entry {
   confirmRvol: number | null;
   /** Newest closed candle already looked at. */
   seenClosedT: number;
+  /** A Signal taken back from the journal after a restart is kept until then while its symbol warms up. */
+  restoredUntil: number | null;
 }
 
 const round = (x: number, d: number) => {
   const f = 10 ** d;
   return Math.round(x * f) / f;
 };
+const memoOf = (e: Entry): BreakoutMemo => ({
+  atr: e.atr, breakCandleT: e.breakCandleT, confirmedAt: e.confirmedAt, confirmRvol: e.confirmRvol, failedAt: e.failedAt, seenClosedT: e.seenClosedT,
+});
 const keyOf = (symbol: string, side: Side) => `${symbol}:${side}`;
 const SIDES: readonly Side[] = ["long", "short"];
 
@@ -158,6 +176,19 @@ export class BreakoutTracker {
   private readonly entries = new Map<string, Entry>();
   /** symbol:side → open time of the candle in which it may start again. */
   private readonly blockedUntil = new Map<string, number>();
+
+  /**
+   * Takes back the Signals that were open when the server stopped (from the journal): same id, state and level,
+   * no new `raised`. A restored row whose symbol is not warm within `waitMs` ends like any other.
+   */
+  restore(items: readonly { row: BreakoutRow; memo: BreakoutMemo }[], nowMs: number, waitMs: number): void {
+    for (const { row, memo } of items) {
+      if (row.state === "expired") continue;
+      const key = keyOf(row.symbol, row.side);
+      if (this.entries.has(key)) continue;
+      this.entries.set(key, { row, ...memo, lapsedAt: null, restoredUntil: nowMs + waitMs });
+    }
+  }
 
   rows(): BreakoutRow[] {
     return [...this.entries.values()].map((e) => e.row);
@@ -179,6 +210,7 @@ export class BreakoutTracker {
     const entry = this.entries.get(key);
     if (!input) {
       if (!entry) return [];
+      if (entry.restoredUntil !== null && nowMs < entry.restoredUntil) return []; // still warming up after a restart
       this.end(key, Math.floor(nowMs / TF15_MS) * TF15_MS);
       return [{ type: "expired", row: { ...entry.row, state: "expired" } }];
     }
@@ -204,12 +236,14 @@ export class BreakoutTracker {
         failedAt: null,
         confirmRvol: null,
         seenClosedT: ctx.t,
+        restoredUntil: null,
       };
       if (breaking) fresh.row.overheated = this.overheated(input.forming, ctx.atr);
       this.entries.set(key, fresh);
-      return [{ type: "raised", row: fresh.row, signal: this.signalOf(fresh.row, nowMs) }];
+      return [{ type: "raised", row: fresh.row, signal: this.signalOf(fresh.row, nowMs), memo: memoOf(fresh) }];
     }
 
+    entry.restoredUntil = null;
     const prev = entry.row.state;
     let level = entry.row.level;
     let atr = entry.atr;
@@ -262,7 +296,7 @@ export class BreakoutTracker {
     const stateSince = state === prev ? entry.row.stateSince : nowMs;
     entry.row = this.makeRow(symbol, side, state, level, atr, { ...input, rvol: rvolShown }, entry.row.since, entry.row.id, stateSince, entry.row.overheated);
     if (state === prev) return [];
-    return [{ type: "state", row: entry.row, signal: this.signalOf(entry.row, nowMs) }];
+    return [{ type: "state", row: entry.row, signal: this.signalOf(entry.row, nowMs), memo: memoOf(entry) }];
   }
 
   private preparing(side: Side, ctx: BreakoutContext, price: number): boolean {
