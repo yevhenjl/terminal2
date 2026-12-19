@@ -16,6 +16,7 @@
     "fixtures:record-oi": "bun scripts/record-oi.ts",
     "fixtures:record-bybit-oi": "bun scripts/record-bybit-oi.ts",
     "fixtures:record-bybit-book": "bun scripts/record-bybit-book.ts",
+    "fixtures:record-books": "bun scripts/record-books.ts",
     "backtest": "echo 'backtest is not implemented yet (ticket 41)' && exit 1"
   },
   "dependencies": {
