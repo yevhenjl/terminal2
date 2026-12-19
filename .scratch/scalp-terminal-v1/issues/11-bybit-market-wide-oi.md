@@ -6,8 +6,8 @@ PRD: §2 «Bybit V5», §8 OI (Sum), §10.2 columns. ADR-0001. Original task: T1
 
 **Blocked by:** 09 Impulse end-to-end; 10 Volume and OI panes (Binance)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Bybit OI on fixture matches Bybit REST (test in `lib/exchange/bybit/fixture.test.ts`; record with `bun run fixtures:record-bybit-oi`, needs api.bybit.com + stream.bybit.com)
+- [x] Bybit OI on fixture matches Bybit REST (`lib/exchange/bybit/fixture.test.ts` on `fixtures/bybit/`: the stream at a 5-minute boundary equals the REST point stamped with it exactly, so Bybit stamps the end of the period like Binance)
 - [x] Mapping unit-tested incl. `1000PEPE`-style prefixes and ambiguous cases
 - [x] Bybit outage → «нет данных», no crash
