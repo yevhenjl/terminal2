@@ -32,7 +32,7 @@ export const settingsSchema = {
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
   vwap: z.object({
     session: z.boolean(), bands: z.boolean(),
-    anchors: z.array(z.object({ symbol: z.string(), t: finite })),
+    anchors: z.array(z.object({ symbol: z.string(), t: finite })).max(DEFAULTS.vwap.maxAnchors),
   }),
   riskUsdt: finite.positive(),
   bookSource: z.enum(["bybit", "binance", "sum"]),

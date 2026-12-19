@@ -3,7 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { lastSwingLeg } from "@/lib/fib/zigzag";
 import { vwapFrom } from "@/lib/indicators/vwap";
 import type { Candle } from "@/lib/types";
-import { buildVwapModel, swingLegAnchorT } from "./vwap-model";
+import { buildVwapModel, hasMinuteGap, swingLegAnchorT } from "./vwap-model";
 
 const MIN = 60_000;
 const now = Date.UTC(2026, 11, 19, 6, 30, 20);
@@ -48,6 +48,21 @@ describe("VWAP model (PRD §5)", () => {
     }
   });
 
+  test("closed bars of every timeframe carry the value at their close, the same at the same moment", () => {
+    const byClose = (tf: number) => new Map(buildVwapModel(input(tf)).session.map(({ t, point }) => [t + tf, point.vwap]));
+    const m1 = byClose(MIN);
+    const m5 = byClose(5 * MIN);
+    const h1 = byClose(60 * MIN);
+    const closes = [...h1.keys()].slice(0, -1); // the forming hour ends in the future
+    expect(closes.length).toBeGreaterThan(3);
+    for (const end of closes) {
+      expect(m5.get(end)).toBe(h1.get(end));
+      expect(m1.get(end)).toBe(h1.get(end));
+      // the value at the close: the VWAP over every minute of the day up to it, nothing at the bar's open
+      expect(h1.get(end)).toBe(vwapFrom(oneMinute.filter((k) => k.t < end), day, DEFAULTS.vwap.bands).at(-1)!.vwap);
+    }
+  });
+
   test("a manual anchor gives the same value on every timeframe", () => {
     const anchor = day - 3 * 60 * MIN; // 21:00 UTC the day before, a bar start on every TF
     const values = [MIN, 5 * MIN, 15 * MIN, 60 * MIN].map((tf) => buildVwapModel(input(tf, anchor)));
@@ -74,6 +89,15 @@ describe("VWAP model (PRD §5)", () => {
     const old = oneMinute[0].t - 60 * MIN;
     expect(buildVwapModel(input(60 * MIN, old))).toMatchObject({ anchor: "tooOld", anchored: [] });
     expect(buildVwapModel({ ...input(60 * MIN, old), oneMinuteFromListing: true }).anchored.length).toBeGreaterThan(0);
+  });
+
+  test("no chart candles yet: the leg anchor is loading, not missing", () => {
+    expect(buildVwapModel({ ...input(5 * MIN), bars: [] }).anchor).toBe("loading");
+  });
+
+  test("a missing minute is a gap", () => {
+    expect(hasMinuteGap(oneMinute)).toBe(false);
+    expect(hasMinuteGap([...oneMinute.slice(0, 10), ...oneMinute.slice(70)])).toBe(true);
   });
 
   test("no 1m candles yet: nothing drawn, the anchor is loading", () => {

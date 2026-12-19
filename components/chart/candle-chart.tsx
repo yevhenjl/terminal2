@@ -32,7 +32,7 @@ import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { FibPrimitive } from "@/lib/fib/fib-primitive";
 import { buildFibGrid, roundToTick } from "@/lib/fib/levels";
-import { buildVwapModel, type VwapAnchorState } from "@/lib/chart/vwap-model";
+import { buildVwapModel, hasMinuteGap, type VwapAnchorState } from "@/lib/chart/vwap-model";
 import { VwapOverlay } from "@/lib/chart/vwap-overlay";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
@@ -167,7 +167,8 @@ export function CandleChart({
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData };
     clockOffsetRef.current = clockOffsetMs;
-    onVwapAnchorRef.current = vwap?.onAnchor ?? (() => {});
+    // the anchor is not touched while the lines are hidden: the click would change nothing visible
+    onVwapAnchorRef.current = vwap?.show ? vwap.onAnchor : () => {};
   });
 
   // One chart instance for the lifetime of the component; attribution logo stays on (PRD §0)
@@ -439,6 +440,8 @@ export function CandleChart({
   // VWAP 1m candles (PRD §5): their own kline_1m stream on the shared socket and up to 1500 candles of history, loaded
   // only while VWAP is shown; the chart timeframe does not matter
   const vwapShow = vwap?.show ?? false;
+  // bumped when a reconnect left a hole in the 1m candles: the VWAP sums need every minute, so the feed starts over
+  const [oneMinuteEpoch, setOneMinuteEpoch] = useState(0);
   useEffect(() => {
     if (!vwapShow) {
       oneMinuteRef.current = null;
@@ -462,7 +465,13 @@ export function CandleChart({
         store(candles);
         rebuildVwapRef.current();
       },
-      onRepair: (candles) => { store(candles); rebuildVwapRef.current(); },
+      onRepair: (candles) => {
+        // the repair reloads only the last `ws.resyncCandles` minutes; a longer outage leaves a hole a cumulative sum
+        // would carry silently for the rest of the day
+        if (hasMinuteGap(candles)) setOneMinuteEpoch((n) => n + 1);
+        store(candles);
+        rebuildVwapRef.current();
+      },
       onOlder: () => {},
       onUpdate: () => store(feed.candles()),
       onStatus: () => {},
@@ -473,7 +482,7 @@ export function CandleChart({
       feed.stop();
       oneMinuteRef.current = null;
     };
-  }, [symbol, vwapShow]);
+  }, [symbol, vwapShow, oneMinuteEpoch]);
 
   // VWAP lines (PRD §5): rebuilt when either series changes and every 500 ms, which also catches the live 1m candle
   const vwapBands = vwap?.bands ?? false;
@@ -484,11 +493,15 @@ export function CandleChart({
     if (!overlay || !container) return;
     const key = `${symbol}|${tf}`;
     container.dataset.vwap = vwapShow ? "on" : "off";
+    // what the last build was made from: nothing new (same arrays, same minute and tick) means nothing to redo
+    let built = "";
     const rebuild = () => {
       const oneMinute = oneMinuteRef.current?.symbol === symbol ? oneMinuteRef.current : null;
       if (!vwapShow || !oneMinute) {
+        built = "";
         overlay.clear();
         container.dataset.vwapSession = "";
+        container.dataset.vwapSessionT = "";
         container.dataset.vwapAnchored = "";
         container.dataset.vwapAnchorT = "";
         container.dataset.vwapAnchor = "";
@@ -497,9 +510,13 @@ export function CandleChart({
         return;
       }
       const bars = container.dataset.key === key ? shownRef.current : [];
+      const nowMs = Date.now() + clockOffsetRef.current;
+      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
+      const inputs = [inputId(oneMinute.candles), inputId(bars), Math.floor(nowMs / 60_000), tick].join("|");
+      if (inputs === built) return;
+      built = inputs;
       const model = buildVwapModel({
-        oneMinute: oneMinute.candles, oneMinuteFromListing: oneMinute.fromListing, bars, tfMs: tfMs(tf),
-        nowMs: Date.now() + clockOffsetRef.current, manualT: vwapManualT, zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
+        oneMinute: oneMinute.candles, oneMinuteFromListing: oneMinute.fromListing, bars, tfMs: tfMs(tf), nowMs, manualT: vwapManualT, zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
       });
       overlay.set(model.session, model.anchored, vwapBands);
       const session = model.session.at(-1)?.point ?? null;
@@ -512,16 +529,15 @@ export function CandleChart({
       container.dataset.vwapAnchored = anchored === null ? "" : String(anchored);
       container.dataset.vwapAnchorT = model.anchorT === null ? "" : String(model.anchorT);
       container.dataset.vwapAnchor = model.anchor;
-      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
       const next: VwapReadout = { key, session: session?.vwap ?? null, anchored, anchor: model.anchor, tick };
       setVwapReadout((prev) => (prev && prev.key === next.key && prev.session === next.session && prev.anchored === next.anchored
         && prev.anchor === next.anchor && prev.tick === next.tick ? prev : next));
     };
     rebuildVwapRef.current = rebuild;
     rebuild();
-    const timer = setInterval(rebuild, PANES_TICK_MS);
+    const timer = vwapShow ? setInterval(rebuild, PANES_TICK_MS) : null;
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       rebuildVwapRef.current = () => {};
     };
   }, [symbol, tf, vwapShow, vwapBands, vwapManualT]);
@@ -696,15 +712,24 @@ export function CandleChart({
 }
 
 const ANCHOR_TEXT: Record<VwapAnchorState, string> = {
-  manual: "от свечи", leg: "от колена", noLeg: "колено не найдено", tooOld: "якорь старше 25 ч", loading: "загрузка",
+  manual: "от свечи", leg: "от колена", noLeg: "колено не найдено", tooOld: `якорь старше ${Math.round(DEFAULTS.vwap.oneMinuteBars / 60)} ч`, loading: "загрузка",
 };
 
-// Values of the two VWAP lines, top left of the main pane, in their line colours
+/** Identity of a candle array for the rebuild check: candle arrays are replaced, never changed in place. */
+const ids = new WeakMap<readonly Candle[], number>();
+let nextId = 1;
+function inputId(candles: readonly Candle[]): number {
+  let id = ids.get(candles);
+  if (id === undefined) { id = nextId++; ids.set(candles, id); }
+  return id;
+}
+
+// Values of the two VWAP lines, top left of the main pane (below the «данные устарели» badge), in their line colours
 function VwapLegend({ readout }: { readout: VwapReadout | null }) {
   const fmt = (v: number | null) => (v === null || !readout ? "—" : String(roundToTick(v, readout.tick)));
   const anchorShown = readout?.anchor === "manual" || readout?.anchor === "leg";
   return (
-    <div className="pointer-events-none absolute left-2 top-1 z-10 flex gap-3 text-xs" data-testid="vwap-legend">
+    <div className="pointer-events-none absolute left-2 top-8 z-10 flex gap-3 text-xs" data-testid="vwap-legend">
       <span style={{ color: DEFAULTS.vwap.style.session }}>VWAP сессии {fmt(readout?.session ?? null)}</span>
       <span style={{ color: DEFAULTS.vwap.style.anchored }}>
         AVWAP {readout ? (anchorShown ? `${ANCHOR_TEXT[readout.anchor]} ${fmt(readout.anchored)}` : ANCHOR_TEXT[readout.anchor]) : "—"}

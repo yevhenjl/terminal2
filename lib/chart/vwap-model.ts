@@ -43,6 +43,12 @@ export function swingLegAnchorT(bars: readonly Candle[], tfMs: number, nowMs: nu
   return leg ? closed[leg.a.index].t : null;
 }
 
+/** True when a minute is missing between two 1m candles (a reconnect repair that did not reach back far enough). */
+export function hasMinuteGap(candles: readonly Pick<Candle, "t">[]): boolean {
+  for (let i = 1; i < candles.length; i++) if (candles[i].t - candles[i - 1].t > 60_000) return true;
+  return false;
+}
+
 /** True when the 1m candles hold every minute from `fromT` on. */
 function covers(input: VwapModelInput, fromT: number): boolean {
   const first = input.oneMinute[0];
@@ -62,7 +68,9 @@ export function buildVwapModel(input: VwapModelInput): VwapModel {
   const sessionFrom = utcDayStart(input.nowMs);
   const session = covers(input, sessionFrom) ? lineFrom(input, sessionFrom) : [];
   const anchorT = input.manualT ?? swingLegAnchorT(input.bars, input.tfMs, input.nowMs, input.zigzag);
-  let anchor: VwapAnchorState = input.manualT !== null ? "manual" : anchorT !== null ? "leg" : "noLeg";
+  // without chart candles there is no leg to look for yet
+  const noAnchor: VwapAnchorState = input.bars.length === 0 ? "loading" : "noLeg";
+  let anchor: VwapAnchorState = input.manualT !== null ? "manual" : anchorT !== null ? "leg" : noAnchor;
   let anchored: VwapLine = [];
   if (anchorT !== null) {
     if (input.oneMinute.length === 0) anchor = "loading";

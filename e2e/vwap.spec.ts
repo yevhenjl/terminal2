@@ -8,6 +8,15 @@ const chart = (page: Page) => page.getByTestId("candle-chart");
 const num = async (page: Page, attr: string) => Number(await chart(page).getAttribute(attr));
 const TICK = 0.1;
 
+/**
+ * The mock never streams klines, so a 5m candle that opens while a test runs exists in the 1m data but not on the chart
+ * (and the last closed 5m candle moves on). Tests that compare across that moment wait until they are clear of it.
+ */
+async function awayFromFiveMinuteBoundary(page: Page, needMs = 40_000) {
+  const left = 300_000 - (Date.now() % 300_000);
+  if (left < needMs) await page.waitForTimeout(left + 1000);
+}
+
 /** The PRD formula written out over the served 1m candles from `fromT` up to the one opening at `lastT`. */
 function handVwap(fromT: number, lastT: number) {
   const ks = makeCandles("1m", 1500, lastT + 1).filter((k) => k.t >= fromT);
@@ -51,6 +60,8 @@ test("V shows the session VWAP with its bands, equal to the hand calculation, an
 });
 
 test("changing the timeframe does not change the VWAP and does not reload the 1m candles", async ({ page }) => {
+  test.setTimeout(90_000);
+  await awayFromFiveMinuteBoundary(page);
   const backend = await mockBackend(page, { initialBars: 1500, settings: { vwap: { session: true, bands: true, anchors: [] } } });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
@@ -68,6 +79,8 @@ test("changing the timeframe does not change the VWAP and does not reload the 1m
 });
 
 test("Alt+Shift+click anchors the VWAP on a candle and saves it; on empty space it returns to the Swing Leg", async ({ page }) => {
+  test.setTimeout(90_000);
+  await awayFromFiveMinuteBoundary(page);
   const backend = await mockBackend(page, { initialBars: 1500, settings: { vwap: { session: true, bands: false, anchors: [] } } });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
