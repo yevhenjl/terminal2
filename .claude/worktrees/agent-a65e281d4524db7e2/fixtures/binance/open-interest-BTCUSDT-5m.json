@@ -1,0 +1,155 @@
+{
+ "note": "Recorded once from fapi.binance.com: /futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=12 (as sent) and /fapi/v1/openInterest polled about every 3 s within 12 s of two 5-minute boundaries. Repeatable recorder: ticket 03.",
+ "boundaries": [
+  1797496200000,
+  1797496500000
+ ],
+ "hist": [
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113252.57000000",
+   "sumOpenInterestValue": "5123483842.47606500",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797493200000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113279.16600000",
+   "sumOpenInterestValue": "5124858819.53184500",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797493500000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113262.92900000",
+   "sumOpenInterestValue": "5123820959.14694800",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797493800000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113314.82800000",
+   "sumOpenInterestValue": "5126464802.06520000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797494100000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113401.23600000",
+   "sumOpenInterestValue": "5126121431.40240000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797494400000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113303.33500000",
+   "sumOpenInterestValue": "5099545171.34650000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797494700000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113288.70200000",
+   "sumOpenInterestValue": "5096511756.33012500",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797495000000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113269.09600000",
+   "sumOpenInterestValue": "5113965157.15262000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797495300000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113203.08200000",
+   "sumOpenInterestValue": "5111379519.38860000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797495600000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113142.97700000",
+   "sumOpenInterestValue": "5108829846.93123300",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797495900000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113059.88300000",
+   "sumOpenInterestValue": "5104201477.91800000",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797496200000
+  },
+  {
+   "symbol": "BTCUSDT",
+   "sumOpenInterest": "113032.26100000",
+   "sumOpenInterestValue": "5103808669.38910300",
+   "CMCCirculatingSupply": "20119925.00000000",
+   "timestamp": 1797496500000
+  }
+ ],
+ "live": [
+  {
+   "openInterest": "113059.183",
+   "time": 1797496185642
+  },
+  {
+   "openInterest": "113057.352",
+   "time": 1797496190776
+  },
+  {
+   "openInterest": "113057.193",
+   "time": 1797496194451
+  },
+  {
+   "openInterest": "113055.425",
+   "time": 1797496200568
+  },
+  {
+   "openInterest": "113055.398",
+   "time": 1797496202460
+  },
+  {
+   "openInterest": "113054.081",
+   "time": 1797496207616
+  },
+  {
+   "openInterest": "113053.582",
+   "time": 1797496209298
+  },
+  {
+   "openInterest": "113031.569",
+   "time": 1797496483150
+  },
+  {
+   "openInterest": "113029.069",
+   "time": 1797496486035
+  },
+  {
+   "openInterest": "113029.649",
+   "time": 1797496490780
+  },
+  {
+   "openInterest": "113029.649",
+   "time": 1797496492903
+  },
+  {
+   "openInterest": "113029.091",
+   "time": 1797496497439
+  },
+  {
+   "openInterest": "113028.232",
+   "time": 1797496502877
+  },
+  {
+   "openInterest": "113024.064",
+   "time": 1797496505635
+  },
+  {
+   "openInterest": "113024.184",
+   "time": 1797496507350
+  }
+ ]
+}

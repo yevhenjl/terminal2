@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { DEFAULTS } from "@/config/defaults";
+import type { Settings } from "@/lib/types";
+
+const tf = z.enum(["1m", "5m", "15m", "1h"]);
+const severity = z.enum(["info", "warning", "critical"]);
+const finite = z.number().finite();
+const symbol = z.string().regex(/^[A-Z0-9]{2,20}$/);
+
+// One schema per top-level key: the API replaces a key as a whole, and a stored value that stops
+// fitting its schema (an older version of the app wrote it) falls back to that key's default alone.
+// `satisfies` keeps this in step with the App. A `Settings` type.
+export const settingsSchema = {
+  defaultTf: tf,
+  lastSymbol: symbol,
+  favorites: z.array(symbol),
+  fibOrientation: z.enum(["extension", "retracement"]),
+  fibAnchor: z.enum(["candle", "swingLeg"]),
+  hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),
+  srWeights: z.object({
+    eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
+    liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
+  }),
+  notify: z.object({ browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean() }),
+  layout: z.enum(["1x1", "2x2"]),
+  htfLevels: z.enum(["off", "4h", "1d", "1w"]),
+  vwap: z.object({
+    session: z.boolean(), bands: z.boolean(),
+    anchors: z.array(z.object({ symbol: z.string(), t: finite })),
+  }),
+  riskUsdt: finite.positive(),
+  bookSource: z.enum(["bybit", "binance", "sum"]),
+  rpi: z.boolean(),
+  directionMode: z.enum(["momentum", "meanReversion", "auto"]),
+  reversalPlan: z.boolean(),
+} satisfies { [K in keyof Settings]: z.ZodType<Settings[K]> };
+
+/** App. B defaults of the whole `Settings` object; user overrides are layered on top by `SettingsStore`. */
+export function defaultSettings(): Settings {
+  return {
+    defaultTf: DEFAULTS.chart.defaultTf,
+    lastSymbol: DEFAULTS.chart.defaultSymbol,
+    favorites: [],
+    fibOrientation: "extension", // PRD §7: «Продолжение» by default
+    fibAnchor: "candle",
+    hints: {}, // per-rule entries appear with the hint rules; a rule without one uses its own default
+    srWeights: { ...DEFAULTS.rating.weights },
+    notify: { browser: true, telegram: false, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false },
+    layout: "1x1",
+    htfLevels: DEFAULTS.levels.htf,
+    vwap: { session: false, bands: false, anchors: [] },
+    riskUsdt: DEFAULTS.risk.usdt,
+    bookSource: DEFAULTS.book.source,
+    rpi: false,
+    directionMode: DEFAULTS.rating.directionMode,
+    reversalPlan: false,
+  };
+}
+
+export const SETTINGS_KEYS = Object.keys(settingsSchema) as (keyof Settings)[];

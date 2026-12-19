@@ -1,0 +1,115 @@
+{
+ "serverTime": 1797489420558,
+ "rateLimits": [
+  {
+   "rateLimitType": "REQUEST_WEIGHT",
+   "interval": "MINUTE",
+   "intervalNum": 1,
+   "limit": 2400
+  },
+  {
+   "rateLimitType": "ORDERS",
+   "interval": "MINUTE",
+   "intervalNum": 1,
+   "limit": 1200
+  },
+  {
+   "rateLimitType": "ORDERS",
+   "interval": "SECOND",
+   "intervalNum": 10,
+   "limit": 300
+  }
+ ],
+ "symbols": [
+  {
+   "symbol": "BTCUSDT",
+   "pair": "BTCUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "quoteAsset": "USDT",
+   "baseAsset": "BTC",
+   "pricePrecision": 2,
+   "underlyingType": "COIN",
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "maxPrice": "4529764",
+     "tickSize": "0.10",
+     "minPrice": "556.80"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "pair": "ETHUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "quoteAsset": "USDT",
+   "baseAsset": "ETH",
+   "pricePrecision": 2,
+   "underlyingType": "COIN",
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "39.86",
+     "maxPrice": "306177",
+     "tickSize": "0.01"
+    }
+   ]
+  },
+  {
+   "symbol": "1000PEPEUSDT",
+   "pair": "1000PEPEUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "quoteAsset": "USDT",
+   "baseAsset": "1000PEPE",
+   "pricePrecision": 7,
+   "underlyingType": "COIN",
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0000001",
+     "tickSize": "0.0000001",
+     "maxPrice": "200"
+    }
+   ]
+  },
+  {
+   "symbol": "XAUUSDT",
+   "pair": "XAUUSDT",
+   "contractType": "TRADIFI_PERPETUAL",
+   "status": "TRADING",
+   "quoteAsset": "USDT",
+   "baseAsset": "XAU",
+   "pricePrecision": 2,
+   "underlyingType": "COMMODITY",
+   "filters": [
+    {
+     "minPrice": "0.01",
+     "tickSize": "0.01",
+     "maxPrice": "200000",
+     "filterType": "PRICE_FILTER"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHBTC",
+   "pair": "ETHBTC",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "quoteAsset": "BTC",
+   "baseAsset": "ETH",
+   "pricePrecision": 6,
+   "underlyingType": "COIN",
+   "filters": [
+    {
+     "maxPrice": "200",
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.000010",
+     "tickSize": "0.000001"
+    }
+   ]
+  }
+ ]
+}

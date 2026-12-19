@@ -1,0 +1,103 @@
+# Scalp Terminal
+
+A single-user, read-only market terminal for scalping USDT-M perpetual futures on the 5m timeframe. A server-side screener finds tradeable symbols; the chart exists to verify them by eye. Canonical terms are English (as in code); the Russian UI label follows in «».
+
+## Market scope
+
+**Universe**:
+The symbols the screener rates and checks for Breakouts. A symbol needs to be a TRADING USDT-M crypto perpetual with at least 20M 24h turnover, listed for at least 3 days, and warmed up. UI «вселенная».
+
+**Candidate**:
+A Universe symbol that has an active Signal in any state, or is in the top 30 by Scalp Rating. It gets the extra, more expensive data: Reversal Setup evaluation, long/short ratio, OI fallback. UI «кандидат».
+
+**Focus**:
+The symbols the trader has open on charts (one, or four in 2×2). The server always evaluates them as if they were Candidates. UI «активный символ».
+_Avoid_: selected symbol, current symbol
+
+## Events and their delivery
+
+**Market Event**:
+A fact the system records once: a Signal raised or changing state, a Reversal Setup changing state, or a Price Alert firing.
+_Avoid_: notification, hint
+
+**Price Alert**:
+A price level the trader sets that fires a Market Event when price crosses it. UI «алерт».
+_Avoid_: signal, notification
+
+**Hint**:
+A short message on the chart about a Focus symbol. It is either derived from a Market Event or raised by a standalone hint rule (walls, Fib zone, CVD divergence…). UI «подсказка».
+_Avoid_: tip, advice, alert
+
+**Notification**:
+The delivery of a Market Event or Hint through a channel (browser, sound, Telegram), with per-channel filters. UI «уведомление».
+_Avoid_: alert
+
+## Screener and signals
+
+**Signal**:
+A screener finding on one symbol that it is worth looking at now; either an Impulse or a Breakout. UI «сигнал».
+_Avoid_: alert (that is a Price Alert), hint
+
+**Impulse**:
+A Signal raised when price has moved at least 5% from the 5-minute window's extreme. Every listed symbol with at least 10M 24h turnover is scanned, not just the Universe. UI «Импульс».
+_Avoid_: pump, spike; never use "impulse" for a Swing Leg
+
+**Breakout**:
+A Signal on the 15m timeframe that price is leaving a consolidation range, long or short; it moves through the states Preparing, Breaking, Confirmed and Failed (UI «Готовится / Пробой / Подтверждён / Ложный пробой»). UI «Пробой».
+
+**Breakout Strength**:
+A 0–100 measure of how well-supported a Breakout is (volume, squeeze, touches, OI, taker flow, trend). UI «сила».
+_Avoid_: score, signal score
+
+## Scalp Rating
+
+**Scalp Rating (SR)**:
+A 0–100 estimate of how suitable a symbol is for a 5m scalp right now; the order of the «Рекомендуемые» list. UI «скальп-рейтинг».
+_Avoid_: score, rank
+
+**Direction (d)**:
+The side (long or short) a symbol's Scalp Rating is evaluated for. It comes from an active Signal, from a Reversal Setup in Trigger, or from the sign of the last hour's return.
+
+**Direction Mode**:
+The hypothesis used when Direction comes from the last hour's return: Momentum (follow it) or Mean Reversion (fade it). UI «режим направления».
+_Avoid_: reversal mode
+
+## Reversal Setup
+
+**Swing Leg**:
+The last confirmed ZigZag move from point A to point B. It anchors Fib grids, anchored VWAP and Reversal Setups. UI «колено».
+_Avoid_: impulse, wave
+
+**Reversal Setup**:
+The assessment of whether a strong move (an Impulse or a long Swing Leg) is exhausted, together with the trade plan to fade it. It is in one of four states: Trend Alive, Exhaustion, Trigger and Cancelled. UI «разворот».
+_Avoid_: reversal signal, reversal mode
+
+**Exhaustion Score (E)**:
+A 0–100 measure of how exhausted the move behind a Reversal Setup is. UI «оценка истощения».
+
+**Trigger**:
+A 1m candle close that breaks the last higher low (or lower high) near point B. It is the only way a Reversal Setup reaches the Trigger state. UI «триггер».
+
+**Trade Plan**:
+The entry, stop, three take-profits, position size and cost-adjusted R:R that the terminal draws for a Reversal Setup or a manual Shift+click. It is displayed only and never executed. UI «план сделки».
+
+## Chart overlays
+
+**Fib Extension / Fib Retracement**:
+The two Fib grid orientations. Extension (the default) puts 1.414–1.618 beyond the move as targets. Retracement mirrors the grid back against the move. UI «Продолжение» / «Откат».
+_Avoid_: «Разворот» or «как в TradingView» for the Fib mode
+
+**Wall**:
+A price bin of resting limit orders that is abnormally large against its neighbours and against book depth, and that has persisted for at least 30 s. UI «плотность».
+_Avoid_: стена, density, cluster
+
+**Book Source**:
+The exchange(s) whose order book feeds walls and the heatmap: Bybit, Binance or Sum. UI «источник стакана».
+
+**HTF Zone**:
+A support or resistance band from a higher timeframe (4h/1d/1w), built from swing pivots. UI «зона старшего ТФ».
+_Avoid_: level, line
+
+**Zone Strength (S)**:
+A 0–10 measure of how reliable an HTF Zone is. UI «сила зоны».
+_Avoid_: strength (alone)

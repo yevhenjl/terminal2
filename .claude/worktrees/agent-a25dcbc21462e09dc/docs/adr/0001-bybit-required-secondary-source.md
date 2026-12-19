@@ -1,0 +1,3 @@
+# Bybit is a required secondary data source, not a fallback exchange
+
+Binance's depth snapshot stops at 1000 levels a side, which covers only a fraction of a percent of price on liquid pairs. Binance also has no stream that carries OI for every symbol. So v1 depends on Bybit V5 for the order book behind walls and the heatmap (`orderbook.full`, Book Source "Sum" by default) and for OI across the whole screener (`tickers`). We are not building a full exchange swap: `EXCHANGE=bybit` running the screener and chart on Bybit is deferred past v1. If Bybit is unreachable, walls and OI degrade with their components marked "no data". The terminal does not switch exchanges.

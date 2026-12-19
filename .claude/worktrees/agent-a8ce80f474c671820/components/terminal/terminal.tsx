@@ -1,0 +1,125 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CandleChart } from "@/components/chart/candle-chart";
+import { StaleFrame } from "@/components/chart/stale-frame";
+import { SettingsPanel } from "@/components/settings/settings-panel";
+import { AssetList } from "@/components/terminal/asset-list";
+import { RestBanner } from "@/components/terminal/rest-banner";
+import { TopBar } from "@/components/terminal/top-bar";
+import type { FeedStatus } from "@/lib/chart/candle-feed";
+import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
+import { isStale } from "@/lib/chart/stale";
+import { useLiveTicker } from "@/lib/chart/use-live-ticker";
+import { useBrowserClock, useHealth } from "@/lib/health/use-health";
+import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
+import type { Candle, Settings, TF } from "@/lib/types";
+import { readLastPanel, writeLastPanel } from "@/lib/view-state";
+
+// The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
+// is drawn only once they are known, so the chart never opens on the defaults and then jumps.
+export function Terminal() {
+  const { settings, loadFailed, saveError, update } = useSettings();
+  if (!settings) return <TerminalSkeleton />;
+  return <TerminalView settings={settings} loadFailed={loadFailed} saveError={saveError} update={update} />;
+}
+
+// The layout zones without data, so the page has its shape while the settings load
+function TerminalSkeleton() {
+  return (
+    <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
+      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4" data-testid="top-bar">
+        <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График" />
+        <aside className="w-80 shrink-0 border-l border-border" data-testid="right-column" aria-label="Активы" />
+      </div>
+    </div>
+  );
+}
+
+interface TerminalViewProps {
+  settings: Settings;
+  loadFailed: boolean;
+  saveError: string | null;
+  update: UseSettings["update"];
+}
+
+// Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
+function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewProps) {
+  const [status, setStatus] = useState<FeedStatus>("connecting");
+  // The server holds the last symbol and timeframe; a switch is written back (PRD §5)
+  const symbol = settings.lastSymbol;
+  const tf = settings.defaultTf;
+  const setTf = useCallback((next: TF) => update({ defaultTf: next }), [update]);
+  const setSymbol = useCallback((next: string) => update({ lastSymbol: next }), [update]);
+  const [lastCandle, setLastCandle] = useState<Candle | null>(null);
+  // The header shows the last candle's price: forget the old symbol's while the new one loads
+  const openSymbol = (next: string) => {
+    if (next === symbol) return;
+    setSymbol(next);
+    setLastCandle(null);
+  };
+  const [panel, setPanel] = useState(readLastPanel); // view state: the panel that was open when the page was left
+  const openPanel = useCallback(() => { setPanel("settings"); writeLastPanel("settings"); }, []);
+  const closePanel = useCallback(() => { setPanel(null); writeLastPanel(null); }, []);
+  const ticker = useLiveTicker(symbol);
+  const health = useHealth();
+  const browserClock = useBrowserClock();
+
+  // Arrival time of the last kline event; a ref, so the ~4 events a second do not re-render the page
+  const lastDataAt = useRef(0);
+  const [stale, setStale] = useState(false);
+  const markData = useCallback((at: number) => { lastDataAt.current = at; }, []);
+  useEffect(() => {
+    lastDataAt.current = Date.now(); // no data yet counts from the page load
+    const timer = setInterval(() => setStale(isStale(Date.now(), lastDataAt.current)), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Hotkeys 1–4 pick the timeframe (PRD §4)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const next = tfForHotkey({
+        key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, targetIsEditable: isEditableTarget(e.target),
+      });
+      if (next) setTf(next);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setTf]);
+
+  const clockOffset = browserClock?.warning ? browserClock.offsetMs : health?.clock.warning ? health.clock.offsetMs : null;
+
+  return (
+    <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
+      <TopBar
+        symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
+        status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
+      />
+      {loadFailed && (
+        <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
+          Настройки сервера недоступны: показаны значения по умолчанию, изменения могут не сохраниться
+        </div>
+      )}
+      {health && <RestBanner status={health.rest.status} retryAfterSec={health.rest.retryAfterSec} />}
+      <div className="flex min-h-0 flex-1">
+        <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
+          <CandleChart
+            symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
+          />
+          <StaleFrame stale={stale} />
+          {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} />}
+        </main>
+        <aside
+          className="w-80 shrink-0 border-l border-border"
+          data-testid="right-column"
+          aria-label="Активы"
+        >
+          <AssetList activeSymbol={symbol} onSelect={openSymbol} />
+        </aside>
+      </div>
+    </div>
+  );
+}

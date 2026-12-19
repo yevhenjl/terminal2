@@ -1,0 +1,12 @@
+# 45: Reversal backtest and E calibration
+
+**What to build:** Backtest `reversal` events with their real Trade Plan as barriers (entry, SL, TP1, 6-bar time stop; partial exits TP2/TP3 as a report variant), both execution variants, baseline; liquidation component disabled on history. Report by E decile, long and short separately, expectancy in R after costs, in-sample vs. out-of-sample. Weight search for `reversal.weights` (objective: expectancy of E ≥ 60 with Trigger), applied after user confirmation. The plan card's history line («TP1 раньше SL в 58% (n = 214), ожидание +0,12R») and H24 severity (critical only once expectancy > 0) come from the latest run.
+
+PRD: §10.7 «Проверка бэктестом», §12.3 reversal, §12.4. Original task: T29.
+
+**Blocked by:** 44 SR calibration; 37 Reversal Setup engine (server only)
+
+**Status:** ready-for-agent
+
+- [ ] E-decile report with expectancy in R after costs, IS and OOS side by side
+- [ ] Plan card history line and H24 severity reflect the latest run

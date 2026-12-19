@@ -1,0 +1,315 @@
+// Every threshold and parameter from PRD Appendix B. Modules import these and never
+// hard-code numbers; user overrides from the server `settings` table go on top.
+//
+// Keys named in App. B keep their App. B names. Keys added here carry their unit:
+// `Pct` percent (5 = 5%), `Bps` basis points, `Usdt` USDT, `Sec` / `Ms` / `Min` / `H`
+// time, `Atr` a multiple of ATR, `Bars` candles, `Frac` a fraction (0.2 = 20%).
+// Scalar strings use `as` to widen to the canonical App. A type, so user overrides fit.
+
+import type {
+  BookSource,
+  HtfTF,
+  RatingRow,
+  ReversalComponents,
+  Settings,
+  Severity,
+  TF,
+} from "@/lib/types";
+
+type RatingWeights = RatingRow["components"];
+type ReversalWeights = Record<keyof ReversalComponents, number>;
+
+/** Size threshold = max(minUsdt, turnoverMult × average 1m turnover over the last turnoverAvgMin minutes). */
+export type TurnoverThreshold = {
+  minUsdt: number;
+  turnoverMult: number;
+  turnoverAvgMin: number;
+};
+
+// Shared by `fee` and `backtest.feeBps`, so one change keeps both in step
+const FEE = { takerBps: 5, makerBps: 2 } as const;
+
+export const DEFAULTS = {
+  chart: {
+    defaultTf: "5m" as TF,
+    historyBars: 1000,
+    // Default zoom (PRD §5): the last ~150 candles plus ≈12 bars of right offset for the book strip and Fibo labels
+    visibleBars: 150,
+    rightOffsetBars: 12,
+    // PRD §5: candles of the other timeframes of a symbol are cached for 60 s
+    tfCacheSec: 60,
+    // PRD §5 step 5: scrolling left past this many bars from the oldest loaded candle loads more history
+    olderTriggerBars: 50,
+    olderPageBars: 500,
+    // Relative heights of the candle, volume and OI panes; the separators can be dragged (PRD §8)
+    panes: { stretch: [6, 2, 2] as readonly number[] },
+  },
+
+  // Open Interest pane (PRD §8)
+  oi: {
+    // `openInterestHist` returns at most 500 points a request and only the last 30 days exist
+    pageSize: 500,
+    historyDays: 30,
+    // `/fapi/v1/openInterest` poll of the active symbol
+    livePollSec: 10,
+    // Legend: change of OI over this many candles, in %
+    deltaCandles: [1, 3, 12] as const,
+  },
+
+  // Binance REST adapter (PRD §2)
+  rest: {
+    exchangeInfoCacheMin: 60,
+    // `ticker/24hr` for all symbols: the asset list's start-up numbers (PRD §9)
+    tickers24hCacheSec: 30,
+    // `fundingInfo` changes rarely (PRD §2: cached 1 h)
+    fundingInfoCacheMin: 60,
+    // Back-off after HTTP 429/418 when Binance sends no Retry-After
+    defaultBackoffSec: 60,
+    // Binance IP limits (PRD §2): `exchangeInfo.rateLimits` overrides these at runtime
+    weightLimit1m: 2400,
+    // `/futures/data/*` weighs 0 but has its own cap: 1000 requests per 5 minutes
+    futuresData: { limit: 1000, windowSec: 300 },
+    // Ban length when a 418 carries no Retry-After (Binance bans start at 2 minutes)
+    banDefaultSec: 120,
+    // Exchange clock offset via /fapi/v1/time (PRD §2); warn above clockWarnMs
+    clockSyncMin: 10,
+    clockWarnMs: 1000,
+  },
+
+  book: {
+    snapshotLimit: { binance: 1000, bybit: 10_000 },
+    rangePct: 3,
+    wall: {
+      zRobust: 4,
+      persistSec: 30,
+      // N_b >= max(minUsdt, medianMult × median non-zero bin within ±medianBandPct)
+      medianMult: 5,
+      medianBandPct: 1,
+      minUsdt: 25_000,
+    },
+    imbalance: { bandPct: 0.5 },
+    minNonzeroBins: 20,
+    // `sum` when the symbol is on both exchanges, otherwise the one it is on
+    source: "sum" as BookSource,
+  },
+
+  fib: {
+    levels: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.414, 1.618, 2, 2.618],
+    zones: {
+      highlight: [1.414, 1.618],
+      emphasized: [1.0, 2.0, 2.618],
+    },
+    zigzag: { atrMult: 1.5 },
+  },
+
+  screener: {
+    // Per-second price ring per symbol (PRD §3): 360 points hold the 5m window plus a minute of slack
+    priceBufferSec: 360,
+    // Window of the «изменение за 5m» column of the asset list (PRD §9)
+    change5mSec: 300,
+    // Pause before a failed exchangeInfo / 24h load is tried again
+    loadRetrySec: 5,
+    breakout: {
+      lookback: 20,
+      atrPeriod: 14,
+      nearAtr: 0.3,
+      confirmRvol: 1.5,
+      falseAtr: 0.25,
+    },
+    impulse: {
+      pct5m: 5,
+      repeat: { minIntervalMin: 15, stepPct: 2.5 },
+    },
+  },
+
+  impulse: {
+    // Impulse scans wider than the Universe: no listing-age or warm-up filters
+    minQuoteVol24h: 10_000_000,
+  },
+
+  // SSE `/api/stream` (PRD §3, §10.5)
+  stream: { tickersMs: 1000, heartbeatSec: 15 },
+
+  // Right-column asset list (PRD §9)
+  assets: {
+    // Hide symbols below this 24h turnover
+    minQuoteVol24h: 10_000_000,
+    // Price cell highlight after a change
+    flashMs: 300,
+    rowHeightPx: 28,
+    // Rows rendered beyond the visible ones while scrolling
+    overscanRows: 12,
+  },
+
+  candidates: { topSr: 30 },
+
+  focus: { ttlSec: 60 },
+
+  warmup: {
+    limits: { "15m": 200, "5m": 300 } satisfies Partial<Record<TF, number>>,
+    // Warm-up REST requests use at most this share of the Binance weight limit (2400/min),
+    // so ~2000 weight for ~500 symbols spreads over about 3 minutes (§10.3)
+    maxWeightFrac: 0.5,
+  },
+
+  rating: {
+    minQuoteVol24h: 20_000_000,
+    maxSpreadBps: 10,
+    // Trapezoid over 5m NATR: 0 at/below zeroBelowPct, 1 on [fullFromPct, fullToPct], 0 at/above zeroAbovePct
+    natr5: { zeroBelowPct: 0.15, fullFromPct: 0.35, fullToPct: 1.0, zeroAbovePct: 3 },
+    weights: {
+      eff: 20,
+      cost: 15,
+      act: 15,
+      setup: 15,
+      liq: 10,
+      vol: 10,
+      flow: 10,
+      ind: 5,
+    } satisfies RatingWeights,
+    // SR points SUBTRACTED from the sum when the penalty applies (positive numbers)
+    penalties: {
+      overheat: 15,
+      crowdedFunding: 10,
+      fundingSoon: 5,
+      chop: 10,
+    },
+    // Penalty conditions (§10.6 step 4)
+    crowdedFunding8hPct: 0.05,
+    fundingSoonMin: 3,
+    chopPeriod: 14,
+    chopThreshold: 61.8,
+    // Overheat: |close − EMA(overheatEmaPeriod) on 5m| > overheatAtr × ATR5
+    overheatAtr: 3,
+    overheatEmaPeriod: 20,
+    emaAlpha: 0.3,
+    recalcSec: 5,
+    // `auto` behaves as `momentum` until the first backtest picks a mode
+    directionMode: "auto" as Settings["directionMode"],
+  },
+
+  reversal: {
+    // Normalised to 100 at runtime; there is no book component (ADR-0002)
+    weights: {
+      vwap: 15,
+      ema: 10,
+      climax: 15,
+      flow: 15,
+      oiFunding: 10,
+      liq: 10,
+      level: 10,
+      candle: 5,
+      btc: 5,
+    } satisfies ReversalWeights,
+    exhaustionMin: 60,
+    // Trigger = structure break confirmed by a close on this timeframe
+    triggerTf: "1m" as TF,
+    // SL buffer = max(atr × ATR5, ticks × tickSize, spread)
+    slBuffer: { atr: 0.25, ticks: 3, includeSpread: true },
+    maxStopAtr: 2,
+    minRrNet: { tp1: 1.0, tp2: 1.5 },
+    // Percent of the position closed at TP1 / TP2 / TP3
+    exitSplit: [50, 30, 20],
+    timeStopBars: 6,
+    maxOnDemandStreams: 20,
+  },
+
+  risk: { usdt: 10 },
+
+  fee: FEE,
+
+  liq: {
+    // Liquidations of one side within windowSec reach the TurnoverThreshold
+    cascade: { minUsdt: 100_000, turnoverMult: 0.5, turnoverAvgMin: 60, windowSec: 60 },
+  },
+
+  rvol: { projectionMinFrac: 0.25 },
+
+  funding: {
+    // funding8h = rate × toH / fundingIntervalHours; symbols missing from
+    // `fundingInfo` are treated as defaultIntervalH-hour symbols (§2)
+    normalize: { toH: 8, defaultIntervalH: 8 },
+  },
+
+  tape: {
+    // Print threshold: minUsdt / turnoverMult / turnoverAvgMin form a TurnoverThreshold
+    minUsdt: 10_000,
+    turnoverMult: 0.1,
+    turnoverAvgMin: 60,
+    mergeMs: 100,
+    keep: 200,
+    chartThresholdMult: 5,
+  },
+
+  alerts: { maxLatencyMs: 1500 },
+
+  hints: {
+    evalThrottleMs: 1000,
+    maxVisible: 3,
+    // No `critical` entry on purpose: a critical hint stays until clicked or until its
+    // condition clears (§11)
+    autoHideSec: { info: 15, warning: 30 } satisfies Partial<Record<Severity, number>>,
+  },
+
+  backtest: {
+    kTp: 1,
+    kSl: 1,
+    horizonBars: 12,
+    grid: {
+      kTp: [1, 1.5, 2],
+      kSl: [0.75, 1],
+      horizonBars: [6, 12, 24],
+    },
+    feeBps: {
+      takerTaker: { entry: FEE.takerBps, exit: FEE.takerBps },
+      makerEntry: { entry: FEE.makerBps, exit: FEE.takerBps },
+    },
+    // slippage = spreadMult × spread + plusBps; defaultBps when there is no spread history
+    slippageBps: { spreadMult: 0.5, plusBps: 1, defaultBps: 3 },
+    walkForward: { trainDays: 30, testDays: 7 },
+  },
+
+  notify: {
+    browser: { minSr: 70 },
+    telegram: {
+      minSr: 75,
+      minSeverity: "critical" as Severity,
+      rate: { minIntervalMs: 3000, maxPerMin: 20 },
+    },
+  },
+
+  ws: {
+    staleSec: 5,
+    reconnectBackoffMs: { initial: 1000, factor: 2, max: 30_000, jitterFrac: 0.2 },
+    // PRD §15 «Надёжность» and §2: no message for watchdogSec → the connection is dead
+    watchdogSec: 20,
+    // Probe a quiet connection after this long, so a calm stream is not mistaken for a dead one
+    idleProbeSec: 10,
+    // Binance Futures allows 10 incoming messages per second per connection
+    maxMessagesPerSec: 10,
+    // Streams per SUBSCRIBE/UNSUBSCRIBE message
+    subscribeChunk: 100,
+    // Binance drops a connection after 24 h; reconnect on purpose before that
+    plannedReconnectH: 23,
+    // Consecutive failed attempts after which the connection counts as down (red indicator)
+    downAfterAttempts: 5,
+    // Candles reloaded after a reconnect to close the gap (PRD §5 step 6)
+    resyncCandles: 50,
+  },
+
+  levels: {
+    htf: "1d" as Settings["htfLevels"],
+    pivotK: { "4h": 5, "1d": 3, "1w": 2 } satisfies Record<HtfTF, number>,
+    mergeAtr: 0.5,
+    maxPerSide: 3,
+    rangeAtr: 3,
+    zoneWidthAtr: { min: 0.3, max: 1 },
+    reaction: { minAtr: 1, withinBars: 5 },
+    minZoneStrength: 3,
+  },
+
+  vwap: {
+    // Band offsets in σ: ±1σ, ±2σ, ±2.5σ
+    bands: [1, 2, 2.5],
+  },
+} as const;

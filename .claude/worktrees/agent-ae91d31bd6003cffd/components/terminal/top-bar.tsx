@@ -1,0 +1,49 @@
+import type { FeedStatus } from "@/lib/chart/candle-feed";
+import type { TF } from "@/lib/types";
+
+// Green: live. Yellow: connecting or reconnecting. Red: the connection keeps failing or data cannot be loaded.
+const STATUS: Record<FeedStatus, { label: string; dot: string }> = {
+  connecting: { label: "Подключение", dot: "bg-yellow-500" },
+  live: { label: "Связь есть", dot: "bg-emerald-500" },
+  reconnecting: { label: "переподключение", dot: "bg-yellow-500" },
+  disconnected: { label: "Нет связи", dot: "bg-red-500" },
+  error: { label: "Ошибка данных", dot: "bg-red-500" },
+};
+
+export interface TopBarProps {
+  symbol: string;
+  tf: TF;
+  lastPrice: number | null;
+  status: FeedStatus;
+  /** Clock offset against the exchange in ms when it is above 1 s (PRD §15), otherwise null. */
+  clockWarningMs?: number | null;
+}
+
+export function TopBar({ symbol, tf, lastPrice, status, clockWarningMs = null }: TopBarProps) {
+  const { label, dot } = STATUS[status];
+  return (
+    <header
+      className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4"
+      data-testid="top-bar"
+    >
+      <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
+      <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
+      <span className="text-sm text-muted-foreground">{tf}</span>
+      <span className="font-mono text-sm tabular-nums" data-testid="last-price">
+        {lastPrice === null ? "—" : lastPrice}
+      </span>
+      {clockWarningMs !== null && (
+        <span className="ml-auto text-xs text-yellow-500" data-testid="clock-warning">
+          Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с
+        </span>
+      )}
+      <span
+        className={`${clockWarningMs === null ? "ml-auto " : ""}flex items-center gap-2 text-xs text-muted-foreground`}
+        data-testid="connection"
+      >
+        <span className={`size-2 rounded-full ${dot}`} aria-hidden />
+        {label}
+      </span>
+    </header>
+  );
+}

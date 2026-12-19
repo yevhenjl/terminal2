@@ -1,0 +1,3 @@
+# The server is authoritative for Reversal Setup state; the order book is excluded from E
+
+The server evaluates Reversal Setups for every candidate. The browser has richer data (aggTrade CVD, 1m candles, the full book), but only for the active symbol. Computing E in both places would give one symbol two different verdicts. So the server alone computes state and E, and the browser renders what it receives. For symbols that enter Exhaustion, the server opens 1m kline and aggTrade streams on demand, up to a cap. The Book component is dropped from E in v1: the server doesn't hold per-symbol books, and the backtest can't calibrate the component on history. The book still appears on the plan card as unweighted context.

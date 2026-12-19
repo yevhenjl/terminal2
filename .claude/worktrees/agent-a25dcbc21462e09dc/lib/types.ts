@@ -1,0 +1,95 @@
+// Canonical domain types: PRD Appendix A, copied verbatim. Do not edit shapes here
+// without changing the PRD. Times are UTC milliseconds.
+
+export type TF = '1m' | '5m' | '15m' | '1h';
+export type HtfTF = '4h' | '1d' | '1w';            // уровни старшего ТФ (раздел 5)
+export type Side = 'long' | 'short';
+export type Severity = 'info' | 'warning' | 'critical';
+
+export interface Candle { t: number; o: number; h: number; l: number; c: number;
+  v: number; qv: number; takerBuyQv: number; trades: number; closed: boolean; }
+
+export interface BookLevel { price: number; qty: number; usdt: number; }
+export interface BookBin { from: number; to: number; bidUsdt: number; askUsdt: number;
+  isWall: boolean; wallAgeSec?: number; absorbSec?: number; rpiUsdt?: number; }
+export type BookSource = 'bybit' | 'binance' | 'sum';
+
+export interface OIPoint { t: number; oi: number; oiUsdt: number; }
+
+export interface Ticker { symbol: string; last: number; changePct24h: number;
+  quoteVolume24h: number; fundingRate: number; fundingIntervalH: number;
+  funding8h: number; nextFundingTime: number;
+  bid: number; ask: number; spreadBps: number; }
+
+export interface VwapPoint { t: number; vwap: number; upper1: number; lower1: number;
+  upper2: number; lower2: number; upper25: number; lower25: number; }
+
+export interface BigTrade { ts: number; symbol: string; price: number; qtyUsdt: number;
+  side: 'buy' | 'sell'; }
+
+export type SignalKind = 'breakout15m' | 'impulse5m';
+export type BreakoutState = 'preparing' | 'breaking' | 'confirmed' | 'failed';
+export interface Signal { id: string; ts: number; symbol: string; kind: SignalKind;
+  side: Side; state?: BreakoutState; level?: number;
+  strength?: number; // сила пробоя 0..100, только у breakout15m
+  movePct?: number; rvol?: number; }
+
+// Раздел 10.7: Reversal Setup (считается только на сервере, ADR-0002)
+export type ReversalState = 'trendAlive' | 'exhaustion' | 'trigger' | 'cancelled';
+export interface ReversalComponents { vwap: number; ema: number; climax: number;
+  flow: number; oiFunding: number; liq: number; level: number;
+  candle: number; btc: number; } // каждый 0..1; без данных — исключается; стакана в E нет
+export interface ReversalPlan { side: Side; entry: number; sl: number;
+  tp: [number, number, number]; rrNet: [number, number, number];
+  sizeQty: number; sizeUsdt: number; riskUsdt: number; timeStopBars: number;
+  wideStop: boolean; anchorA: { t: number; price: number };
+  anchorB: { t: number; price: number }; }
+export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
+  e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;
+  reasons: string[]; calibrated: boolean; }
+
+export interface Hint { id: string; ts: number; symbol: string;
+  tf?: TF;           // родной ТФ правила; у правил без ТФ (funding) отсутствует
+  ruleId: string; severity: Severity; text: string; candleTime?: number;
+  eventId?: string;  // у производных подсказок — id породившего события
+  payload: Record<string, number | string>; }
+
+export interface PriceAlert { id: string; symbol: string;
+  kind: 'crossUp' | 'crossDown' | 'cross';   // cross — пересечение в любую сторону
+  trigger: 'tick' | 'close'; tf?: TF;        // tf обязателен при trigger = 'close'
+  repeat: boolean;                           // повторяющийся: не чаще раза в 5 минут
+  price: number; note?: string;
+  createdTs: number; firedTs?: number; active: boolean; }
+
+export interface RatingFeatures { er12: number; costRatio: number; natr5: number;
+  rvolTod1h: number; beta: number; rs: number; chop: number; spreadBps: number;
+  quoteVol24h: number; oiChg15m: number; funding8h: number; }
+export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Side;
+  dSource: 'signal' | 'reversalSetup' | 'hourReturn';
+  components: Record<'eff'|'cost'|'act'|'setup'|'liq'|'vol'|'flow'|'ind', number>;
+  penalties: { code: string; points: number }[]; features: RatingFeatures;
+  reasons: string[]; expectancyR?: number; calibrated: boolean; }
+
+export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
+  events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
+  horizonBars: number; feeBps: number; slippageBps: number; topN?: number;
+  execution: 'takerTaker' | 'makerEntry'; baseline: boolean; }
+export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side;
+  entryTs: number; entry: number; exitTs: number; exit: number; outcome: 1 | 0 | -1; r: number; }
+export interface BacktestReport { runId: string; params: BacktestParams;
+  status: 'queued'|'running'|'done'|'error'; progress: number;
+  metrics: Record<string, { n: number; hitRate: number; avgR: number; expectancy: number;
+    profitFactor: number; maxDdR: number }>;
+  calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
+  warnings: string[]; }
+
+// Хранится в SQLite `settings` на сервере (единственный источник истины)
+export interface Settings { defaultTf: TF; favorites: string[];
+  fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
+  hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
+  srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
+  minSr: number; favoritesOnly: boolean }; layout: '1x1' | '2x2';
+  htfLevels: 'off' | HtfTF;
+  vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
+  riskUsdt: number; bookSource: BookSource; rpi: boolean;
+  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; }

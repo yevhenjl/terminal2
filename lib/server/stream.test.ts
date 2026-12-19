@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { TickerRow, TickersEvent } from "@/lib/screener/events";
+import { createStreamResponse } from "./stream";
+
+const row = (symbol: string, last: number): TickerRow => ({
+  symbol, last, change5mPct: 1.5, change24hPct: -2, quoteVolume24h: 1e8,
+});
+
+function fakeEngine() {
+  const listeners = new Set<(e: TickersEvent) => void>();
+  return {
+    listeners,
+    snapshot: (): TickersEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)] }),
+    onTickers: (fn: (e: TickersEvent) => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    emit: (e: TickersEvent) => listeners.forEach((fn) => fn(e)),
+  };
+}
+
+/** Collects what the response writes, as text. */
+function collect(res: Response) {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  void (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      text += decoder.decode(value);
+    }
+  })();
+  return () => text;
+}
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+test("is an uncached text/event-stream", () => {
+  const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  expect(res.headers.get("cache-control")).toContain("no-cache");
+  void res.body?.cancel();
+});
+
+test("sends `snapshot` on connect, carrying the engine exchange-time ts", async () => {
+  const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
+  const text = collect(res);
+  await advance(0);
+  const frame = text().split("\n\n")[0];
+  expect(frame.split("\n")[0]).toBe("event: snapshot");
+  const data = JSON.parse(frame.split("\n")[1].replace("data: ", ""));
+  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)] });
+});
+
+test("forwards each engine `tickers` event", async () => {
+  const engine = fakeEngine();
+  const res = createStreamResponse({ engine, signal: new AbortController().signal });
+  const text = collect(res);
+  await advance(0);
+  engine.emit({ ts: 222, tickers: [row("ETHUSDT", 2000)] });
+  await advance(0);
+  expect(text()).toContain(`event: tickers\ndata: ${JSON.stringify({ ts: 222, tickers: [row("ETHUSDT", 2000)] })}\n\n`);
+});
+
+test("sends a `: ping` comment every 15 s while nothing else happens", async () => {
+  const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
+  const text = collect(res);
+  await advance(14_999);
+  expect(text()).not.toContain(": ping");
+  await advance(1);
+  expect(text()).toContain(": ping\n\n");
+  await advance(15_000);
+  expect(text().match(/: ping/g)).toHaveLength(2);
+});
+
+test("a client that goes away releases the engine listener and the heartbeat", async () => {
+  const engine = fakeEngine();
+  const abort = new AbortController();
+  const res = createStreamResponse({ engine, signal: abort.signal });
+  const text = collect(res);
+  await advance(0);
+  expect(engine.listeners.size).toBe(1);
+  abort.abort();
+  await advance(0);
+  expect(engine.listeners.size).toBe(0);
+  const before = text();
+  await advance(60_000);
+  expect(text()).toBe(before);
+});
+
+test("a client that does not read is cut off instead of buffering without limit", async () => {
+  const engine = fakeEngine();
+  const res = createStreamResponse({ engine, signal: new AbortController().signal });
+  // never read from res.body
+  for (let i = 0; i < 500; i++) engine.emit({ ts: i, tickers: [row("BTCUSDT", i)] });
+  expect(engine.listeners.size).toBe(0);
+  void res.body?.cancel();
+});
+
+test("does not send a Connection header (forbidden on HTTP/2)", () => {
+  const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
+  expect(res.headers.get("connection")).toBeNull();
+  void res.body?.cancel();
+});

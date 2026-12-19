@@ -1,0 +1,13 @@
+# 36: M2 acceptance
+
+**What to build:** Prove M2: Playwright smoke on fixtures across Fib, VWAP, book strip, Walls, heatmap, HTF levels, SR tabs, Hints and Price Alerts; a 24 h run with no leaks or IP ban.
+
+PRD: §5–9, §10.6, §11, §13.4, §15. ADR-0003. Original task: T24b.
+
+**Blocked by:** 16–35
+
+**Status:** ready-for-human
+
+- [ ] e2e smoke green on fixtures
+- [ ] 24 h run within §15 memory, FPS and weight targets
+- [ ] All acceptance criteria of the listed sections checked
