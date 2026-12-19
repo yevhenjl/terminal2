@@ -273,7 +273,7 @@ export class BreakoutTracker {
       // breaking or confirmed: the level and ATR are frozen
       const breakT = entry.breakCandleT ?? formingT;
       const windowEnd = breakT + CFG.failWithinBars * TF15_MS;
-      if (state === "breaking" && closed && closed.candle.t >= breakT && s * (closed.candle.c - level) > 0 && (closed.rvol ?? 0) >= CFG.confirmRvol) {
+      if (state === "breaking" && closed && closed.candle.t >= breakT && closed.candle.t < windowEnd && s * (closed.candle.c - level) > 0 && (closed.rvol ?? 0) >= CFG.confirmRvol) {
         state = "confirmed";
         entry.confirmedAt = closed.candle.t + TF15_MS;
         entry.row = { ...entry.row, overheated: entry.row.overheated || this.overheated(closed.candle, atr) };

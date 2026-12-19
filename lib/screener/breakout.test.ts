@@ -178,6 +178,19 @@ describe("restart: open Signals taken back from the journal", () => {
     expect(confirmed).toMatchObject({ type: "state", row: { id: raised.row.id, state: "confirmed", level: 100 } });
   });
 
+  test("a restored break after a long downtime is not confirmed by a candle after its 2-candle window", () => {
+    const first = new BreakoutTracker();
+    const [raised] = first.step("A", input(100.5, { rvol: 2 }), T0 + TF15_MS + MIN);
+    if (raised.type !== "raised") throw new Error("expected a raise");
+    const tracker = new BreakoutTracker();
+    const back = T0 + 5 * TF15_MS;
+    tracker.restore([{ row: raised.row, memo: raised.memo }], back, 5 * MIN);
+    // the first warm step sees a close above the level, but 3 candles after the break: the break had fizzled
+    const late = { candle: { ...candle(T0 + 4 * TF15_MS, 100, 101), closed: true }, rvol: 3 };
+    const [end] = tracker.step("A", input(101, { lastClosed: late }, ctx({ t: T0 + 4 * TF15_MS })), back + 1000);
+    expect(end.type).toBe("expired");
+  });
+
   test("a restored row whose symbol does not come back ends after the wait", () => {
     const first = new BreakoutTracker();
     const [raised] = first.step("A", input(99.5), T0 + TF15_MS + MIN);

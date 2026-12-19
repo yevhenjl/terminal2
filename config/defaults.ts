@@ -169,9 +169,9 @@ export const DEFAULTS = {
       strengthScale: { rvolMinus1: 2, touches: 4, oiPct: 3, takerShare: 0.15 },
       oiChangeMin: 45,
       // After a restart the Signals still open in the journal are taken back (no second `raised`): lines up to
-      // restoreLookbackMin old are read (a row lives at most ~80 min: 2 candles to confirm, 2 held, 5 min failed),
+      // restoreLookbackMin old are read (a «Готовится» row has no lifetime limit, so this is only a safety cap),
       // and a taken-back row waits restoreWaitMin for its symbol to warm up before it ends
-      restoreLookbackMin: 90,
+      restoreLookbackMin: 24 * 60,
       restoreWaitMin: 5,
     },
     // §10.1 Universe: what the Breakout and (later) the scalp rating scan
