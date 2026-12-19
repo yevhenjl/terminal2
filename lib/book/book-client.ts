@@ -1,13 +1,16 @@
 import { FIXTURES_ENABLED } from "@/lib/fixtures/browser";
 import { pageReplaySpeed } from "@/lib/fixtures/fixture-socket";
 import { BYBIT_BROWSER_WS } from "@/lib/exchange/bybit/ws-endpoint";
-import type { BookFrame, BookStatus, BookView } from "./book-engine";
+import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
+import type { BookStatus, BookView } from "./book-engine";
+import type { BookFrame, BookOptions } from "./order-book";
+import type { BookSource } from "@/lib/types";
 import { createBookHost, type BookReply, type BookRequest } from "./book-host";
 
 const STUCK_MS = 2000;
 
 /**
- * The page's handle on the book worker: `open(symbol)`, then `frame(view)` at most every `redrawMs`; the latest
+ * The page's handle on the book worker: `open(symbol, options)`, then `frame(view)` at most every `redrawMs`; the latest
  * frame and status come back through `onFrame` / `onStatus`. A request made while the previous one is unanswered
  * is skipped, so a busy worker never queues stale views.
  */
@@ -18,11 +21,11 @@ export class BookClient {
   private waiting = 0;
   private waitingSince = 0;
   private frameListener: (frame: BookFrame) => void = () => {};
-  private statusListener: (symbol: string, status: BookStatus) => void = () => {};
+  private statusListener: (symbol: string, status: BookStatus, source: BookSource) => void = () => {};
 
   constructor() {
     const receive = (reply: BookReply) => {
-      if (reply.type === "status") this.statusListener(reply.symbol, reply.status);
+      if (reply.type === "status") this.statusListener(reply.symbol, reply.status, reply.source);
       else if (reply.id === this.waiting) {
         this.waiting = 0;
         this.frameListener(reply.frame);
@@ -46,7 +49,7 @@ export class BookClient {
       this.terminate = () => host({ type: "close" });
     }
     this.send({
-      type: "init", wsBase: BYBIT_BROWSER_WS, fixtures: FIXTURES_ENABLED,
+      type: "init", bybitWsBase: BYBIT_BROWSER_WS, binanceWsBase: BINANCE_WS, fixtures: FIXTURES_ENABLED,
       speed: FIXTURES_ENABLED ? pageReplaySpeed() : 1, origin: window.location.origin,
     });
   }
@@ -55,13 +58,24 @@ export class BookClient {
     this.frameListener = fn;
   }
 
-  onStatus(fn: (symbol: string, status: BookStatus) => void): void {
+  onStatus(fn: (symbol: string, status: BookStatus, source: BookSource) => void): void {
     this.statusListener = fn;
   }
 
-  open(symbol: string): void {
+  open(symbol: string, options: BookOptions): void {
     this.waiting = 0;
-    this.send({ type: "open", symbol });
+    this.send({ type: "open", symbol, options });
+  }
+
+  /** Book Source and RPI layer changed (the symbol stays). */
+  configure(options: BookOptions): void {
+    this.waiting = 0;
+    this.send({ type: "configure", options });
+  }
+
+  /** Every open book is rebuilt from a fresh snapshot (PRD §15: the tab is visible again). */
+  rebuild(): void {
+    this.send({ type: "rebuild" });
   }
 
   close(): void {

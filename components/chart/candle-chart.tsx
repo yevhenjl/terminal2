@@ -39,7 +39,7 @@ import { BookStripPrimitive } from "@/lib/book/book-primitive";
 import type { BookScale } from "@/lib/book/bins";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import type { Candle, Settings, Side, TF } from "@/lib/types";
+import type { BookSource, Candle, Settings, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
@@ -65,7 +65,17 @@ export interface CandleChartProps {
   /** Session and anchored VWAP (PRD §5); no lines when absent. */
   vwap?: VwapSettings;
   /** The order book strip (PRD §6, key `B`); no strip when absent. */
-  book?: { show: boolean; scale: BookScale };
+  book?: BookSettings;
+}
+
+export interface BookSettings {
+  show: boolean;
+  scale: BookScale;
+  /** Book Source chosen in the strip header (setting `bookSource`). */
+  source: BookSource;
+  /** «Показывать RPI»: the Binance RPI layer. */
+  rpi: boolean;
+  onSourceChange?: (source: BookSource) => void;
 }
 
 export interface VwapSettings {
@@ -573,11 +583,17 @@ export function CandleChart({
     return () => chart.unsubscribeClick(onClick);
   }, []);
 
-  // Order book strip (PRD §6): the Bybit book lives in a Web Worker, which is asked for the bins of the visible price
-  // range at most every `book.strip.redrawMs`; the socket is closed while the strip is hidden
+  // Order book strip (PRD §6): the Bybit and Binance books live in a Web Worker, which is asked for the bins of the
+  // visible price range at most every `book.strip.redrawMs`; the sockets are closed while the strip is hidden
   const bookShow = book?.show ?? false;
   const bookScale = book?.scale ?? DEFAULTS.book.strip.scale;
+  const bookSource = book?.source ?? DEFAULTS.book.source;
+  const bookRpi = book?.rpi ?? false;
+  const bookOptionsRef = useRef({ source: bookSource, rpi: bookRpi });
   const [bookClient, setBookClient] = useState<BookClient | null>(null);
+  // what the strip shows now (`sum` falls back to Binance off Bybit) and the price scale's width, for the header
+  const [shownSource, setShownSource] = useState<{ symbol: string; source: BookSource } | null>(null);
+  const [scaleWidth, setScaleWidth] = useState(0);
   useEffect(() => {
     const client = new BookClient();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the worker exists only in the browser, after mount
@@ -587,6 +603,12 @@ export function CandleChart({
   useEffect(() => {
     bookRef.current?.setScale(bookScale);
   }, [bookScale]);
+  useEffect(() => {
+    const options = { source: bookSource, rpi: bookRpi };
+    const changed = options.source !== bookOptionsRef.current.source || options.rpi !== bookOptionsRef.current.rpi;
+    bookOptionsRef.current = options;
+    if (changed && bookShow) bookClient?.configure(options);
+  }, [bookSource, bookRpi, bookShow, bookClient]);
   useEffect(() => {
     reserveRef.current = () => {
       const chart = chartRef.current;
@@ -608,39 +630,60 @@ export function CandleChart({
     primitive.setFrame(null);
     primitive.setStatus("loading");
     // the previous symbol's frame must not be read as this one's
-    for (const key of ["bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs"] as const) container.dataset[key] = "";
+    for (const key of ["bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs", "bookSource", "bookExchanges", "bookRpi"] as const) {
+      container.dataset[key] = "";
+    }
     if (!bookShow) {
       bookClient.close();
       return;
     }
-    bookClient.onStatus((s, status) => {
+    bookClient.onStatus((s, status, source) => {
       if (s !== symbol) return;
       primitive.setStatus(status);
       container.dataset.bookStatus = status;
+      container.dataset.bookSource = source;
+      setShownSource((prev) => (prev?.symbol === symbol && prev.source === source ? prev : { symbol, source }));
     });
     bookClient.onFrame((frame) => {
       if (frame.symbol !== symbol) return;
       primitive.setFrame(frame);
+      setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
       // Read by the e2e tests: the strip itself is drawn on the canvas
       container.dataset.bookStatus = frame.status;
+      container.dataset.bookSource = frame.source;
+      container.dataset.bookExchanges = frame.exchanges.map((e) => `${e.exchange}:${e.status}`).join(" ");
+      container.dataset.bookRpi = frame.rpi ? "on" : "off";
       container.dataset.bookStep = String(frame.step);
-      container.dataset.bookBins = frame.bins.map((b) => `${b.from}:${Math.round(b.bidUsdt)}:${Math.round(b.askUsdt)}`).join(" ");
-      container.dataset.bookCoverage = `${frame.coverage.bid ?? ""}:${frame.coverage.ask ?? ""}`;
+      container.dataset.bookBins = frame.bins
+        .map((b) => `${b.from}:${Math.round(b.bidUsdt)}:${Math.round(b.askUsdt)}:${Math.round(b.rpiUsdt ?? 0)}`).join(" ");
+      container.dataset.bookCoverage = frame.coverage.map((c) => `${c.exchange}:${c.bid ?? ""}:${c.ask ?? ""}`).join(" ");
       container.dataset.bookTs = String(frame.ts);
       container.dataset.bookFrameAt = String(Date.now());
     });
-    bookClient.open(symbol);
+    bookClient.open(symbol, bookOptionsRef.current);
     const request = () => {
+      // PRD §15 «Видимость вкладки»: nothing is redrawn while the tab is hidden
+      if (document.hidden) return;
       const height = chart.panes()[0]?.getHeight() ?? 0;
       const top = series.coordinateToPrice(0);
       const bottom = series.coordinateToPrice(height);
+      setScaleWidth(chart.priceScale("right").width());
       if (height <= 0 || top === null || bottom === null) return;
       const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
       bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick });
     };
+    // back from a hidden tab the browser may have slowed the timers and the sockets: every book starts over from a
+    // fresh snapshot rather than trusting what it kept
+    const onVisibility = () => {
+      if (document.hidden) return;
+      bookClient.rebuild();
+      container.dataset.bookRebuiltAt = String(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const timer = setInterval(request, DEFAULTS.book.strip.redrawMs);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
       bookClient.onFrame(() => {});
       bookClient.onStatus(() => {});
     };
@@ -781,6 +824,12 @@ export function CandleChart({
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
+      {bookShow && (
+        <BookHeader
+          right={scaleWidth} chosen={bookSource} shown={shownSource?.symbol === symbol ? shownSource.source : null}
+          onChange={book?.onSourceChange}
+        />
+      )}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
@@ -792,6 +841,37 @@ export function CandleChart({
         top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
         candleMs={tfMs(tf)} stepMs={oiStepMs}
       />
+    </div>
+  );
+}
+
+const SOURCES: { source: BookSource; label: string }[] = [
+  { source: "bybit", label: "Bybit" }, { source: "binance", label: "Binance" }, { source: "sum", label: "Сумма" },
+];
+
+// Book Source switch in the header of the order book strip (PRD §6): Bybit / Binance / Сумма, saved in settings
+function BookHeader({ right, chosen, shown, onChange }: {
+  right: number; chosen: BookSource; shown: BookSource | null; onChange?: (source: BookSource) => void;
+}) {
+  const fallback = chosen === "sum" && shown === "binance";
+  return (
+    <div
+      className="absolute top-0 z-10 flex justify-end gap-0.5 p-0.5 text-[10px]" style={{ right, width: DEFAULTS.book.strip.widthPx }}
+      data-testid="book-source" data-chosen={chosen} data-shown={shown ?? ""}
+    >
+      {SOURCES.map(({ source, label }) => {
+        const on = source === chosen;
+        return (
+          <button
+            key={source} type="button" aria-pressed={on} disabled={!onChange} onClick={() => onChange?.(source)}
+            title={on && fallback ? "Символа нет на Bybit: показан стакан Binance" : `Источник стакана: ${label}`}
+            className={`rounded border px-1 leading-4 ${on ? "border-[#26a69a] text-[#26a69a]" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+            data-testid={`book-source-${source}`}
+          >
+            {on && fallback ? `${label} → Binance` : label}
+          </button>
+        );
+      })}
     </div>
   );
 }

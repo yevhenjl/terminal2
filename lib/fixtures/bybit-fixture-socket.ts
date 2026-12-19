@@ -1,6 +1,6 @@
 import type { WsSocket } from "@/lib/ws/ws-manager";
 
-interface Command { op: string; args?: string[]; req_id?: string }
+interface Command { op?: string; args?: string[]; req_id?: string; method?: string; params?: string[]; id?: number }
 
 /** Loads every recorded message of a stream with its offset (ms from the start of the recording). */
 export type EntriesLoader = (stream: string) => Promise<{ t: number; data: unknown }[]>;
@@ -23,7 +23,7 @@ export class BybitFixtureSocket implements WsSocket {
   onclose: ((ev: CloseEvent) => void) | null = null;
   onerror: ((ev: Event) => void) | null = null;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>[]>();
-  private closed = false;
+  protected closed = false;
 
   constructor(private readonly speed: number, private readonly load: EntriesLoader = loadEntries) {
     setTimeout(() => !this.closed && this.onopen?.(new Event("open")), 0);
@@ -38,16 +38,21 @@ export class BybitFixtureSocket implements WsSocket {
     if (command.op === "unsubscribe") for (const topic of command.args ?? []) this.stop(topic);
   }
 
+  /** What one recorded message of `topic` looks like on the wire. */
+  protected wrap(_topic: string, data: unknown): unknown {
+    return data;
+  }
+
   close(): void {
     this.closed = true;
     for (const topic of [...this.timers.keys()]) this.stop(topic);
   }
 
-  private emit(message: unknown): void {
+  protected emit(message: unknown): void {
     this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(message) }));
   }
 
-  private async start(topic: string): Promise<void> {
+  protected async start(topic: string): Promise<void> {
     if (this.timers.has(topic)) return;
     const timers: ReturnType<typeof setTimeout>[] = [];
     this.timers.set(topic, timers);
@@ -62,12 +67,30 @@ export class BybitFixtureSocket implements WsSocket {
     if (this.timers.get(topic) !== timers) return;
     const t0 = entries[0]?.t ?? 0;
     for (const entry of entries) {
-      timers.push(setTimeout(() => !this.closed && this.emit(entry.data), (entry.t - t0) / this.speed));
+      timers.push(setTimeout(() => !this.closed && this.emit(this.wrap(topic, entry.data)), (entry.t - t0) / this.speed));
     }
   }
 
-  private stop(topic: string): void {
+  protected stop(topic: string): void {
     for (const timer of this.timers.get(topic) ?? []) clearTimeout(timer);
     this.timers.delete(topic);
+  }
+}
+
+/**
+ * The same replay for the Binance book socket (ticket 21): Binance's combined-stream protocol, `SUBSCRIBE` /
+ * `UNSUBSCRIBE` / `LIST_SUBSCRIPTIONS` answered with `{ result, id }`, every message wrapped as `{ stream, data }`.
+ */
+export class BinanceFixtureSocket extends BybitFixtureSocket {
+  override send(data: string): void {
+    const command = JSON.parse(data) as Command;
+    const result = command.method === "LIST_SUBSCRIPTIONS" ? [] : null;
+    setTimeout(() => !this.closed && this.emit({ result, id: command.id }), 0);
+    if (command.method === "SUBSCRIBE") for (const stream of command.params ?? []) void this.start(stream);
+    if (command.method === "UNSUBSCRIBE") for (const stream of command.params ?? []) this.stop(stream);
+  }
+
+  protected override wrap(stream: string, data: unknown): unknown {
+    return { stream, data };
   }
 }

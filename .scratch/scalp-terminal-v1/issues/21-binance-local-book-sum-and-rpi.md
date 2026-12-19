@@ -6,8 +6,8 @@ PRD: §2 «Локальная книга заявок», RPI, coverage, §6 «Д
 
 **Blocked by:** 20 Tracer: Bybit book strip
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `pu` gap → book rebuilt within 2 s
-- [ ] Sum source on fixture equals Bybit + Binance per bin
-- [ ] Hidden tab → visible: book consistent with a fresh snapshot
+- [x] `pu` gap → book rebuilt within 2 s
+- [x] Sum source on fixture equals Bybit + Binance per bin
+- [x] Hidden tab → visible: book consistent with a fresh snapshot

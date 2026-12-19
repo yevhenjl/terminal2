@@ -131,7 +131,10 @@ export const DEFAULTS = {
       binPx: 4,
       redrawMs: 200,
       scale: "sqrt" as Settings["bookScale"],
-      colors: { bid: "#26a69a", ask: "#ef5350", coverage: "#9aa0a6" },
+      // `rpi`: the Binance RPI layer (PRD §2 «Показывать RPI»), drawn as the end of its side's bar
+      colors: { bid: "#26a69a", ask: "#ef5350", coverage: "#9aa0a6", rpi: "#b388ff" },
+      // height of the strip header with the Bybit / Binance / Сумма switch; the status lines start below it
+      headerPx: 20,
       alpha: 0.5,
       coverageDash: [4, 4] as readonly number[],
     },
@@ -145,6 +148,16 @@ export const DEFAULTS = {
       snapshotTimeoutSec: 5,
       // Mapping or snapshot failed (Bybit down): try again after this
       retrySec: 5,
+    },
+    // Binance local book (PRD §2 «Локальная книга заявок»): the same timings as Bybit; the 1000-level snapshot weighs 20
+    // and comes in well under a second, so the 2 s rebuild of the ticket holds
+    binance: {
+      snapshotRetryMs: 300,
+      resyncSec: 2,
+      snapshotTimeoutSec: 5,
+      retrySec: 5,
+      // REST weight of `/fapi/v1/depth` and `/fapi/v1/rpiDepth` at limit 1000
+      snapshotWeight: 20,
     },
   },
 

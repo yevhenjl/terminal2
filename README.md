@@ -43,7 +43,7 @@ FIXTURES=1 bun run dev                     # сервер и браузер иг
 FIXTURES=1 FIXTURES_SPEED=20 bun run dev   # ×20; в браузере также ?fixtures_speed=N
 ```
 
-В этом режиме ни один запрос не уходит наружу. Новую запись (30 минут живого рынка) делает `bun run fixtures:record`.
+В этом режиме ни один запрос не уходит наружу. Новую запись (30 минут живого рынка) делает `bun run fixtures:record`. Стаканы Binance и Bybit (снимки и потоки за одну минуту) записывает `bun run fixtures:record-books`, а `bun run fixtures:record-books --coverage` показывает, как далеко от цены достаёт снимок Binance из 1000 уровней.
 
 ## Горячие клавиши
 

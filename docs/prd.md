@@ -1124,7 +1124,8 @@ export interface Candle { t: number; o: number; h: number; l: number; c: number;
 
 export interface BookLevel { price: number; qty: number; usdt: number; }
 export interface BookBin { from: number; to: number; bidUsdt: number; askUsdt: number;
-  isWall: boolean; wallAgeSec?: number; absorbSec?: number; rpiUsdt?: number; }
+  isWall: boolean; wallAgeSec?: number; absorbSec?: number; rpiUsdt?: number;
+  rpiBidUsdt?: number; rpiAskUsdt?: number; }
 export type BookSource = 'bybit' | 'binance' | 'sum';
 
 export interface OIPoint { t: number; oi: number; oiUsdt: number; }

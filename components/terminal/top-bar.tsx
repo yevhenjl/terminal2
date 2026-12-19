@@ -87,7 +87,7 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
       )}
       {onToggleBook && (
         <button
-          type="button" onClick={onToggleBook} aria-pressed={!!bookOn} title="Полоса стакана Bybit (B)"
+          type="button" onClick={onToggleBook} aria-pressed={!!bookOn} title="Полоса стакана (B)"
           className={`rounded-md border px-2 py-0.5 text-xs ${bookOn ? "border-[#26a69a] text-[#26a69a]" : "border-input text-muted-foreground hover:text-foreground"}`}
           data-testid="book-toggle"
         >

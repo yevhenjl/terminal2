@@ -37,7 +37,8 @@ describe("GET /api/depth?exchange=bybit", () => {
 
   test("validates the query", async () => {
     expect((await ask("symbol=BTCUSDT")).status).toBe(400);
-    expect((await ask("exchange=binance&symbol=BTCUSDT")).status).toBe(400);
+    expect((await ask("exchange=okx&symbol=BTCUSDT")).status).toBe(400);
+    expect((await ask("exchange=binance&symbol=BTCUSDT&kind=full")).status).toBe(400);
     expect((await ask("exchange=bybit&symbol=btc-usdt")).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -47,8 +48,44 @@ describe("GET /api/depth?exchange=bybit", () => {
     const res = await ask("exchange=bybit&symbol=BTCUSDT");
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.u).toBe(1986886);
+    expect(body.u).toBe(2022869);
     expect(body.b.length).toBeGreaterThan(10_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/depth?exchange=binance", () => {
+  const snapshot = { lastUpdateId: 42, E: 7, T: 6, bids: [["100.0", "1.5"]], asks: [["100.1", "2"]] };
+
+  test("proxies the 1000-level /fapi/v1/depth (and /fapi/v1/rpiDepth for kind=rpi)", async () => {
+    fetchMock.mockResolvedValue(Response.json(snapshot));
+    const res = await ask("exchange=binance&symbol=BTCUSDT");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(snapshot);
+    let url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe("/fapi/v1/depth");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ symbol: "BTCUSDT", limit: "1000" });
+    fetchMock.mockResolvedValue(Response.json(snapshot));
+    await ask("exchange=binance&symbol=BTCUSDT&kind=rpi");
+    url = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(url.pathname).toBe("/fapi/v1/rpiDepth");
+  });
+
+  test("answers 502 when Binance refuses or answers something else", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchMock.mockResolvedValue(Response.json({ code: -1121, msg: "Invalid symbol." }, { status: 400 }));
+    expect((await ask("exchange=binance&symbol=FOOUSDT")).status).toBe(502);
+    fetchMock.mockResolvedValue(Response.json({ nothing: true }));
+    expect((await ask("exchange=binance&symbol=BTCUSDT")).status).toBe(502);
+  });
+
+  test("with FIXTURES=1 serves the first recorded snapshots of fixtures/binance/book-BTCUSDT.jsonl", async () => {
+    vi.stubEnv("FIXTURES", "1");
+    const depth = await (await ask("exchange=binance&symbol=BTCUSDT")).json();
+    const rpi = await (await ask("exchange=binance&symbol=BTCUSDT&kind=rpi")).json();
+    expect(depth.lastUpdateId).toBe(12493610573641);
+    expect(rpi.lastUpdateId).toBe(12493610573855);
+    expect(depth.bids).toHaveLength(1000);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

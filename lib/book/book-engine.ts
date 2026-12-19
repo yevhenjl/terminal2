@@ -36,7 +36,8 @@ export interface BookView {
   tickSize: string;
 }
 
-export interface BookFrame extends Aggregated {
+/** One exchange's own frame (the tests of this engine read it; the strip gets `OrderBook`'s `BookFrame`). */
+export interface BybitFrame extends Aggregated {
   symbol: string;
   status: BookStatus;
   step: number;
@@ -95,8 +96,18 @@ export class BybitBookEngine {
     this.statusValue = "idle";
   }
 
+  /** The live book with its price divisor (Bybit price ÷ it = chart price), or null while not live. */
+  liveBook(): { book: BybitBook; priceDiv: number } | null {
+    return this.book.state() === "live" && this.bybit ? { book: this.book, priceDiv: this.bybit.qtyMultiplier } : null;
+  }
+
+  /** Drops the book and syncs it again from a fresh snapshot (PRD §15: the tab was hidden). */
+  rebuild(): void {
+    this.resync();
+  }
+
   /** The book in bins of the view (PRD §6 «Агрегация»). */
-  frame(view: BookView): BookFrame {
+  frame(view: BookView): BybitFrame {
     const step = binStep(view.from, view.to, view.heightPx, DEFAULTS.book.strip.binPx, view.tickSize);
     const div = this.bybit?.qtyMultiplier ?? 1;
     const live = this.book.state() === "live" && this.bybit !== null;

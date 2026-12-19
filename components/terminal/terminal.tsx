@@ -179,7 +179,12 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleBook]);
-  const book = useMemo(() => ({ show: settings.bookShow, scale: settings.bookScale }), [settings.bookShow, settings.bookScale]);
+  // Book Source switch in the strip header (PRD §6), saved in settings
+  const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
+  const book = useMemo(
+    () => ({ show: settings.bookShow, scale: settings.bookScale, source: settings.bookSource, rpi: settings.rpi, onSourceChange: setBookSource }),
+    [settings.bookShow, settings.bookScale, settings.bookSource, settings.rpi, setBookSource],
+  );
   // `Alt+Shift+click`: the anchor of this symbol, kept in settings (one per symbol, newest last); null forgets it
   const setVwapAnchor = useCallback((t: number | null) => {
     const others = vwapRef.current.anchors.filter((a) => a.symbol !== symbol);
