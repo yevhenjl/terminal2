@@ -18,7 +18,11 @@ export function tfForHotkey(e: HotkeyEvent): TF | null {
   return TF_KEYS[e.key] ?? null;
 }
 
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"]);
+
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+  if (target.isContentEditable || ["TEXTAREA", "SELECT"].includes(target.tagName)) return true;
+  // a checkbox, radio, slider or button takes no typed text: hotkeys work while it has the focus
+  return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
 }

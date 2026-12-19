@@ -16,10 +16,17 @@ export class SignalStore {
   private pulse = 0;
   private lastSignal: SignalEvent["signal"] | null = null;
   private readonly listeners = new Set<() => void>();
+  private readonly signalListeners = new Set<(signal: SignalEvent["signal"]) => void>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  };
+
+  /** Called once for every new Signal (the `signal` event), for the sound and the browser notification. */
+  onSignal = (listener: (signal: SignalEvent["signal"]) => void): (() => void) => {
+    this.signalListeners.add(listener);
+    return () => this.signalListeners.delete(listener);
   };
 
   getImpulses = (): ImpulseRow[] => (this.cache ??= [...this.impulses.values()]);
@@ -61,6 +68,13 @@ export class SignalStore {
     this.pulse++;
     this.lastSignal = event.signal;
     this.emit();
+    for (const listener of this.signalListeners) {
+      try {
+        listener(event.signal);
+      } catch (error) {
+        console.warn("signal listener failed:", error);
+      }
+    }
   }
 
   private changed(): void {

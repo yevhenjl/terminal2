@@ -55,3 +55,44 @@ test("a save error is shown", () => {
   setup({ saveError: "riskUsdt: too small" });
   expect(screen.getByRole("alert").textContent).toContain("riskUsdt: too small");
 });
+
+test("notifications: toggles and threshold save the whole `notify`, permission is asked only by the button", async () => {
+  const requestPermission = vi.fn(() => Promise.resolve("granted" as NotificationPermission));
+  const Fake = Object.assign(function Notification() {}, { permission: "default", requestPermission });
+  vi.stubGlobal("Notification", Fake);
+  try {
+    const onTestSound = vi.fn();
+    const { onChange } = setup({ onTestSound });
+    const base = defaultSettings().notify;
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(screen.getByTestId("notify-permission").dataset.permission).toBe("default");
+
+    fireEvent.click(screen.getByLabelText("Только избранное"));
+    expect(onChange).toHaveBeenLastCalledWith({ notify: { ...base, favoritesOnly: true } });
+    fireEvent.click(screen.getByLabelText("Звук (M — вкл/выкл)"));
+    expect(onChange).toHaveBeenLastCalledWith({ notify: { ...base, sound: false } });
+
+    const threshold = screen.getByLabelText("Пробой: сила не ниже (0–100)");
+    fireEvent.change(threshold, { target: { value: "120" } });
+    fireEvent.blur(threshold);
+    expect(onChange).toHaveBeenCalledTimes(2); // out of range: not saved
+    fireEvent.change(threshold, { target: { value: "0" } });
+    fireEvent.blur(threshold);
+    expect(onChange).toHaveBeenLastCalledWith({ notify: { ...base, minSr: 0 } });
+
+    const volume = screen.getByLabelText(/Громкость/);
+    fireEvent.change(volume, { target: { value: "30" } });
+    expect(onChange).toHaveBeenCalledTimes(3); // dragging does not save
+    fireEvent.pointerUp(volume);
+    expect(onChange).toHaveBeenLastCalledWith({ notify: { ...base, volume: 0.3 } });
+
+    fireEvent.click(screen.getByRole("button", { name: "шорт" }));
+    expect(onTestSound).toHaveBeenCalledWith("short", base.volume);
+
+    fireEvent.click(screen.getByRole("button", { name: "Разрешить" }));
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    await screen.findByText("Уведомления разрешены");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

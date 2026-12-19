@@ -13,13 +13,15 @@ import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { isStale } from "@/lib/chart/stale";
 import { useFocusReport } from "@/lib/focus/use-focus-report";
+import { useSignalNotifications } from "@/lib/notify/use-signal-notifications";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
+import type { SoundKind } from "@/lib/notify/filter";
 import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useSignals } from "@/lib/stream/use-server-stream";
-import type { Candle, Settings, Side, TF } from "@/lib/types";
+import type { Candle, Settings, Side, Signal, TF } from "@/lib/types";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
@@ -81,11 +83,37 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const [opened, setOpened] = useState<{ symbol: string; price: number; side: Side } | null>(null);
   const liveRow = opened ? breakouts.find((b) => b.symbol === opened.symbol && b.side === opened.side) : undefined;
   const level = opened && liveRow ? { ...opened, price: liveRow.level } : opened;
-  const openBreakout = useCallback((row: BreakoutRow, nextTf: TF) => {
+  const openBreakout = useCallback((row: Pick<BreakoutRow, "symbol" | "level" | "side">, nextTf: TF) => {
     setOpened({ symbol: row.symbol, price: row.level, side: row.side });
     if (row.symbol !== symbol) setLastCandle(null);
     if (row.symbol !== symbol || nextTf !== tf) update({ lastSymbol: row.symbol, defaultTf: nextTf });
   }, [symbol, tf, update]);
+  // Sound and browser notification for new Signals (PRD §13.1); a click on the notification opens the symbol,
+  // a Breakout on 5m with its level, as a click in «Рекомендуемые» does
+  const openSignal = useCallback((signal: Signal) => {
+    if (signal.kind === "breakout15m" && signal.level !== undefined) openBreakout({ symbol: signal.symbol, level: signal.level, side: signal.side }, "5m");
+    else if (signal.symbol !== symbol) { setLastCandle(null); update({ lastSymbol: signal.symbol }); }
+  }, [openBreakout, symbol, update]);
+  const player = useSignalNotifications(settings, openSignal);
+  const testSound = useCallback((kind: SoundKind, volume: number) => { player.unlock(); player.play(kind, volume); }, [player]);
+  // `M` and the top-bar button switch the signal sounds (PRD §4); the latest `notify` is read through a ref, so two
+  // quick presses do not both start from the same old value
+  const notifyRef = useRef(settings.notify);
+  useEffect(() => { notifyRef.current = settings.notify; }, [settings.notify]);
+  const toggleSound = useCallback(() => {
+    const next = { ...notifyRef.current, sound: !notifyRef.current.sound };
+    notifyRef.current = next;
+    update({ notify: next });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyM" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleSound();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleSound]);
   // Focus (PRD §3): the one chart's symbol; the 2×2 layout (ticket 47) will report its four
   const focus = useMemo(() => [symbol], [symbol]);
   useFocusReport(focus);
@@ -133,6 +161,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
       <TopBar
         symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
+        soundOn={settings.notify.sound} onToggleSound={toggleSound}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -147,7 +176,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
             levelLine={level?.symbol === symbol ? level : null}
           />
           <StaleFrame stale={stale} />
-          {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} />}
+          {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}
           {panel === "recommended" && (
             <RecommendedPanel
               impulses={impulses} breakouts={breakouts} warmup={warmup} activeSymbol={symbol}

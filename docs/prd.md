@@ -1201,7 +1201,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
-  minSr: number; favoritesOnly: boolean }; layout: '1x1' | '2x2';
+  minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; bookSource: BookSource; rpi: boolean;
@@ -1244,6 +1244,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | backtest.slippageBps | 0.5 × спред + 1 (по умолчанию 3) | 12 |
 | backtest.walkForward | обучение 30 д, проверка 7 д | 12 |
 | notify.browser.minSr | 70 | 13 |
+| notify.browser.volume | 0.6 (громкость звука сигналов 0..1; вкл/выкл — `notify.sound`, клавиша M) | 13 |
 | notify.telegram.minSr | 75, только critical | 13 |
 | notify.telegram.rate | 1 сообщение / 3 с, ≤ 20 / мин | 13 |
 | ws.staleSec | 5 | 5, H16 |

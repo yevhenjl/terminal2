@@ -21,7 +21,10 @@ export const settingsSchema = {
     eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
     liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
   }),
-  notify: z.object({ browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean() }),
+  notify: z.object({
+    browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
+    sound: z.boolean(), volume: finite.min(0).max(1),
+  }),
   layout: z.enum(["1x1", "2x2"]),
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
   vwap: z.object({
@@ -46,7 +49,10 @@ export function defaultSettings(): Settings {
     fibAnchor: "candle",
     hints: {}, // per-rule entries appear with the hint rules; a rule without one uses its own default
     srWeights: { ...DEFAULTS.rating.weights },
-    notify: { browser: true, telegram: false, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false },
+    notify: {
+      browser: true, telegram: false, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false,
+      sound: true, volume: DEFAULTS.notify.browser.volume,
+    },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,
     vwap: { session: false, bands: false, anchors: [] },

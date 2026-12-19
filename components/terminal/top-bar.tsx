@@ -1,6 +1,6 @@
 import { HeaderMarket } from "@/components/terminal/header-market";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
-import { Settings as GearIcon } from "lucide-react";
+import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import type { TF } from "@/lib/types";
@@ -27,9 +27,12 @@ export interface TopBarProps {
   clockOffsetMs?: number;
   /** Clock offset against the exchange in ms when it is above 1 s (PRD §15), otherwise null. */
   clockWarningMs?: number | null;
+  /** Signal sounds on (PRD §13.1); the button and `M` switch them. */
+  soundOn?: boolean;
+  onToggleSound?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound }: TopBarProps) {
   const { label, dot } = STATUS[status];
   return (
     <header
@@ -52,6 +55,16 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         <span className={`size-2 rounded-full ${dot}`} aria-hidden />
         {label}
       </span>
+      {onToggleSound && (
+        <button
+          type="button" onClick={onToggleSound} aria-pressed={!!soundOn}
+          aria-label="Звук сигналов (M)" title={soundOn ? "Звук сигналов включён (M)" : "Звук сигналов выключен (M)"}
+          className={soundOn ? "text-muted-foreground hover:text-foreground" : "text-yellow-500 hover:text-yellow-400"}
+          data-testid="sound-toggle" data-sound={soundOn ? "on" : "off"}
+        >
+          {soundOn ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
+        </button>
+      )}
       <button
         type="button" onClick={onOpenSettings} aria-label="Настройки" title="Настройки"
         className="text-muted-foreground hover:text-foreground" data-testid="settings-button"

@@ -380,7 +380,8 @@ export const DEFAULTS = {
   },
 
   notify: {
-    browser: { minSr: 70 },
+    // volume 0..1 of the signal sounds (PRD §13.1); the trader changes it in the gear panel
+    browser: { minSr: 70, volume: 0.6 },
     telegram: {
       minSr: 75,
       minSeverity: "critical" as Severity,

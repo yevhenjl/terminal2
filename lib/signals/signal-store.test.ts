@@ -67,3 +67,17 @@ test("Breakout tabs sort by strength; badges ⚡ ▲ ▼; the counter adds break
   expect(Object.fromEntries(badges)).toEqual({ A: "⚡▲▼", B: "▲", C: "▼" });
   expect(activeCount([row("A")], [...rows, breakout("E", { state: "preparing" }), breakout("F", { state: "confirmed" })])).toBe(5);
 });
+
+test("`onSignal` listeners get every new Signal; one that throws does not stop the others", () => {
+  const store = new SignalStore();
+  const got: string[] = [];
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  store.onSignal(() => { throw new Error("boom"); });
+  const off = store.onSignal((s) => got.push(s.id));
+  store.applySignal({ ts: 1, signal: { id: "a", ts: 1, symbol: "A", kind: "impulse5m", side: "long" } });
+  off();
+  store.applySignal({ ts: 2, signal: { id: "b", ts: 2, symbol: "A", kind: "impulse5m", side: "long" } });
+  expect(got).toEqual(["a"]);
+  expect(warn).toHaveBeenCalled();
+  warn.mockRestore();
+});
