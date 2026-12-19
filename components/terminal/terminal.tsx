@@ -130,9 +130,26 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFib]);
+  // `Z` and the top-bar «Колено» button switch the Fib anchor candle / Swing Leg (PRD §7), saved like `F`
+  const fibAnchorRef = useRef(settings.fibAnchor);
+  useEffect(() => { fibAnchorRef.current = settings.fibAnchor; }, [settings.fibAnchor]);
+  const toggleFibAnchor = useCallback(() => {
+    fibAnchorRef.current = fibAnchorRef.current === "swingLeg" ? "candle" : "swingLeg";
+    update({ fibAnchor: fibAnchorRef.current });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyZ" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleFibAnchor();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleFibAnchor]);
   const fib = useMemo(() => ({
-    show: settings.fibShow, orientation: settings.fibOrientation, forming: settings.fibForming, levels: settings.fibLevels,
-  }), [settings.fibShow, settings.fibOrientation, settings.fibForming, settings.fibLevels]);
+    show: settings.fibShow, orientation: settings.fibOrientation, anchor: settings.fibAnchor, forming: settings.fibForming,
+    levels: settings.fibLevels,
+  }), [settings.fibShow, settings.fibOrientation, settings.fibAnchor, settings.fibForming, settings.fibLevels]);
   // Focus (PRD §3): the one chart's symbol; the 2×2 layout (ticket 47) will report its four
   const focus = useMemo(() => [symbol], [symbol]);
   useFocusReport(focus);
@@ -181,6 +198,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
         soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
+        fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">

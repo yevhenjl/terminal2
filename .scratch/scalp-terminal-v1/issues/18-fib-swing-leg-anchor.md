@@ -6,8 +6,8 @@ PRD: §7 «Якорь По колену». Glossary: Swing Leg. Original task: T
 
 **Blocked by:** 17 Fib grid on the last candle
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] On a 200-candle fixture with known pivots ZigZag finds exactly them
-- [ ] Confirmed pivots never repaint on new data
-- [ ] `fibAnchor` persists in settings
+- [x] On a 200-candle fixture with known pivots ZigZag finds exactly them
+- [x] Confirmed pivots never repaint on new data
+- [x] `fibAnchor` persists in settings

@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DEFAULTS } from "../config/defaults";
+import { lastSwingLeg } from "../lib/fib/zigzag";
 import { makeCandles, mockBackend, type Backend } from "./support/backend";
 
 // PRD §7: the Fib grid on the last closed candle, rebuilt at the close, `F` toggle, `Alt+click` anchor
@@ -100,4 +102,46 @@ test("Alt+click on a candle anchors the grid there; Alt+click on empty space ret
   await page.keyboard.up("Alt");
   await expect(chart(page)).toHaveAttribute("data-fib-anchor", "auto");
   await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(makeCandles("5m", 1)[0].t));
+});
+
+test("Z switches the anchor to the last Swing Leg and back, and the choice is saved", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "auto");
+  await expect(page.getByTestId("fib-anchor-toggle")).toHaveAttribute("aria-pressed", "false");
+
+  await page.keyboard.press("z");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "leg");
+  await expect(page.getByTestId("fib-anchor-toggle")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => backend.settingsPuts.at(-1)?.fibAnchor).toBe("swingLeg");
+
+  // the same leg the ZigZag finds on the served candles (the forming one left out)
+  const closed = makeCandles("5m", 300).filter((c) => c.closed);
+  const leg = lastSwingLeg(closed, DEFAULTS.fib.zigzag);
+  expect(leg).not.toBeNull();
+  const { a, b } = leg!;
+  // independent of the ZigZag code: A and B are a trough and a peak (or the reverse) of the served sine, > 2·ATR apart
+  const near = (i: number) => closed.slice(Math.max(0, i - 5), i + 6);
+  for (const p of [a, b]) {
+    expect(p.price).toBe(p.kind === "high" ? Math.max(...near(p.index).map((c) => c.h)) : Math.min(...near(p.index).map((c) => c.l)));
+  }
+  expect(a.kind).not.toBe(b.kind);
+  await expect(chart(page)).toHaveAttribute(
+    "data-fib-leg", `${closed[a.index].t}:${a.price} ${closed[b.index].t}:${b.price}`,
+  );
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed[b.index].t));
+  // Extension: P(k) = A + (B − A)·k, rounded to the tick 0.1
+  expect(await level(page, 1.618)).toBeCloseTo(Math.round((a.price + (b.price - a.price) * 1.618) * 10) / 10, 6);
+
+  await page.getByTestId("fib-anchor-toggle").click();
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "auto");
+  await expect(chart(page)).toHaveAttribute("data-fib-leg", "");
+  await expect.poll(() => backend.settingsPuts.at(-1)?.fibAnchor).toBe("candle");
+});
+
+test("a saved «Колено» anchor is back after a reload", async ({ page }) => {
+  await mockBackend(page, { settings: { fibAnchor: "swingLeg" } });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor", "leg");
+  await expect(page.getByTestId("fib-anchor-toggle")).toHaveAttribute("aria-pressed", "true");
 });

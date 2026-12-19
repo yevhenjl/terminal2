@@ -62,6 +62,8 @@ export interface CandleChartProps {
 export interface FibSettings {
   show: boolean;
   orientation: Settings["fibOrientation"];
+  /** «Свеча» or «Колено» (Swing Leg), key `Z`. */
+  anchor: Settings["fibAnchor"];
   forming: boolean;
   levels: number[];
 }
@@ -322,6 +324,7 @@ export function CandleChart({
   // the exchange has not reported yet (the candle's time is over)
   const fibShow = fib?.show ?? false;
   const fibOrientation = fib?.orientation ?? "extension";
+  const fibAnchorMode = fib?.anchor ?? "candle";
   const fibForming = fib?.forming ?? false;
   const fibLevelsKey = (fib?.levels ?? []).join(",");
   useEffect(() => {
@@ -337,16 +340,22 @@ export function CandleChart({
       // after a switch the shown candles are the previous symbol's until the new ones arrive
       const candles = container.dataset.key === `${symbol}|${tf}` ? shownRef.current : [];
       const grid = buildFibGrid(candles, {
-        orientation: fibOrientation, forming: fibForming, manualT, tickSize: tick, tfMs: tfMs(tf),
-        nowMs: Date.now() + clockOffsetRef.current, ks: DEFAULTS.fib.levels, doji: DEFAULTS.fib.doji,
+        orientation: fibOrientation, anchorMode: fibAnchorMode, forming: fibForming, manualT, tickSize: tick, tfMs: tfMs(tf),
+        nowMs: Date.now() + clockOffsetRef.current, ks: DEFAULTS.fib.levels, doji: DEFAULTS.fib.doji, zigzag: DEFAULTS.fib.zigzag,
       });
+      // point B is the anchor candle itself
+      const leg = grid?.leg ? {
+        aTime: candles[grid.leg.a.index].t / 1000, aPrice: grid.leg.a.price, bTime: grid.candle.t / 1000, bPrice: grid.leg.b.price,
+      } : null;
       primitive.setGrid(grid && {
-        time: grid.candle.t / 1000, index: grid.index, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels,
+        time: grid.candle.t / 1000, index: grid.index, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels, leg,
       });
       // Read by the e2e tests: the grid itself is drawn on the canvas
       container.dataset.fibAnchorT = grid ? String(grid.candle.t) : "";
       container.dataset.fibAnchor = grid?.anchor ?? "";
       container.dataset.fibLevels = grid ? grid.levels.map((l) => `${l.k}:${l.price}`).join(" ") : "";
+      // «A-time:A-price B-time:B-price» (ms) of the Swing Leg, empty for a candle anchor
+      container.dataset.fibLeg = leg ? `${leg.aTime * 1000}:${leg.aPrice} ${leg.bTime * 1000}:${leg.bPrice}` : "";
       // where the anchor candle's middle is on screen, so a test can `Alt+click` it
       const x = grid ? chartRef.current?.timeScale().timeToCoordinate((grid.candle.t / 1000) as Time) : null;
       const y = grid ? seriesRef.current?.priceToCoordinate((grid.candle.h + grid.candle.l) / 2) : null;
@@ -360,7 +369,7 @@ export function CandleChart({
       clearInterval(timer);
       rebuildFibRef.current = () => {};
     };
-  }, [symbol, tf, fibShow, fibOrientation, fibForming, fibLevelsKey, manualT]);
+  }, [symbol, tf, fibShow, fibOrientation, fibAnchorMode, fibForming, fibLevelsKey, manualT]);
 
   // The zone blinks when the price enters it (PRD §7)
   useEffect(() => {

@@ -34,9 +34,12 @@ export interface TopBarProps {
   /** Fib grid shown (PRD §7); the button and `F` switch it. */
   fibOn?: boolean;
   onToggleFib?: () => void;
+  /** Fib anchor is the Swing Leg (PRD §7); the button and `Z` switch candle / Swing Leg. */
+  fibLegOn?: boolean;
+  onToggleFibAnchor?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -56,6 +59,15 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           data-testid="fib-toggle"
         >
           Фибо
+        </button>
+      )}
+      {onToggleFibAnchor && (
+        <button
+          type="button" onClick={onToggleFibAnchor} aria-pressed={!!fibLegOn} title="Якорь Фибо: свеча / колено (Z)"
+          className={`rounded-md border px-2 py-0.5 text-xs ${fibLegOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
+          data-testid="fib-anchor-toggle"
+        >
+          Колено
         </button>
       )}
       {clockWarningMs !== null && (
