@@ -5,6 +5,8 @@ import { fixturesEnabled } from "@/lib/fixtures/server";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
+import { parseOiHistRows } from "@/lib/exchange/binance/open-interest";
+import { tfMs } from "@/lib/chart/countdown";
 import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
@@ -15,7 +17,9 @@ import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
 import { WsManager } from "@/lib/ws/ws-manager";
 import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi";
+import { FocusStore } from "./focus";
 import type { WsHealth } from "./health";
+import { OiFallback } from "./oi-fallback";
 import { getSymbols, getTickers24h } from "./market-data";
 import { settingsDb, settingsStore } from "./settings-store";
 
@@ -37,6 +41,8 @@ interface Runtime {
   wsManagers: Map<string, Pick<WsManager<string>, "health">>;
   screener: ScreenerEngine | null;
   bybitOi: BybitOiService | null;
+  focus: FocusStore;
+  oiFallback: OiFallback | null;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -50,6 +56,8 @@ function runtime(): Runtime {
     wsManagers: new Map(),
     screener: null,
     bybitOi: null,
+    focus: new FocusStore(),
+    oiFallback: null,
   });
 }
 
@@ -101,7 +109,7 @@ export function screenerEngine(): ScreenerEngine {
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
       impulseMode: cachedImpulseMode(),
-      oiChange15m: (symbol) => bybitOi().change15mPct(symbol),
+      oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
       breakout,
     });
   }
@@ -124,7 +132,10 @@ function createBreakoutScreener(): BreakoutScreener {
       if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
       return parseKlineRows(await result.response.json(), result.fetchedAt);
     },
-    oiChange45m: (symbol) => bybitOi().changePct(symbol, DEFAULTS.screener.breakout.oiChangeMin),
+    oiChange45m: (symbol) => {
+      const minutes = DEFAULTS.screener.breakout.oiChangeMin;
+      return bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes);
+    },
     loadOpen: (sinceTs) => new SignalJournal(settingsDb()).open("breakout15m", sinceTs),
     weightLimit: () => restLimiter.state().weightLimit1m,
     usedWeight1m: () => restLimiter.state().usedWeight1m,
@@ -168,11 +179,52 @@ export function bybitOi(): BybitOiService {
   return rt.bybitOi;
 }
 
-/** Starts the screener engine and Bybit OI (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
+/** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */
+export function focusStore(): FocusStore {
+  return runtime().focus;
+}
+
+/** Focus symbols that are in the list. */
+export function focusSymbols(): string[] {
+  const engine = screenerEngine();
+  return focusStore().symbols(Date.now()).filter((s) => engine.isListed(s));
+}
+
+/** What gets the expensive data (PRD §10.1): Focus first (always evaluated as Candidates), then the Candidates. */
+export function evaluatedSymbols(): string[] {
+  return [...new Set([...focusSymbols(), ...screenerEngine().candidates()])];
+}
+
+/**
+ * OI fallback (PRD §10.3) for Candidates and Focus without a Bybit contract, one per process. With FIXTURES=1
+ * Bybit is off, so no symbol reads as absent and the fallback never asks anything.
+ */
+export function oiFallback(): OiFallback {
+  const rt = runtime();
+  if (!rt.oiFallback) {
+    const clock = serverClock();
+    const { period, limit } = DEFAULTS.candidates.oiFallback;
+    rt.oiFallback = new OiFallback({
+      wanted: evaluatedSymbols,
+      absentOnBybit: (symbol) => bybitOi().live(symbol).state === "absent",
+      load: async (symbol) => {
+        const result = await fetchBinance("/futures/data/openInterestHist", { symbol, period, limit: String(limit) });
+        if (!result.ok) throw new Error(`openInterestHist ${symbol} answered ${result.error.status}`);
+        return parseOiHistRows(await result.response.json(), tfMs(period));
+      },
+      futuresDataUsed: () => restLimiter.state().futuresData.used,
+      now: () => clock.exchangeNow(),
+    });
+  }
+  return rt.oiFallback;
+}
+
+/** Starts the screener engine, Bybit OI and the OI fallback (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
 export function startScreener(): ScreenerEngine {
   const engine = screenerEngine();
   engine.start();
   bybitOi().start();
+  oiFallback().start();
   return engine;
 }
 
