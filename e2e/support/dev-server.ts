@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,8 @@ export interface DevServerSetup {
   /** Temporary folder of this server: its database lives here, and so may a recording. */
   dir: string;
   dbPath: string;
+  /** stdout and stderr of the server, for a test that wants to attach it on failure. */
+  logPath: string;
   distDir: string;
   tsconfig: string;
   /** Removes the temporary folder, the build folder and the tsconfig copy. */
@@ -41,7 +43,7 @@ export async function prepareDevServer(): Promise<DevServerSetup> {
   copyFileSync("tsconfig.json", tsconfig);
   const port = await freePort();
   return {
-    port, origin: `http://localhost:${port}`, dir, dbPath: join(dir, "terminal.db"), distDir, tsconfig,
+    port, origin: `http://localhost:${port}`, dir, dbPath: join(dir, "terminal.db"), logPath: join(dir, "server.log"), distDir, tsconfig,
     cleanup: () => {
       rmSync(dir, { recursive: true, force: true });
       rmSync(distDir, { recursive: true, force: true });
@@ -59,7 +61,7 @@ export async function startDevServer(setup: DevServerSetup, env: Record<string, 
       BYBIT_REST: "http://127.0.0.1:9", BYBIT_WS: "ws://127.0.0.1:9",
       ...env,
     },
-    stdio: "ignore",
+    stdio: ["ignore", openSync(setup.logPath, "a"), openSync(setup.logPath, "a")],
     detached: true, // its own process group, so the whole tree can be stopped
   });
   const deadline = Date.now() + 120_000;
@@ -72,7 +74,9 @@ export async function startDevServer(setup: DevServerSetup, env: Record<string, 
     await new Promise((r) => setTimeout(r, 500));
   }
   await stopDevServer(child);
-  throw new Error("dev server did not start");
+  let log = "";
+  try { log = readFileSync(setup.logPath, "utf8").slice(-4000); } catch { /* no log */ }
+  throw new Error(`dev server did not start; the end of its log:\n${log}`);
 }
 
 export async function stopDevServer(child: ChildProcess): Promise<void> {

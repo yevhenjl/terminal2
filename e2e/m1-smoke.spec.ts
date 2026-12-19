@@ -16,14 +16,16 @@ const IMPULSE_TONE = [1320, 1320, 1320];
 const assetRow = (page: Page, symbol: string) => page.locator(`[data-testid="asset-row"][data-symbol="${symbol}"]`);
 const listed = (page: Page) => page.getByTestId("asset-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.symbol));
 
-test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» and notifications on the real stack", async ({ page }) => {
+test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» and notifications on the real stack", async ({ page }, testInfo) => {
   test.setTimeout(300_000);
   const setup = await prepareDevServer();
-  // At ×20 a recorded minute is 3 s: SOLUSDT steps up 3% every 3 s, from the third second of the replay on
+  // The screener starts its replay when the server boots, and the replay does not loop: at ×5 the 31-minute
+  // recording lasts ~6 minutes, far longer than the dev compile plus the walk below. SOLUSDT steps up 3% every
+  // 20 recorded seconds (4 s of real time), so a new Impulse Signal reaches the page whenever it connects.
   const recording = writePumpedRecording(join(setup.dir, "recording.jsonl"), {
-    symbol: "SOLUSDT", startMs: 60_000, stepMs: 60_000, stepPct: 3,
+    symbol: "SOLUSDT", startMs: 20_000, stepMs: 20_000, stepPct: 3,
   });
-  const server = await startDevServer(setup, { FIXTURES_FILE: recording });
+  const server = await startDevServer(setup, { FIXTURES_FILE: recording, FIXTURES_SPEED: "5" });
   try {
     await installNotifyRecorders(page, "granted");
     await page.goto(setup.origin);
@@ -55,9 +57,8 @@ test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» an
     await assetRow(page, "ETHUSDT").getByTestId("favorite-star").click();
     await expect.poll(async () => (await (await fetch(`${setup.origin}/api/settings`)).json()).favorites).toEqual(["ETHUSDT"]);
 
-    // The first click lets the page play sound; the tab stays «not focused» for the recorder
-    await page.getByTestId("main-chart").click({ position: { x: 5, y: 5 } });
-
+    // The clicks above already let the page play sound (the browser's first-gesture rule); the tab stays
+    // «not focused» for the recorder, so Signals are notified as well
     // The real screener raises the Impulse: ⚡ in the list, the counter, a notification and the Impulse sound
     await expect(assetRow(page, "SOLUSDT").getByTestId("asset-badge")).toHaveText("⚡", { timeout: 60_000 });
     await expect(page.getByTestId("recommended-count")).not.toHaveText("0");
@@ -93,6 +94,9 @@ test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» an
     expect(health.screener.started).toBe(true);
     expect(health.rest.status).toBe("ok");
     expect(health.memory.rssMb).toBeGreaterThan(0);
+  } catch (error) {
+    await testInfo.attach("server.log", { path: setup.logPath, contentType: "text/plain" }).catch(() => {});
+    throw error;
   } finally {
     await stopDevServer(server);
     setup.cleanup();

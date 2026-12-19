@@ -4,7 +4,7 @@ import { formatSoakReport, summarizeSoak, type SoakSample } from "./summary";
 const HOUR = 3_600_000;
 const sample = (at: number, over: Partial<SoakSample> = {}): SoakSample => ({
   at, tabHeapMb: 80, serverRssMb: 210, serverHeapMb: 90, peakUsedWeight1m: 439, weightLimit1m: 2400,
-  bans418: 0, rateLimited429: 0, healthStatus: "ok", priceLatencyP95Ms: 120, ...over,
+  bans418: 0, rateLimited429: 0, healthStatus: "ok", priceLatencyP95Ms: 120, tabCrashes: 0, ...over,
 });
 
 describe("summarizeSoak (ticket 15: 24 h run)", () => {
@@ -14,7 +14,7 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(s.ok).toBe(true);
     expect(s.hours).toBe(24);
     expect(s.max).toEqual({ tabHeapMb: 80, serverRssMb: 210, peakWeightFrac: 439 / 2400 });
-    expect(s.checks.map((c) => c.ok)).toEqual([true, true, true, true, true]);
+    expect(s.checks.map((c) => c.ok)).toEqual([true, true, true, true, true, true]);
     expect(s.priceLatencyP95).toEqual({ median: 120, max: 120 });
   });
 
@@ -26,6 +26,7 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(fail({ serverRssMb: 300 })).toEqual([]);
     expect(fail({ peakUsedWeight1m: 1201 })).toEqual(["Пиковый REST-вес Binance"]);
     expect(fail({ bans418: 1 })).toEqual(["Бан IP (HTTP 418)"]);
+    expect(fail({ tabCrashes: 1 })).toEqual(["Падения вкладки"]);
     // one slow minute out of three does not fail the latency; a slow majority does
     const latency = (xs: number[]) => summarizeSoak(xs.map((x, i) => sample(i * HOUR, { priceLatencyP95Ms: x }))).checks[4];
     expect(latency([100, 2000, 120])).toMatchObject({ ok: true, value: "120 мс (худший замер 2000 мс)" });
@@ -42,6 +43,21 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(none.checks[0]).toMatchObject({ value: "нет данных", ok: false });
   });
 
+  test("with a plan: too short, a long gap or many misses fail the run", () => {
+    const plan = { hours: 24, intervalSec: 60 };
+    const minutes = (n: number, over: (i: number) => Partial<SoakSample> = () => ({})) =>
+      Array.from({ length: n + 1 }, (_, i) => sample(i * 60_000, over(i)));
+    const failed = (samples: SoakSample[]) => summarizeSoak(samples, plan).checks.filter((c) => !c.ok).map((c) => c.name);
+    expect(failed(minutes(24 * 60))).toEqual([]);
+    expect(failed(minutes(24 * 60 - 1))).toEqual([]); // one interval short: still the whole run
+    expect(failed(minutes(10))).toEqual(["Длительность"]);
+    const asleep = minutes(24 * 60).filter((s) => s.at < 3 * HOUR || s.at > 5 * HOUR);
+    expect(failed(asleep)).toEqual(["Самая длинная пауза между замерами"]);
+    expect(failed(minutes(24 * 60, (i) => (i % 10 === 0 ? { serverRssMb: null } : {})))).toEqual(["Замеры без ответа"]);
+    // without a plan the run is judged on the targets alone
+    expect(summarizeSoak(minutes(10)).ok).toBe(true);
+  });
+
   test("first and last hour means show growth under the cap", () => {
     const samples = Array.from({ length: 49 }, (_, i) => sample(i * HOUR / 2, { tabHeapMb: 60 + i }));
     const s = summarizeSoak(samples);
@@ -51,7 +67,7 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
 
   test("the report names the verdict and every check", () => {
     const report = formatSoakReport(summarizeSoak([sample(0), sample(HOUR, { bans418: 1 })]));
-    expect(report).toContain("НЕ пройден");
+    expect(report).toContain("# Прогон M1 (1 ч): НЕ пройден");
     expect(report).toContain("| Бан IP (HTTP 418) | 1 | 0 | ❌ |");
     expect(report).toContain("18.3%");
   });

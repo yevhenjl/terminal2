@@ -7,11 +7,12 @@
 //   bun run soak                            # in another: 24 h against http://localhost:3000
 //   bun run soak --hours 1 --url http://localhost:3000 --interval 30
 //
-// Ctrl+C stops early and still writes the report. Uses the installed Google Chrome; set PW_BUNDLED_CHROMIUM=1
-// for Playwright's own Chromium.
+// Ctrl+C stops early and still writes the report (a run shorter than asked does not pass). A crashed tab is
+// counted (and fails the run) and opened again. On a Mac keep it awake: `caffeinate -i bun run soak`.
+// Uses the installed Google Chrome; set PW_BUNDLED_CHROMIUM=1 for Playwright's own Chromium.
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type CDPSession, type Page } from "@playwright/test";
+import { chromium, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { formatSoakReport, summarizeSoak, type SoakSample } from "../lib/soak/summary";
 
 function arg(name: string, fallback: string): string {
@@ -19,11 +20,21 @@ function arg(name: string, fallback: string): string {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
+function positive(name: string, fallback: string): number {
+  const value = Number(arg(name, fallback));
+  if (!(value > 0)) {
+    console.error(`--${name} must be a positive number\nusage: bun run soak [--hours 24] [--interval 60] [--churn 10] [--url http://localhost:3000]`);
+    process.exit(64);
+  }
+  return value;
+}
+
 const url = arg("url", "http://localhost:3000").replace(/\/$/, "");
-const hours = Number(arg("hours", "24"));
-const intervalSec = Number(arg("interval", "60"));
+const hours = positive("hours", "24");
+const intervalSec = positive("interval", "60");
 // Every this many minutes the run opens another symbol and flips the timeframe, as a trader would
-const churnMin = Number(arg("churn", "10"));
+const churnMin = positive("churn", "10");
+const plan = { hours, intervalSec };
 const MB = 1024 * 1024;
 
 const dir = join("data", "soak", new Date().toISOString().replace(/[:.]/g, "-"));
@@ -38,6 +49,8 @@ function log(message: string): void {
 
 async function tabHeapMb(cdp: CDPSession): Promise<number | null> {
   try {
+    // what stays after a collection, as a heap snapshot would show: without it the number swings with garbage
+    await cdp.send("HeapProfiler.collectGarbage");
     const { metrics } = await cdp.send("Performance.getMetrics");
     const used = metrics.find((m) => m.name === "JSHeapUsedSize")?.value;
     return used === undefined ? null : Math.round((used / MB) * 10) / 10;
@@ -85,18 +98,38 @@ async function churn(page: Page, round: number): Promise<void> {
 
 function writeReport(): void {
   if (samples.length === 0) return;
-  const summary = summarizeSoak(samples);
+  const summary = summarizeSoak(samples, plan);
   writeFileSync(reportFile, formatSoakReport(summary));
   writeFileSync(join(dir, "summary.json"), JSON.stringify(summary, null, 2));
 }
 
-async function main(): Promise<void> {
-  const browser = await chromium.launch({ headless: true, ...(process.env.PW_BUNDLED_CHROMIUM ? {} : { channel: "chrome" }) });
+interface Tab {
+  page: Page;
+  cdp: CDPSession;
+  crashed: boolean;
+}
+
+/** Opens the terminal in a new page with its CDP session; `crashed` flips when the renderer dies. */
+async function openTab(browser: Browser): Promise<Tab> {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-  page.on("crash", () => log("the tab crashed"));
+  const tab: Tab = { page, cdp: null as unknown as CDPSession, crashed: false };
+  page.on("crash", () => {
+    tab.crashed = true;
+    log("the tab crashed");
+  });
   await page.goto(url);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Performance.enable");
+  tab.cdp = await page.context().newCDPSession(page);
+  await tab.cdp.send("Performance.enable");
+  return tab;
+}
+
+async function main(): Promise<void> {
+  // the script handles Ctrl+C itself: Playwright must not close the browser under a sample in flight
+  const browser = await chromium.launch({
+    headless: true, handleSIGINT: false, handleSIGTERM: false, ...(process.env.PW_BUNDLED_CHROMIUM ? {} : { channel: "chrome" }),
+  });
+  let tab = await openTab(browser);
+  let crashes = 0;
   log(`soak: ${url}, ${hours} h, a sample every ${intervalSec} s, writing to ${dir}`);
 
   let stopping = false;
@@ -109,10 +142,20 @@ async function main(): Promise<void> {
   let nextReport = Date.now() + 3_600_000;
   let round = 0;
   while (!stopping && Date.now() < endAt) {
+    if (tab.crashed) {
+      crashes++;
+      await tab.page.close().catch(() => {});
+      try {
+        tab = await openTab(browser);
+        log("the tab is open again");
+      } catch (error) {
+        log(`could not open the tab again: ${String(error)}`);
+      }
+    }
     const h = await health();
     const sample: SoakSample = {
       at: Date.now(),
-      tabHeapMb: await tabHeapMb(cdp),
+      tabHeapMb: tab.crashed ? null : await tabHeapMb(tab.cdp),
       serverRssMb: h?.memory?.rssMb ?? null,
       serverHeapMb: h?.memory?.heapUsedMb ?? null,
       peakUsedWeight1m: h?.rest?.peakUsedWeight1m ?? null,
@@ -120,15 +163,16 @@ async function main(): Promise<void> {
       bans418: h?.rest?.bans418 ?? null,
       rateLimited429: h?.rest?.rateLimited429 ?? null,
       healthStatus: h?.status ?? null,
-      priceLatencyP95Ms: await priceLatencyP95(page),
+      priceLatencyP95Ms: tab.crashed ? null : await priceLatencyP95(tab.page),
+      tabCrashes: crashes,
     };
     samples.push(sample);
     appendFileSync(samplesFile, JSON.stringify(sample) + "\n");
     if (samples.length % 10 === 1) {
       log(`tab ${sample.tabHeapMb} MB, server ${sample.serverRssMb} MB, peak weight ${sample.peakUsedWeight1m}/${sample.weightLimit1m}, 418: ${sample.bans418}, price latency p95 ${sample.priceLatencyP95Ms} ms`);
     }
-    if (Date.now() >= nextChurn) {
-      await churn(page, round++);
+    if (Date.now() >= nextChurn && !tab.crashed) {
+      await churn(tab.page, round++);
       nextChurn = Date.now() + churnMin * 60_000;
     }
     if (Date.now() >= nextReport) {
@@ -140,8 +184,8 @@ async function main(): Promise<void> {
   }
 
   writeReport();
-  await browser.close();
-  const summary = summarizeSoak(samples);
+  await browser.close().catch(() => {});
+  const summary = summarizeSoak(samples, plan);
   log(`done: ${summary.ok ? "PASSED" : "FAILED"}, report in ${reportFile}`);
   process.exitCode = summary.ok ? 0 : 1;
 }
