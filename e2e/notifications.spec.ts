@@ -2,65 +2,18 @@ import { expect, test, type Page } from "@playwright/test";
 import { defaultSettings } from "../lib/settings/schema";
 import type { Signal } from "../lib/types";
 import { mockBackend } from "./support/backend";
+import { installNotifyRecorders, notificationTitles as notifications, tonesPlayed as tones } from "./support/notify-recorders";
 
 // Ticket 14 acceptance: a new Signal reaches the trader as a browser notification only while the tab is not
 // focused; its sound plays only after the first click and `M` mutes it; the filters (favorites only, Breakout
 // Strength ≥ 70, Impulse always) hold. The stream is a scripted `/api/stream`: every reconnect of the page's
 // EventSource waits for the test to release the next batch of `signal` events.
 //
-// The browser's Notification API, `document.hasFocus()` and Web Audio are replaced before the page loads with
-// recorders, so the test sees what would have been shown and played (headless Chromium has neither a
-// notification centre nor speakers, and its focus does not follow the test).
+// The browser's Notification API, `document.hasFocus()` and Web Audio are recorders (support/notify-recorders.ts).
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const tickers = SYMBOLS.map((symbol, i) => ({ symbol, last: 100 * (3 - i), change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 / (i + 1) }));
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-
-declare global {
-  interface Window {
-    __focused: boolean;
-    __notifications: { title: string; body: string; tag: string }[];
-    __permissionRequests: number;
-    __tones: number[];
-  }
-}
-
-async function installRecorders(page: Page) {
-  await page.addInitScript(() => {
-    window.__focused = false;
-    window.__notifications = [];
-    window.__permissionRequests = 0;
-    window.__tones = [];
-    document.hasFocus = () => window.__focused;
-    class FakeNotification {
-      static permission: NotificationPermission = "default";
-      static requestPermission() {
-        window.__permissionRequests++;
-        FakeNotification.permission = "granted";
-        return Promise.resolve(FakeNotification.permission);
-      }
-      onclick: (() => void) | null = null;
-      constructor(title: string, options: { body: string; tag: string }) {
-        window.__notifications.push({ title, body: options.body, tag: options.tag });
-      }
-      close() {}
-    }
-    Object.defineProperty(window, "Notification", { value: FakeNotification, configurable: true, writable: true });
-    const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} });
-    class FakeAudioContext {
-      currentTime = 0;
-      state = "running";
-      destination = {};
-      resume() { return Promise.resolve(); }
-      createOscillator() {
-        const frequency = param();
-        return { type: "sine", frequency, connect() {}, start: () => window.__tones.push(frequency.value), stop() {} };
-      }
-      createGain() { return { gain: param(), connect() {} }; }
-    }
-    Object.defineProperty(window, "AudioContext", { value: FakeAudioContext, configurable: true, writable: true });
-  });
-}
 
 /** `/api/stream`: a quiet snapshot first; each reconnect then waits for `release(signals)` and sends them. */
 async function scriptedStream(page: Page) {
@@ -95,14 +48,12 @@ const breakout = (symbol: string, side: Signal["side"], strength: number): Signa
   id: `breakout15m-${symbol}-${side}-${++seq}`, ts: Date.now(), symbol, kind: "breakout15m", side, state: "breaking", level: 100, strength,
 });
 
-const notifications = (page: Page) => page.evaluate(() => window.__notifications.map((n) => n.title));
-const tones = (page: Page) => page.evaluate(() => [...window.__tones]);
 const LONG = [660, 990];
 const SHORT = [990, 660];
 const IMPULSE = [1320, 1320, 1320];
 
 test("notification only when unfocused, sound only after the first click, M mutes, filters hold", async ({ page }) => {
-  await installRecorders(page);
+  await installNotifyRecorders(page);
   const backend = await mockBackend(page, {
     assets: true,
     settings: { favorites: ["SOLUSDT", "ETHUSDT"], notify: { ...defaultSettings().notify, favoritesOnly: true } },

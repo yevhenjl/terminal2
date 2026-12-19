@@ -16,7 +16,10 @@ describe("stream names", () => {
 
 describe("parseMarketEvent", () => {
   test("aggTrade: price and time of the trade", () => {
-    expect(parseMarketEvent(aggTrade)).toEqual({ kind: "aggTrade", symbol: "BTCUSDT", price: 45010.2, time: 1797494648099 });
+    expect(parseMarketEvent(aggTrade)).toEqual({
+      kind: "aggTrade", symbol: "BTCUSDT", price: 45010.2, time: 1797494648099, eventTime: 1797494648100,
+    });
+    expect(parseMarketEvent({ ...aggTrade, E: undefined })).toMatchObject({ time: 1797494648099, eventTime: 1797494648099 });
   });
 
   test("markPriceUpdate: mark, funding rate and next funding time", () => {

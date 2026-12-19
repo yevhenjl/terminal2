@@ -259,3 +259,22 @@ test("the reported used weight is shown for the minute it was reported in, then 
   expect(limiter.state().usedWeight1m).toBe(0);
   vi.useRealTimers();
 });
+
+describe("counters for the 24 h run (PRD §15)", () => {
+  test("keep the highest reported weight after the minute it was reported in", async () => {
+    const limiter = new RestLimiter();
+    limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "439" }));
+    limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "12" }));
+    await advance(61_000);
+    expect(limiter.state()).toMatchObject({ usedWeight1m: 0, peakUsedWeight1m: 439 });
+  });
+
+  test("count 418 and 429 answers", () => {
+    const limiter = new RestLimiter();
+    expect(limiter.state()).toMatchObject({ bans418: 0, rateLimited429: 0 });
+    limiter.onRateLimited(429, 1);
+    limiter.onRateLimited(429, 1);
+    limiter.onRateLimited(418, 1);
+    expect(limiter.state()).toMatchObject({ bans418: 1, rateLimited429: 2 });
+  });
+});

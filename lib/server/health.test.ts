@@ -7,6 +7,7 @@ const base: HealthInput = {
   rest: {
     status: "ok", retryAfterSec: 0, resumeAt: null, usedWeight1m: 120, weightLimit1m: 2400, budget1m: 1200, queued: 0,
     futuresData: { used: 4, limit: 1000, windowSec: 300 },
+    peakUsedWeight1m: 610, bans418: 0, rateLimited429: 0,
   },
   clock: { offsetMs: 40, syncedAt: 990_000, warning: false },
   screener: {

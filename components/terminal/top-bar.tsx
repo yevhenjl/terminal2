@@ -3,6 +3,7 @@ import { TfSwitcher } from "@/components/terminal/tf-switcher";
 import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
+import { usePriceLatency } from "@/lib/chart/use-live-ticker";
 import type { TF } from "@/lib/types";
 
 // Green: live. Yellow: connecting or reconnecting. Red: the connection keeps failing or data cannot be loaded.
@@ -34,6 +35,8 @@ export interface TopBarProps {
 
 export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound }: TopBarProps) {
   const { label, dot } = STATUS[status];
+  // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
+  const latency = usePriceLatency(ticker, clockOffsetMs);
   return (
     <header
       className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4"
@@ -51,6 +54,8 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
       <span
         className={`${clockWarningMs === null ? "ml-auto " : ""}flex items-center gap-2 text-xs text-muted-foreground`}
         data-testid="connection"
+        title={latency ? `Задержка цены: p50 ${latency.p50} мс, p95 ${latency.p95} мс (${latency.count} сделок)` : undefined}
+        data-latency-p50={latency?.p50} data-latency-p95={latency?.p95}
       >
         <span className={`size-2 rounded-full ${dot}`} aria-hidden />
         {label}
