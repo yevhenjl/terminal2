@@ -4,6 +4,7 @@ import {
   aggTradeStreamName, markPriceStreamName, parseMarketEvent, tickerStreamName,
 } from "@/lib/exchange/binance/market-stream";
 import { backoffDelayMs, type WsManager } from "@/lib/ws/ws-manager";
+import { LatencyStats, type LatencySummary } from "./latency-stats";
 
 export interface TickerSnapshot {
   /** Last trade price from `@aggTrade` (PRD §5), null until the first trade arrives. */
@@ -30,6 +31,8 @@ export interface LiveTickerOptions {
   /** Funding interval of the symbol in hours (from the cached `fundingInfo`, PRD §2). */
   fetchFundingInterval: () => Promise<number>;
   log?: Logger;
+  /** Our clock, ms; injectable for tests. */
+  now?: () => number;
 }
 
 /**
@@ -46,6 +49,7 @@ export class LiveTicker {
   /** Bumped by every start, so a request left over from an earlier start cannot update or retry. */
   private generation = 0;
   private readonly log: Logger;
+  private readonly latencyStats = new LatencyStats();
 
   constructor(private readonly opts: LiveTickerOptions) {
     this.log = opts.log ?? consoleLogger;
@@ -70,6 +74,11 @@ export class LiveTicker {
     this.unsubscribe = null;
   }
 
+  /** Price latency of this symbol's trades (PRD §15), `offsetMs` = exchange clock minus ours. */
+  latency(offsetMs = 0): LatencySummary | null {
+    return this.latencyStats.summary(offsetMs);
+  }
+
   /** Same object until something changes, as `useSyncExternalStore` requires. */
   snapshot = (): TickerSnapshot => this.current;
 
@@ -92,7 +101,10 @@ export class LiveTicker {
     const event = parseMarketEvent(message);
     if (!event || event.symbol !== this.opts.symbol) return;
     switch (event.kind) {
-      case "aggTrade": this.update({ lastPrice: event.price }); break;
+      case "aggTrade":
+        this.latencyStats.add((this.opts.now ?? Date.now)() - event.eventTime);
+        this.update({ lastPrice: event.price });
+        break;
       case "markPrice":
         this.update({ markPrice: event.markPrice, fundingRate: event.fundingRate, nextFundingTime: event.nextFundingTime });
         break;

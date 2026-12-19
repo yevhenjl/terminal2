@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Scalp Terminal
 
-## Getting Started
+Однопользовательский крипто-терминал для скальпинга на Binance USD-M Futures: график свечей 1m/5m/15m/1h с панелями объёма и Open Interest, список активов с поиском и избранным, скринер «Рекомендуемые» (Импульс ≥ 5% за 5 минут и Пробой 15m) с браузерными уведомлениями и звуком. Только открытые API, без ключей.
 
-First, run the development server:
+Требования продукта — [docs/prd.md](docs/prd.md), решения — [docs/adr/](docs/adr/), термины — [GLOSSARY.md](GLOSSARY.md). Сейчас готов этап M1 (ADR-0003); его приёмка — [docs/m1-acceptance.md](docs/m1-acceptance.md).
+
+## Что нужно
+
+- [Bun](https://bun.sh) 1.4+ (менеджер пакетов и запуск скриптов).
+- Node.js 24 (`.nvmrc`; `nvm use`). На Node 22 тесты WebSocket падают с «CloseEvent is not defined».
+- Доступ к `fapi.binance.com` и `fstream.binance.com` для живых данных. Bybit (`api.bybit.com`, `stream.bybit.com`) нужен для суммарного OI; без него терминал работает на OI Binance. Из облачных датацентров США Binance отвечает 451/403: запускайте локально.
+
+## Запуск
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
+cp .env.example .env.local   # необязательно: без файла берутся значения по умолчанию
+bun run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`.env.local` (Next.js читает его сам; в git не попадает):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Переменная | По умолчанию | Зачем |
+| --- | --- | --- |
+| `BINANCE_REST`, `BINANCE_WS`, `NEXT_PUBLIC_BINANCE_WS` | `https://fapi.binance.com`, `wss://fstream.binance.com` | адреса Binance для сервера и браузера |
+| `DB_PATH` | `./data/terminal.db` | SQLite: настройки, избранное, журнал сигналов |
+| `FIXTURES`, `FIXTURES_SPEED`, `FIXTURES_FILE` | выключено, ×1, `fixtures/recording.jsonl` | работа на записи без сети (ниже) |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Остальные переменные `.env.example` (Basic Auth, Telegram, `LOG_LEVEL`) пока не используются: они придут в M3.
 
-## Learn More
+Для долгой работы используйте сборку, а не dev-сервер (он заметно тяжелее по памяти):
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+bun run build && bun run start
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Сервер — один долгоживущий процесс: скринер стартует вместе с ним и держит WebSocket Binance. Состояние — `GET /api/health` (WebSocket, вес REST, смещение часов, память).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Без сети: фикстуры
 
-## Deploy on Vercel
+```bash
+FIXTURES=1 bun run dev                     # сервер и браузер играют fixtures/recording.jsonl
+FIXTURES=1 FIXTURES_SPEED=20 bun run dev   # ×20; в браузере также ?fixtures_speed=N
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+В этом режиме ни один запрос не уходит наружу. Новую запись (30 минут живого рынка) делает `bun run fixtures:record`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Горячие клавиши
+
+`1`–`4` — таймфрейм, `/` — поиск, `↑`/`↓` — по списку, `S` — в избранное, `R` — «Рекомендуемые», `M` — звук, `Esc` — закрыть панель.
+
+## Проверки
+
+| Команда | Что делает |
+| --- | --- |
+| `bun run typecheck` | типы |
+| `bun run lint` | ESLint |
+| `bun run test` | Vitest (именно `bun run test`, не `bun test`) |
+| `bun run test:e2e` | Playwright на фикстурах, без сети; локально через установленный Google Chrome, `PW_BUNDLED_CHROMIUM=1` — через Chromium Playwright |
+| `bun run soak` | 24-часовой прогон (ниже) |
+
+CI (`.github/workflows/ci.yml`) гоняет lint, typecheck, test, build и e2e на каждый PR.
+
+## 24-часовой прогон
+
+Цели M1 (PRD §15): память вкладки < 300 MB, память сервера ≤ 300 MB, вес REST Binance ≤ 50% лимита, ни одного бана 418, задержка цены ≤ 300 мс от времени события.
+
+```bash
+bun run build && bun run start   # терминал 1: живой рынок на :3000
+bun run soak                     # терминал 2: 24 ч; --hours, --interval (с), --url, --churn (мин)
+```
+
+Скрипт открывает терминал в отдельном Chrome, раз в 10 минут переключает символ и таймфрейм, раз в минуту пишет JS heap вкладки, её задержку цены (p95, она же видна при наведении на индикатор связи) и `/api/health` сервера (RSS, пиковый `X-MBX-USED-WEIGHT-1M`, счётчики 418 и 429). Результат — `data/soak/<время запуска>/report.md` (обновляется каждый час и в конце), сырые замеры — `samples.jsonl`. Ctrl+C останавливает прогон досрочно и всё равно пишет отчёт.

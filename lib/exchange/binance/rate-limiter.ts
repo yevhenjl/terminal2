@@ -39,6 +39,11 @@ export interface RestState {
   budget1m: number;
   queued: number;
   futuresData: { used: number; limit: number; windowSec: number };
+  /** Highest `X-MBX-USED-WEIGHT-1M` Binance reported since the process started (the 24 h run checks it, PRD §15). */
+  peakUsedWeight1m: number;
+  /** HTTP 418 (IP ban) and 429 answers since the process started. */
+  bans418: number;
+  rateLimited429: number;
 }
 
 /** Thrown to requests that hit an IP ban (HTTP 418): REST is stopped completely until it expires. */
@@ -74,6 +79,9 @@ export class RestLimiter {
   private spent: { at: number; weight: number }[] = [];
   private reported: { at: number; used: number } | null = null;
   private usedWeight1m = 0;
+  private peakUsedWeight1m = 0;
+  private bans418 = 0;
+  private rateLimited429 = 0;
   private futuresDataAt: number[] = [];
   private pausedUntil = 0;
   private bannedUntil = 0;
@@ -110,6 +118,7 @@ export class RestLimiter {
     const used = Number(raw);
     if (!Number.isFinite(used)) return;
     this.usedWeight1m = used;
+    this.peakUsedWeight1m = Math.max(this.peakUsedWeight1m, used);
     this.reported = { at: Date.now(), used };
     this.process();
   }
@@ -119,8 +128,10 @@ export class RestLimiter {
     const now = Date.now();
     const given = retryAfterSec !== null && retryAfterSec > 0 ? retryAfterSec : null;
     if (status === 418) {
+      this.bans418++;
       this.bannedUntil = Math.max(this.bannedUntil, now + (given ?? CFG.banDefaultSec) * 1000);
     } else {
+      this.rateLimited429++;
       this.pausedUntil = Math.max(this.pausedUntil, now + (given ?? CFG.defaultBackoffSec) * 1000);
     }
     this.process();
@@ -144,6 +155,9 @@ export class RestLimiter {
       futuresData: {
         used: this.futuresDataAt.length, limit: CFG.futuresData.limit, windowSec: CFG.futuresData.windowSec,
       },
+      peakUsedWeight1m: this.peakUsedWeight1m,
+      bans418: this.bans418,
+      rateLimited429: this.rateLimited429,
     };
   }
 

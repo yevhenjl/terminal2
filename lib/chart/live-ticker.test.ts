@@ -110,3 +110,17 @@ test("a funding request left over from before a restart cannot start a second re
   await vi.advanceTimersByTimeAsync(1_500); // one backoff step of 1 s ±20%: only the current chain retries
   expect(fetchFundingInterval).toHaveBeenCalledTimes(3);
 });
+
+test("price latency: our clock minus the event time of each trade, corrected by the clock offset", () => {
+  const stream = fakeStream();
+  let now = 1_000;
+  const t = new LiveTicker({ symbol: "BTCUSDT", stream, fetchFundingInterval: async () => 8, now: () => now });
+  t.start();
+  expect(t.latency()).toBeNull();
+  stream.emit({ ...aggTrade("100"), E: 900 });
+  now = 2_000;
+  stream.emit({ ...aggTrade("101"), E: 1_700 });
+  stream.emit({ ...aggTrade("101", "ETHUSDT"), E: 0 }); // another symbol: not counted
+  expect(t.latency()).toEqual({ count: 2, p50: 100, p95: 300, max: 300 });
+  expect(t.latency(-50)).toMatchObject({ p50: 50, max: 250 });
+});
