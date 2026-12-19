@@ -31,9 +31,12 @@ export interface TopBarProps {
   /** Signal sounds on (PRD §13.1); the button and `M` switch them. */
   soundOn?: boolean;
   onToggleSound?: () => void;
+  /** Fib grid shown (PRD §7); the button and `F` switch it. */
+  fibOn?: boolean;
+  onToggleFib?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -46,6 +49,15 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
       <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
       <TfSwitcher tf={tf} onChange={onTfChange} />
       <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
+      {onToggleFib && (
+        <button
+          type="button" onClick={onToggleFib} aria-pressed={!!fibOn} title="Сетка Фибоначчи (F)"
+          className={`rounded-md border px-2 py-0.5 text-xs ${fibOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
+          data-testid="fib-toggle"
+        >
+          Фибо
+        </button>
+      )}
       {clockWarningMs !== null && (
         <span className="ml-auto text-xs text-yellow-500" data-testid="clock-warning">
           Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с

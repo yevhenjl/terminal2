@@ -9,6 +9,7 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type MouseEventParams,
   type Time,
 } from "lightweight-charts";
 import { toBar } from "@/lib/chart/bars";
@@ -29,6 +30,8 @@ import type { CvdAnchor } from "@/lib/indicators/delta";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
+import { FibPrimitive } from "@/lib/fib/fib-primitive";
+import { buildFibGrid } from "@/lib/fib/levels";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, Settings, Side, TF } from "@/lib/types";
@@ -52,10 +55,22 @@ export interface CandleChartProps {
   levelLine?: { price: number; side: Side } | null;
   /** Where the CVD mode of the volume pane starts (PRD §8, setting `cvdAnchor`). */
   cvdAnchor?: Settings["cvdAnchor"];
+  /** The Fib grid settings (PRD §7); no grid when absent. */
+  fib?: FibSettings;
 }
 
+export interface FibSettings {
+  show: boolean;
+  orientation: Settings["fibOrientation"];
+  forming: boolean;
+  levels: number[];
+}
+
+// Until the symbol's tickSize is known the levels are rounded to this (finer than any Binance tick)
+const FALLBACK_TICK = "0.00000001";
+
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible",
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -64,6 +79,18 @@ export function CandleChart({
   // The forming candle of the shown series; drives the price line colour and countdown
   const formingRef = useRef<Candle | null>(null);
   const panesRef = useRef<ChartPanes | null>(null);
+  const fibRef = useRef<FibPrimitive | null>(null);
+  // tickSize of the shown symbol (decimal string), null until it is loaded
+  const tickSizeRef = useRef<{ symbol: string; tickSize: string } | null>(null);
+  const rebuildFibRef = useRef<() => void>(() => {});
+  // Anchor candle picked by `Alt+click` (PRD §7), tagged with the symbol and timeframe it was picked on
+  const [manualAnchor, setManualAnchor] = useState<{ key: string; t: number } | null>(null);
+  // the tag hides an anchor of the previous symbol at once; the effect below then forgets it, so A → B → A starts on auto
+  const manualT = manualAnchor?.key === `${symbol}|${tf}` ? manualAnchor.t : null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on a symbol or timeframe switch
+    setManualAnchor((prev) => (prev && prev.key !== `${symbol}|${tf}` ? null : prev));
+  }, [symbol, tf]);
   // The candles the chart shows now; the volume and OI panes are drawn from them
   const shownRef = useRef<Candle[]>([]);
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
@@ -133,8 +160,12 @@ export function CandleChart({
       // The native last-value line follows the kline; ours follows aggTrade and carries the countdown
       lastValueVisible: false, priceLineVisible: false,
     });
+    const fibPrimitive = new FibPrimitive();
+    seriesRef.current.attachPrimitive(fibPrimitive);
+    fibRef.current = fibPrimitive;
     return () => {
       chart.remove();
+      fibRef.current = null;
       chartRef.current = null;
       panesRef.current = null;
       seriesRef.current = null;
@@ -287,6 +318,81 @@ export function CandleChart({
     };
   }, [ticker, tf]);
 
+  // Fib grid (PRD §7): rebuilt on every candle event, so a close moves it at once; the timer also catches a close
+  // the exchange has not reported yet (the candle's time is over)
+  const fibShow = fib?.show ?? false;
+  const fibOrientation = fib?.orientation ?? "extension";
+  const fibForming = fib?.forming ?? false;
+  const fibLevelsKey = (fib?.levels ?? []).join(",");
+  useEffect(() => {
+    const primitive = fibRef.current;
+    const container = containerRef.current;
+    if (!primitive || !container) return;
+    const visible = fibLevelsKey === "" ? [] : fibLevelsKey.split(",").map(Number);
+    primitive.setVisibleLevels(visible);
+    primitive.setShown(fibShow);
+    container.dataset.fib = fibShow ? "on" : "off";
+    const rebuild = () => {
+      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
+      // after a switch the shown candles are the previous symbol's until the new ones arrive
+      const candles = container.dataset.key === `${symbol}|${tf}` ? shownRef.current : [];
+      const grid = buildFibGrid(candles, {
+        orientation: fibOrientation, forming: fibForming, manualT, tickSize: tick, tfMs: tfMs(tf),
+        nowMs: Date.now() + clockOffsetRef.current, ks: DEFAULTS.fib.levels, doji: DEFAULTS.fib.doji,
+      });
+      primitive.setGrid(grid && {
+        time: grid.candle.t / 1000, index: grid.index, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels,
+      });
+      // Read by the e2e tests: the grid itself is drawn on the canvas
+      container.dataset.fibAnchorT = grid ? String(grid.candle.t) : "";
+      container.dataset.fibAnchor = grid?.anchor ?? "";
+      container.dataset.fibLevels = grid ? grid.levels.map((l) => `${l.k}:${l.price}`).join(" ") : "";
+      // where the anchor candle's middle is on screen, so a test can `Alt+click` it
+      const x = grid ? chartRef.current?.timeScale().timeToCoordinate((grid.candle.t / 1000) as Time) : null;
+      const y = grid ? seriesRef.current?.priceToCoordinate((grid.candle.h + grid.candle.l) / 2) : null;
+      container.dataset.fibAnchorXy = x != null && y != null ? `${Math.round(x)},${Math.round(y)}` : "";
+      container.dataset.barSpacing = String(chartRef.current?.timeScale().options().barSpacing ?? "");
+    };
+    rebuildFibRef.current = rebuild;
+    rebuild();
+    const timer = setInterval(rebuild, PANES_TICK_MS);
+    return () => {
+      clearInterval(timer);
+      rebuildFibRef.current = () => {};
+    };
+  }, [symbol, tf, fibShow, fibOrientation, fibForming, fibLevelsKey, manualT]);
+
+  // The zone blinks when the price enters it (PRD §7)
+  useEffect(() => {
+    const primitive = fibRef.current;
+    const container = containerRef.current;
+    if (!primitive || !container) return;
+    return ticker.subscribe(() => {
+      primitive.setPrice(ticker.snapshot().lastPrice);
+      if (primitive.flashing()) container.dataset.fibFlashAt = String(Date.now());
+    });
+  }, [ticker]);
+
+  // `Alt+click` on a candle makes it the anchor, on empty space returns to the auto anchor (PRD §7)
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series) return;
+    const key = `${symbol}|${tf}`;
+    const onClick = (param: MouseEventParams<Time>) => {
+      if (!param.sourceEvent?.altKey || param.sourceEvent.shiftKey || param.paneIndex !== 0 || !param.point) return;
+      const index = param.logical === undefined ? -1 : Math.round(param.logical);
+      const candle = shownRef.current[index];
+      const yHigh = candle ? series.priceToCoordinate(candle.h) : null;
+      const yLow = candle ? series.priceToCoordinate(candle.l) : null;
+      const onCandle = yHigh !== null && yLow !== null
+        && param.point.y >= yHigh - DEFAULTS.fib.clickSlackPx && param.point.y <= yLow + DEFAULTS.fib.clickSlackPx;
+      setManualAnchor(onCandle && candle ? { key, t: candle.t } : null);
+    };
+    chart.subscribeClick(onClick);
+    return () => chart.unsubscribeClick(onClick);
+  }, [symbol, tf]);
+
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
   const levelSide = levelLine?.side ?? null;
@@ -313,6 +419,8 @@ export function CandleChart({
       .then((tickSize) => {
         if (tickSize === null) throw new Error(`${symbol} is not in the symbol universe`);
         seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
+        tickSizeRef.current = { symbol, tickSize };
+        rebuildFibRef.current();
       })
       .catch((error: unknown) => {
         // Without a tickSize the axis keeps lightweight-charts' default precision
@@ -333,11 +441,12 @@ export function CandleChart({
     const show = (candles: Candle[], source: "cache" | "network") => {
       series.setData(candles.map(toBar));
       shownRef.current = candles;
-      drawVolumeRef.current(true);
-      renderOiRef.current();
       container.dataset.bars = String(candles.length);
       container.dataset.key = `${symbol}|${tf}`;
       container.dataset.source = source;
+      drawVolumeRef.current(true);
+      renderOiRef.current();
+      rebuildFibRef.current();
     };
     const setForming = (candle: Candle | undefined) => {
       formingRef.current = candle ?? null;
@@ -357,6 +466,7 @@ export function CandleChart({
       shownRef.current = [];
       drawVolumeRef.current(true);
       renderOiRef.current();
+      rebuildFibRef.current();
       container.dataset.bars = "0";
       container.dataset.key = "";
       setForming(undefined);
@@ -389,6 +499,7 @@ export function CandleChart({
         series.update(toBar(candle));
         shownRef.current = feed.candles() ?? shownRef.current;
         drawVolumeRef.current(false);
+        rebuildFibRef.current();
         container.dataset.bars = String(feed.candles()?.length ?? 0);
         setForming(candle);
         callbacks.current.onLastCandle?.(candle);

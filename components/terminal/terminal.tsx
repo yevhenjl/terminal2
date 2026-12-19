@@ -114,6 +114,25 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleSound]);
+  // `F` and the top-bar «Фибо» button show and hide the Fib grid (PRD §4); saved on the server like the sound
+  const fibShowRef = useRef(settings.fibShow);
+  useEffect(() => { fibShowRef.current = settings.fibShow; }, [settings.fibShow]);
+  const toggleFib = useCallback(() => {
+    fibShowRef.current = !fibShowRef.current;
+    update({ fibShow: fibShowRef.current });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleFib();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleFib]);
+  const fib = useMemo(() => ({
+    show: settings.fibShow, orientation: settings.fibOrientation, forming: settings.fibForming, levels: settings.fibLevels,
+  }), [settings.fibShow, settings.fibOrientation, settings.fibForming, settings.fibLevels]);
   // Focus (PRD §3): the one chart's symbol; the 2×2 layout (ticket 47) will report its four
   const focus = useMemo(() => [symbol], [symbol]);
   useFocusReport(focus);
@@ -161,7 +180,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
       <TopBar
         symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
-        soundOn={settings.notify.sound} onToggleSound={toggleSound}
+        soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -173,7 +192,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
-            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor}
+            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

@@ -1199,6 +1199,7 @@ export interface BacktestReport { runId: string; params: BacktestParams;
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
+  fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
