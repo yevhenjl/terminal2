@@ -6,6 +6,7 @@ import { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { Candle } from "@/lib/types";
 import type { TickersEvent } from "./events";
+import type { BreakoutScreener } from "./breakout-screener";
 import { ScreenerEngine, type EngineEvent } from "./engine";
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
@@ -332,5 +333,62 @@ describe("ScreenerEngine: Impulse", () => {
     expect(of(events, "signal")).toHaveLength(1);
     expect(quietLog.warn).toHaveBeenCalledWith("screener: signals journal write failed", expect.anything());
     engine.stop();
+  });
+});
+
+describe("ScreenerEngine: Candidates (PRD §10.1)", () => {
+  function setupCandidates(universe: string[]) {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    let breakoutRows: { symbol: string; side: "long" | "short" }[] = [];
+    // only what the engine calls; the Breakout itself is tested in breakout-screener.test.ts
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => [],
+      members: () => new Set(universe), rows: () => breakoutRows, warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+    } as unknown as BreakoutScreener;
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [],
+      now: () => Date.now(), log: quietLog, breakout,
+    });
+    return { engine, setBreakouts: (rows: typeof breakoutRows) => { breakoutRows = rows; } };
+  }
+
+  test("a Universe symbol with a Signal becomes a Candidate and drops out when the Signal ends", async () => {
+    const { engine } = setupCandidates(["SOLUSDT", "BTCUSDT"]);
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100), mini("DOGEUSDT", 1));
+    await advance(1000);
+    expect(engine.candidates()).toEqual([]);
+
+    frame(mini("SOLUSDT", 106), mini("DOGEUSDT", 1.06)); // both make an Impulse
+    await advance(1000);
+    // DOGE is not in the Universe: its Impulse shows, but it is no Candidate
+    expect(engine.snapshot().impulses.map((r) => r.symbol).sort()).toEqual(["DOGEUSDT", "SOLUSDT"]);
+    expect(engine.candidates()).toEqual(["SOLUSDT"]);
+
+    await advance(300_000); // the condition stops: the grey tail still counts as an active Signal
+    expect(engine.snapshot().impulses.find((r) => r.symbol === "SOLUSDT")?.state).toBe("tail");
+    expect(engine.candidates()).toEqual(["SOLUSDT"]);
+    await advance(600_000); // the tail is over: the row is gone, and so is the Candidate
+    expect(engine.snapshot().impulses).toEqual([]);
+    expect(engine.candidates()).toEqual([]);
+    engine.stop();
+  });
+
+  test("a Breakout row in any state makes a Candidate, until the row leaves", async () => {
+    const { engine, setBreakouts } = setupCandidates(["SOLUSDT", "BTCUSDT"]);
+    engine.start();
+    await advance(100);
+    setBreakouts([{ symbol: "BTCUSDT", side: "long" }, { symbol: "BTCUSDT", side: "short" }]);
+    expect(engine.candidates()).toEqual(["BTCUSDT"]);
+    setBreakouts([]);
+    expect(engine.candidates()).toEqual([]);
+    engine.stop();
+  });
+
+  test("without a Breakout screener (no Universe) there are no Candidates", () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const engine = new ScreenerEngine({ ws, loadListed: async () => [], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
+    expect(engine.candidates()).toEqual([]);
   });
 });

@@ -150,6 +150,25 @@ export class ScreenerEngine {
     return { started: this.started, symbols: this.listed?.size ?? 0 };
   }
 
+  /** Whether the symbol is in the list (a TRADING USDT-M crypto perpetual), e.g. to check a reported Focus. */
+  isListed(symbol: string): boolean {
+    return this.listed?.has(symbol) ?? false;
+  }
+
+  /**
+   * Candidates (PRD §10.1, GLOSSARY): Universe symbols with an active Signal in any state, i.e. a row in the
+   * «Импульс» or «Пробой» tables (an Impulse in its grey tail and a «Ложный пробой» still on show count). A symbol
+   * drops out with its last row. Top-30 by SR joins in ticket 28. Sorted for a stable `/api/health`.
+   */
+  candidates(): string[] {
+    const universe = this.opts.breakout?.members();
+    if (!universe) return [];
+    const out = new Set<string>();
+    for (const row of this.impulses.rows()) if (universe.has(row.symbol)) out.add(row.symbol);
+    for (const row of this.breakoutRows()) if (universe.has(row.symbol)) out.add(row.symbol);
+    return [...out].sort();
+  }
+
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {

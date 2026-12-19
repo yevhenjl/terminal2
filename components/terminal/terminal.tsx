@@ -12,6 +12,7 @@ import { TopBar } from "@/components/terminal/top-bar";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { isStale } from "@/lib/chart/stale";
+import { useFocusReport } from "@/lib/focus/use-focus-report";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
@@ -85,6 +86,9 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     if (row.symbol !== symbol) setLastCandle(null);
     if (row.symbol !== symbol || nextTf !== tf) update({ lastSymbol: row.symbol, defaultTf: nextTf });
   }, [symbol, tf, update]);
+  // Focus (PRD §3): the one chart's symbol; the 2×2 layout (ticket 47) will report its four
+  const focus = useMemo(() => [symbol], [symbol]);
+  useFocusReport(focus);
   const ticker = useLiveTicker(symbol);
   const health = useHealth();
   const browserClock = useBrowserClock();

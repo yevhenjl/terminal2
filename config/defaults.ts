@@ -219,9 +219,32 @@ export const DEFAULTS = {
     overscanRows: 12,
   },
 
-  candidates: { topSr: 30 },
+  candidates: {
+    topSr: 30,
+    // §10.3 OI fallback for Candidates (and Focus) without a Bybit contract: `openInterestHist` period=5m limit=13
+    // (one hour of 5m points, enough for ΔOI over 15 and 45 minutes), read once per 5m period
+    oiFallback: {
+      period: "5m" as TF,
+      limit: 13,
+      // Share of the `/futures/data/*` cap (1000 per 5 min) the fallback queue may spend; the rest stays for the chart's OI pane
+      maxFrac: 0.5,
+      // The queue also stops while the whole IP (charts included) is this close to the cap
+      reserve: 50,
+      // Binance publishes a period's point a few seconds after it closes; ask this long after the boundary
+      publishDelaySec: 10,
+      // A symbol whose answer did not bring the new point yet (or failed) is asked again after this
+      retrySec: 30,
+      // Requests in flight at once
+      concurrency: 2,
+      // A newest point older than this reads as «no data» (Binance stopped answering for the symbol)
+      staleMin: 15,
+    },
+  },
 
-  focus: { ttlSec: 60 },
+  // §3: the browser reports the symbols on its charts; the server forgets a report after ttlSec, so the
+  // browser repeats it every refreshSec (and when the tab becomes visible: a hidden tab's timers may run only once a
+  // minute). maxSymbols covers the 2×2 layout with room to spare; at most maxClients pages are kept (oldest go first)
+  focus: { ttlSec: 60, refreshSec: 20, maxSymbols: 8, maxClients: 32 },
 
   warmup: {
     limits: { "15m": 200, "5m": 300 } satisfies Partial<Record<TF, number>>,
