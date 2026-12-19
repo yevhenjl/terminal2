@@ -24,7 +24,12 @@ export class FocusStore {
   constructor(private readonly ttlMs = CFG.ttlSec * 1000) {}
 
   report({ symbols, clientId = DEFAULT_CLIENT }: FocusReport, nowMs: number): void {
+    this.reports.delete(clientId); // re-inserted last: the map stays in report order, oldest first
     this.reports.set(clientId, { symbols: [...new Set(symbols)], at: nowMs });
+    for (const oldest of this.reports.keys()) {
+      if (this.reports.size <= CFG.maxClients) break;
+      this.reports.delete(oldest);
+    }
   }
 
   /** Focus as of `nowMs`: every symbol of a report that is still fresh, in report order, without repeats. */
@@ -39,4 +44,12 @@ export class FocusStore {
     }
     return [...out];
   }
+}
+
+/**
+ * The symbols that get the expensive data (PRD §10.1): Focus first, as it is always evaluated as a Candidate (only
+ * listed symbols), then the Candidates; no repeats.
+ */
+export function evaluatedSymbols(focus: readonly string[], candidates: readonly string[], isListed: (symbol: string) => boolean): string[] {
+  return [...new Set([...focus.filter(isListed), ...candidates])];
 }

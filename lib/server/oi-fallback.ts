@@ -38,6 +38,11 @@ export interface OiFallbackState {
 export class OiFallback {
   private readonly points = new Map<string, OIPoint[]>();
   private readonly lastTry = new Map<string, number>();
+  /** The newest period a successful answer covered: a symbol whose answer lacks that point (Binance skips periods
+   * without trades) is not asked again until the next period. */
+  private readonly doneFor = new Map<string, number>();
+  /** The period whose point a successful answer lacked once already. */
+  private readonly missed = new Map<string, number>();
   private readonly inFlight = new Set<string>();
   /** When each of our own requests was sent (local clock), for the 5-minute window. */
   private sent: number[] = [];
@@ -84,12 +89,22 @@ export class OiFallback {
 
   /** Once a second: follow the wanted symbols that Bybit lacks and ask for those whose newest point is due. */
   tick(): void {
+    try {
+      this.step();
+    } catch (error) {
+      this.log.warn("oi fallback: tick failed", { error: String(error) });
+    }
+  }
+
+  private step(): void {
     const local = Date.now();
     this.prune(local);
     this.followed = this.opts.wanted().filter((s) => this.safeAbsent(s));
     const keep = new Set(this.followed);
     for (const symbol of [...this.points.keys()]) if (!keep.has(symbol)) this.points.delete(symbol);
     for (const symbol of [...this.lastTry.keys()]) if (!keep.has(symbol)) this.lastTry.delete(symbol);
+    for (const symbol of [...this.doneFor.keys()]) if (!keep.has(symbol)) this.doneFor.delete(symbol);
+    for (const symbol of [...this.missed.keys()]) if (!keep.has(symbol)) this.missed.delete(symbol);
 
     const now = this.opts.now();
     // the newest point that should exist: the period that closed at least publishDelaySec ago
@@ -98,10 +113,10 @@ export class OiFallback {
       if (this.inFlight.size >= CFG.concurrency) break;
       if (this.inFlight.has(symbol)) continue;
       const newest = this.points.get(symbol)?.at(-1)?.t ?? -Infinity;
-      if (newest >= expectedT) continue;
+      if (newest >= expectedT || (this.doneFor.get(symbol) ?? -Infinity) >= expectedT) continue;
       if (local - (this.lastTry.get(symbol) ?? -Infinity) < CFG.retrySec * 1000) continue;
       if (!this.hasRoom()) break;
-      this.request(symbol, local);
+      this.request(symbol, local, expectedT);
     }
   }
 
@@ -110,13 +125,23 @@ export class OiFallback {
     return this.opts.futuresDataUsed() < FD.limit - CFG.reserve;
   }
 
-  private request(symbol: string, local: number): void {
+  private request(symbol: string, local: number, expectedT: number): void {
     this.sent.push(local);
     this.lastTry.set(symbol, local);
     this.inFlight.add(symbol);
     void this.opts.load(symbol)
       .then((points) => {
-        if (this.followed.includes(symbol)) this.points.set(symbol, points);
+        if (!this.followed.includes(symbol)) return;
+        this.points.set(symbol, points);
+        // Without the expected point the period is either not published yet or skipped (no trades): one more try
+        // after retrySec, then the symbol waits for the next period instead of costing a request every 30 s
+        const missed = this.missed.get(symbol);
+        if ((points.at(-1)?.t ?? -Infinity) >= expectedT || missed === expectedT) {
+          this.doneFor.set(symbol, expectedT);
+          this.missed.delete(symbol);
+        } else {
+          this.missed.set(symbol, expectedT);
+        }
       })
       .catch((error) => this.log.warn("oi fallback: openInterestHist failed", { symbol, error: String(error) }))
       .finally(() => this.inFlight.delete(symbol));

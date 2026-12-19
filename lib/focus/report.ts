@@ -26,11 +26,20 @@ export async function postFocus(symbols: string[], clientId = focusClientId()): 
 }
 
 /**
- * Reports `symbols` at once and then every `focus.refreshSec` (the server forgets a report after `focus.ttlSec`);
- * returns the stop function. A new symbol set means a new call: the old one is stopped by its caller.
+ * Reports `symbols` at once, then every `focus.refreshSec` and whenever the tab becomes visible again (the server
+ * forgets a report after `focus.ttlSec`; a hidden tab's timers may be throttled to once a minute); returns the
+ * stop function. A new symbol set means a new call: the old one is stopped by its caller.
  */
 export function reportFocus(symbols: string[], post: (symbols: string[]) => Promise<void> = postFocus): () => void {
   void post(symbols);
   const timer = setInterval(() => void post(symbols), DEFAULTS.focus.refreshSec * 1000);
-  return () => clearInterval(timer);
+  const onVisible = () => {
+    if (document.visibilityState === "visible") void post(symbols);
+  };
+  const hasDocument = typeof document !== "undefined";
+  if (hasDocument) document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    clearInterval(timer);
+    if (hasDocument) document.removeEventListener("visibilitychange", onVisible);
+  };
 }

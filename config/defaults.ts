@@ -242,8 +242,9 @@ export const DEFAULTS = {
   },
 
   // §3: the browser reports the symbols on its charts; the server forgets a report after ttlSec, so the
-  // browser repeats it every refreshSec. maxSymbols covers the 2×2 layout with room to spare
-  focus: { ttlSec: 60, refreshSec: 30, maxSymbols: 8 },
+  // browser repeats it every refreshSec (and when the tab becomes visible: a hidden tab's timers may run only once a
+  // minute). maxSymbols covers the 2×2 layout with room to spare; at most maxClients pages are kept (oldest go first)
+  focus: { ttlSec: 60, refreshSec: 20, maxSymbols: 8, maxClients: 32 },
 
   warmup: {
     limits: { "15m": 200, "5m": 300 } satisfies Partial<Record<TF, number>>,

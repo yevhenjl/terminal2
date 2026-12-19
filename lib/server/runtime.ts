@@ -17,7 +17,7 @@ import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
 import { WsManager } from "@/lib/ws/ws-manager";
 import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi";
-import { FocusStore } from "./focus";
+import { FocusStore, evaluatedSymbols as evaluated } from "./focus";
 import type { WsHealth } from "./health";
 import { OiFallback } from "./oi-fallback";
 import { getSymbols, getTickers24h } from "./market-data";
@@ -192,7 +192,8 @@ export function focusSymbols(): string[] {
 
 /** What gets the expensive data (PRD §10.1): Focus first (always evaluated as Candidates), then the Candidates. */
 export function evaluatedSymbols(): string[] {
-  return [...new Set([...focusSymbols(), ...screenerEngine().candidates()])];
+  const engine = screenerEngine();
+  return evaluated(focusStore().symbols(Date.now()), engine.candidates(), (s) => engine.isListed(s));
 }
 
 /**

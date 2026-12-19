@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { FocusStore, focusBody } from "./focus";
+import { FocusStore, evaluatedSymbols, focusBody } from "./focus";
 
 describe("FocusStore (PRD §3, focus.ttlSec = 60)", () => {
   test("Focus expires after the TTL without a refresh", () => {
@@ -22,7 +22,7 @@ describe("FocusStore (PRD §3, focus.ttlSec = 60)", () => {
     store.report({ symbols: ["BTCUSDT"], clientId: "a" }, 0);
     store.report({ symbols: ["ETHUSDT", "SOLUSDT", "ETHUSDT"], clientId: "b" }, 0);
     store.report({ symbols: ["XRPUSDT"], clientId: "a" }, 1000);
-    expect(store.symbols(2000)).toEqual(["XRPUSDT", "ETHUSDT", "SOLUSDT"]);
+    expect(store.symbols(2000)).toEqual(["ETHUSDT", "SOLUSDT", "XRPUSDT"]);
     store.report({ symbols: [], clientId: "a" }, 3000);
     expect(store.symbols(4000)).toEqual(["ETHUSDT", "SOLUSDT"]);
     expect(store.symbols(60_500)).toEqual([]); // b was never refreshed
@@ -35,4 +35,24 @@ describe("FocusStore (PRD §3, focus.ttlSec = 60)", () => {
     expect(focusBody.safeParse({ symbols: Array(9).fill("BTCUSDT") }).success).toBe(false);
     expect(focusBody.safeParse({}).success).toBe(false);
   });
+});
+
+test("keeps at most 32 pages, dropping the one that reported longest ago", () => {
+  const store = new FocusStore();
+  for (let i = 0; i < 33; i++) store.report({ symbols: [`S${i}USDT`], clientId: `p${i}` }, i);
+  store.report({ symbols: ["S1USDT"], clientId: "p1" }, 100); // p1 refreshed: p0 is now the oldest
+  store.report({ symbols: ["NEWUSDT"], clientId: "p99" }, 101);
+  const symbols = store.symbols(200);
+  expect(symbols).toHaveLength(32);
+  expect(symbols).not.toContain("S0USDT");
+  expect(symbols).not.toContain("S2USDT");
+  expect(symbols).toContain("S1USDT");
+  expect(symbols).toContain("NEWUSDT");
+});
+
+test("evaluated symbols: listed Focus first, then the Candidates, without repeats", () => {
+  const listed = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
+  expect(evaluatedSymbols(["SOLUSDT", "FAKEUSDT"], ["BTCUSDT", "SOLUSDT"], (s) => listed.has(s)))
+    .toEqual(["SOLUSDT", "BTCUSDT"]);
+  expect(evaluatedSymbols([], [], () => true)).toEqual([]);
 });

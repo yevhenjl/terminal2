@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { OIPoint } from "@/lib/types";
+import { RestLimiter } from "@/lib/exchange/binance/rate-limiter";
 import { OiFallback, type OiFallbackOptions } from "./oi-fallback";
 
 const P = 300_000; // 5m
@@ -82,6 +83,11 @@ describe("OiFallback (PRD §10.3)", () => {
     expect(load).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2000);
     expect(load).toHaveBeenCalledTimes(2);
+    // still no point: Binance skipped the period (no trades); the symbol waits for the next one
+    await vi.advanceTimersByTimeAsync(254_000); // T0 + 5 min 5 s: the next period is not due yet
+    expect(load).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(load).toHaveBeenCalledTimes(3);
     fallback.stop();
   });
 
@@ -136,4 +142,44 @@ describe("OiFallback (PRD §10.3)", () => {
     expect(fallback.changePct("NEWUSDT", 15)).toBe(0);
     fallback.stop();
   });
+});
+
+describe("OiFallback with the real RestLimiter", () => {
+  test("fallback and the chart's OI pane together stay within 1000 /futures/data requests per 5 minutes", async () => {
+    const limiter = new RestLimiter();
+    const granted: { at: number; who: string }[] = [];
+    const ask = async (who: string) => {
+      await limiter.acquire(0, "futuresData");
+      granted.push({ at: Date.now(), who });
+    };
+    const symbols = Array.from({ length: 700 }, (_, i) => `C${i}USDT`);
+    const fallback = new OiFallback({
+      wanted: () => symbols, absentOnBybit: () => true, log: quietLog, now: () => Date.now(),
+      load: async () => { await ask("fallback"); return []; },
+      futuresDataUsed: () => limiter.state().futuresData.used,
+    });
+    fallback.start();
+    // the chart pages through OI history hard: 3 requests a second
+    const chart = setInterval(() => { for (let i = 0; i < 3; i++) void ask("chart"); }, 1000);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    fallback.stop();
+    clearInterval(chart);
+    for (const g of granted) {
+      const inWindow = granted.filter((h) => h.at > g.at - 300_000 && h.at <= g.at);
+      expect(inWindow.length).toBeLessThanOrEqual(1000);
+      expect(inWindow.filter((h) => h.who === "fallback").length).toBeLessThanOrEqual(500);
+    }
+    // the chart is never starved: it gets at least half the cap in every full window
+    const end = granted.at(-1)!.at;
+    expect(granted.filter((h) => h.who === "chart" && h.at > end - 300_000).length).toBeGreaterThanOrEqual(450);
+  });
+});
+
+test("a throwing source never stops the queue", () => {
+  const fallback = new OiFallback({
+    wanted: () => { throw new Error("boom"); }, absentOnBybit: () => true, load: async () => [],
+    futuresDataUsed: () => 0, now: () => Date.now(), log: quietLog,
+  });
+  expect(() => fallback.tick()).not.toThrow();
+  expect(quietLog.warn).toHaveBeenCalled();
 });
