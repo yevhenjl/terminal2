@@ -1,3 +1,4 @@
+import { DEFAULTS } from "@/config/defaults";
 import { fetchBybit } from "@/lib/exchange/bybit/rest";
 import { parseBybitSnapshot } from "@/lib/exchange/bybit/orderbook";
 
@@ -16,7 +17,8 @@ export async function GET(request: Request) {
   if (exchange !== "bybit") return Response.json({ error: "exchange must be bybit" }, { status: 400 });
   if (!SYMBOL.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
   try {
-    const result = await fetchBybit("/v5/market/full_orderbook", { category: "linear", symbol });
+    // the book re-syncs within 2 s (PRD §6): a slow Bybit must not hold the request for the 10 s background timeout
+    const result = await fetchBybit("/v5/market/full_orderbook", { category: "linear", symbol }, DEFAULTS.bybit.requestTimeoutMs);
     return Response.json(parseBybitSnapshot(result), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     // unreachable, a non-zero retCode, or an answer of an unexpected shape

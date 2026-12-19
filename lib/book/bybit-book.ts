@@ -8,6 +8,9 @@
  * (DECISIONS: this stands in for «price in ticks», which would need Bybit's tickSize for every contract).
  */
 
+/** Deltas kept while waiting for a snapshot: 60 s of the 200 ms stream. */
+const MAX_BUFFER = 300;
+
 /** `[price, size]` as Bybit sends them. */
 export type RawLevel = [string, string];
 
@@ -92,6 +95,9 @@ export class BybitBook {
     // a hole inside the buffer: what came before it can never be bridged
     if (last && delta.u !== last.u + 1) this.buffer = [];
     this.buffer.push(delta);
+    // no snapshot for a long time (Bybit REST down, WS up): keep only the newest deltas; a snapshot older than them
+    // is then reported stale and asked again, as for any other hole
+    if (this.buffer.length > MAX_BUFFER) this.buffer.splice(0, this.buffer.length - MAX_BUFFER);
     return "none";
   }
 

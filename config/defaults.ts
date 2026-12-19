@@ -126,6 +126,8 @@ export const DEFAULTS = {
     // The strip right of the candles (PRD §6 «Отрисовка»): 140–180 px wide, a bin ≈ 4 px high, redrawn ≤ 5 times a second
     strip: {
       widthPx: 160,
+      // free space kept between the last candle and the strip by the default zoom
+      gapPx: 8,
       binPx: 4,
       redrawMs: 200,
       scale: "sqrt" as Settings["bookScale"],

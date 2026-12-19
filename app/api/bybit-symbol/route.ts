@@ -14,8 +14,13 @@ export async function GET(request: Request) {
   const symbol = new URL(request.url).searchParams.get("symbol") ?? "";
   if (!SYMBOL.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
   if (fixturesEnabled()) {
-    return Response.json(recordingWithStream(`orderbook.full.${symbol}`)
-      ? { state: "ok", bybitSymbol: symbol, qtyMultiplier: 1 } : { state: "absent" });
+    let recorded: boolean;
+    try {
+      recorded = recordingWithStream(`orderbook.full.${symbol}`) !== null;
+    } catch (error) {
+      return Response.json({ error: `cannot read the recordings: ${String(error)}` }, { status: 500 });
+    }
+    return Response.json(recorded ? { state: "ok", bybitSymbol: symbol, qtyMultiplier: 1 } : { state: "absent" });
   }
   const mapping = await withTimeout(bybitOi().mappingFor(symbol), DEFAULTS.bybit.requestTimeoutMs);
   if (mapping === undefined) return Response.json({ state: "unavailable" }, { status: 503, headers: { "Retry-After": "5" } });

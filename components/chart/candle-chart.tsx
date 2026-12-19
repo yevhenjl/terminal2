@@ -112,6 +112,8 @@ export function CandleChart({
   const panesRef = useRef<ChartPanes | null>(null);
   const fibRef = useRef<FibPrimitive | null>(null);
   const bookRef = useRef<BookStripPrimitive | null>(null);
+  // Room the default zoom keeps free right of the last candle for the book strip, while it is shown (PRD §6)
+  const reserveRef = useRef<() => { reservePx: number; paneWidthPx: number } | undefined>(() => undefined);
   // tickSize of the shown symbol (decimal string), null until it is loaded
   const tickSizeRef = useRef<{ symbol: string; tickSize: string } | null>(null);
   const rebuildFibRef = useRef<() => void>(() => {});
@@ -586,6 +588,14 @@ export function CandleChart({
     bookRef.current?.setScale(bookScale);
   }, [bookScale]);
   useEffect(() => {
+    reserveRef.current = () => {
+      const chart = chartRef.current;
+      if (!bookShow || !chart) return undefined;
+      const paneWidthPx = chart.timeScale().width();
+      return { reservePx: DEFAULTS.book.strip.widthPx + DEFAULTS.book.strip.gapPx, paneWidthPx };
+    };
+  }, [bookShow]);
+  useEffect(() => {
     const primitive = bookRef.current;
     const chart = chartRef.current;
     const series = seriesRef.current;
@@ -700,7 +710,7 @@ export function CandleChart({
     const seed = cache.get(symbol, tf);
     if (seed) {
       show(seed, "cache");
-      timeScale.setVisibleLogicalRange(defaultLogicalRange(seed.length));
+      timeScale.setVisibleLogicalRange(defaultLogicalRange(seed.length, reserveRef.current()));
       // A cached candle that has closed since is no longer the forming one: no countdown until fresh data arrives
       const last = seed.at(-1);
       setForming(last && Date.now() + clockOffsetRef.current < last.t + tfMs(tf) ? last : undefined);
@@ -722,7 +732,7 @@ export function CandleChart({
       fetchHistory: (limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
       onSnapshot: (candles) => {
         show(candles, "network");
-        timeScale.setVisibleLogicalRange(defaultLogicalRange(candles.length));
+        timeScale.setVisibleLogicalRange(defaultLogicalRange(candles.length, reserveRef.current()));
         const last = candles[candles.length - 1];
         setForming(last);
         if (last) callbacks.current.onLastCandle?.(last);

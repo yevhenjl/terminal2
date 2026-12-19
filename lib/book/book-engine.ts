@@ -120,7 +120,10 @@ export class BybitBookEngine {
     } catch {
       if (controller.signal.aborted) return;
       this.setStatus("unavailable");
-      this.retryTimer = setTimeout(() => { if (this.symbol === symbol) void this.start(); }, CFG.retrySec * 1000);
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (this.symbol === symbol) void this.start();
+      }, CFG.retrySec * 1000);
       return;
     }
     if (controller.signal.aborted) return;
@@ -134,7 +137,10 @@ export class BybitBookEngine {
     // the deltas missed while the socket was down cannot be recovered: start over
     const offReconnected = this.opts.ws.onReconnected(() => this.resync());
     // a socket that keeps failing (route `down`) is «нет данных» until it comes back
+    // a lost socket freezes the book: it is dropped at once rather than shown as current, and synced again after the
+    // reconnect; a socket that keeps failing (route `down`) is «нет данных» until it comes back
     const offStatus = this.opts.ws.onStatus((_route, status) => {
+      if (status === "reconnecting" || status === "connecting") this.resync();
       if (status === "down") this.setStatus("unavailable");
     });
     this.offReconnect = () => { offReconnected(); offStatus(); };
@@ -191,18 +197,27 @@ export class BybitBookEngine {
     if (!bybit || !controller) return;
     this.snapshotInFlight = true;
     this.armResync();
-    this.opts.fetchSnapshot(bybit.symbol, controller.signal).then(
+    // a hung request must not hold off the next try past the resync window
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), CFG.resyncSec * 1000);
+    const signal = AbortSignal.any([controller.signal, timeout.signal]);
+    this.opts.fetchSnapshot(bybit.symbol, signal).finally(() => clearTimeout(timer)).then(
       (snapshot) => {
-        this.snapshotInFlight = false;
         if (controller.signal.aborted || this.bybit !== bybit) return;
+        this.snapshotInFlight = false;
         const fit = this.book.onSnapshot(snapshot);
         if (fit === "live") this.becameLive();
         else if (fit === "stale") this.requestSnapshot(CFG.snapshotRetryMs);
         this.opts.onChange();
       },
       () => {
-        this.snapshotInFlight = false;
         if (controller.signal.aborted || this.bybit !== bybit) return;
+        this.snapshotInFlight = false;
+        // a timed-out request is simply asked again; a refused one is «нет данных» and waits `retrySec`
+        if (timeout.signal.aborted) {
+          this.requestSnapshot(0);
+          return;
+        }
         this.setStatus("unavailable");
         this.requestSnapshot(CFG.retrySec * 1000);
       },
@@ -214,8 +229,8 @@ export class BybitBookEngine {
     this.resyncTimer = setTimeout(() => {
       this.resyncTimer = null;
       if (this.book.state() === "live" || !this.bybit) return;
-      // no snapshot fitted the stream in time (or no delta came at all): ask again
-      this.requestSnapshot(0);
+      // no snapshot fitted the stream in time (or no delta came at all): ask again, unless the socket is down anyway
+      if (this.opts.ws.getStatus(BOOK_ROUTE) === "open") this.requestSnapshot(0);
       this.armResync();
     }, CFG.resyncSec * 1000);
   }

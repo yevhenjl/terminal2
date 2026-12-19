@@ -9,6 +9,8 @@ class FakeWs {
   listeners = new Map<string, WsListener>();
   reconnected = new Set<(route: string) => void>();
   status = new Set<(route: string, status: WsStatus) => void>();
+  routeStatus: WsStatus = "open";
+  getStatus() { return this.routeStatus; }
   subscribe(_route: string, streams: string[], listener: WsListener) {
     for (const s of streams) this.listeners.set(s, listener);
     return () => { for (const s of streams) this.listeners.delete(s); };
@@ -25,7 +27,7 @@ const view = { from: 90, to: 110, heightPx: 80, tickSize: "0.1" };
 
 let ws: FakeWs;
 let fetchSymbol: ReturnType<typeof vi.fn<(symbol: string) => Promise<BybitSymbolAnswer>>>;
-let fetchSnapshot: ReturnType<typeof vi.fn<(symbol: string) => Promise<BybitSnapshot>>>;
+let fetchSnapshot: ReturnType<typeof vi.fn<(symbol: string, signal?: AbortSignal) => Promise<BybitSnapshot>>>;
 let engine: BybitBookEngine;
 
 beforeEach(() => {
@@ -34,7 +36,7 @@ beforeEach(() => {
   fetchSymbol = vi.fn(async () => ({ state: "ok", bybitSymbol: "BTCUSDT", qtyMultiplier: 1 }) as BybitSymbolAnswer);
   fetchSnapshot = vi.fn(async () => snapshot(10, [["100", "2"]], [["101", "1"]]));
   engine = new BybitBookEngine({
-    ws: ws as unknown as WsManager<string>, fetchSymbol: (s) => fetchSymbol(s), fetchSnapshot: (s) => fetchSnapshot(s), onChange: () => {},
+    ws: ws as unknown as WsManager<string>, fetchSymbol: (s) => fetchSymbol(s), fetchSnapshot: (s, signal) => fetchSnapshot(s, signal), onChange: () => {},
   });
 });
 afterEach(() => {
@@ -92,6 +94,38 @@ describe("BybitBookEngine", () => {
     await vi.advanceTimersByTimeAsync(DEFAULTS.book.bybit.retrySec * 1000);
     expect(fetchSymbol).toHaveBeenCalledTimes(2);
     expect(ws.listeners.has(TOPIC)).toBe(true);
+    // and the retry really leads to a live book
+    ws.push(TOPIC, 10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(engine.status()).toBe("live");
+  });
+
+  it("asks again when a snapshot request hangs past the resync window", async () => {
+    // a request that never answers by itself: only its abort ends it
+    fetchSnapshot.mockImplementationOnce((_s, signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))));
+    engine.open("BTCUSDT");
+    await vi.advanceTimersByTimeAsync(0);
+    ws.push(TOPIC, 10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.status()).toBe("loading");
+    await vi.advanceTimersByTimeAsync(DEFAULTS.book.bybit.resyncSec * 1000 + 10);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(engine.status()).toBe("live");
+  });
+
+  it("drops the book as soon as the socket is lost instead of showing it frozen", async () => {
+    engine.open("BTCUSDT");
+    await vi.advanceTimersByTimeAsync(0);
+    ws.push(TOPIC, 10);
+    await vi.advanceTimersByTimeAsync(0);
+    ws.routeStatus = "reconnecting";
+    for (const fn of ws.status) fn("book", "reconnecting");
+    expect(engine.status()).toBe("resyncing");
+    expect(engine.frame(view).bins).toEqual([]);
+    // no snapshot requests while the socket is down
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("rebuilds itself within 2 s after a missed delta", async () => {
