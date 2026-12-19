@@ -27,7 +27,9 @@ export async function GET(request: Request) {
   const service = bybitOi();
   service.start(); // idempotent; normally running since instrumentation
   // The first request may come before the mapping is loaded; never hold the live point long for it
-  await Promise.race([service.mappingFor(query.data.symbol), new Promise((resolve) => setTimeout(resolve, MAPPING_WAIT_MS))]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([service.mappingFor(query.data.symbol), new Promise<void>((resolve) => { timer = setTimeout(() => resolve(), MAPPING_WAIT_MS); })]);
+  clearTimeout(timer);
   const bybit = service.live(query.data.symbol);
   return Response.json({ ...binance, oi: binance.oi + (bybit.state === "ok" ? bybit.oi : 0), bybit: bybit.state });
 }

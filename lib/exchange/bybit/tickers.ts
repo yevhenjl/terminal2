@@ -8,6 +8,8 @@ export interface BybitOi {
   oiValue: number;
   /** Exchange time of the message that last changed it, ms. */
   ts: number;
+  /** Local time of the last frame of the symbol, OI in it or not: shows the subscription is alive. */
+  seenAt: number;
 }
 
 const decimalString = z.string().transform(Number).pipe(z.number().finite());
@@ -31,23 +33,27 @@ const tickerFrame = z.object({
 export class BybitTickerStore {
   private readonly bySymbol = new Map<string, BybitOi>();
 
-  /** Returns the symbol whose OI changed, or null. */
-  apply(message: unknown): string | null {
+  /** Returns the symbol whose OI changed, or null. `now` is the local receive time. */
+  apply(message: unknown, now = Date.now()): string | null {
     const parsed = tickerFrame.safeParse(message);
     if (!parsed.success) return null;
     const { type, ts, data } = parsed.data;
     const known = this.bySymbol.get(data.symbol);
     if (type === "snapshot") {
       if (data.openInterest === undefined || data.openInterestValue === undefined) return null;
-      this.bySymbol.set(data.symbol, { oi: data.openInterest, oiValue: data.openInterestValue, ts });
+      this.bySymbol.set(data.symbol, { oi: data.openInterest, oiValue: data.openInterestValue, ts, seenAt: now });
       return data.symbol;
     }
     if (!known) return null;
-    if (data.openInterest === undefined && data.openInterestValue === undefined) return null;
+    if (data.openInterest === undefined && data.openInterestValue === undefined) {
+      known.seenAt = now; // a price-only delta still proves the subscription is alive
+      return null;
+    }
     this.bySymbol.set(data.symbol, {
       oi: data.openInterest ?? known.oi,
       oiValue: data.openInterestValue ?? known.oiValue,
       ts,
+      seenAt: now,
     });
     return data.symbol;
   }

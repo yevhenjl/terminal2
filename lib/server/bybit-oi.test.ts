@@ -47,7 +47,7 @@ const delta = (symbol: string, oi: string) =>
   ({ topic: `tickers.${symbol}`, type: "delta", ts: Date.now(), data: { symbol, openInterest: oi } });
 
 function setup(over: Partial<ConstructorParameters<typeof BybitOiService>[0]> = {}) {
-  const ws = new WsManager<string>({ baseUrl: "wss://stream.bybit.test", protocol: BYBIT_PROTOCOL, createSocket: bybit.createSocket, log: quiet });
+  const ws = new WsManager<string>({ baseUrl: "wss://stream.bybit.test", protocol: BYBIT_PROTOCOL, createSocket: bybit.createSocket, log: quiet, random: () => 0.5 });
   const service = new BybitOiService({
     ws, now: () => Date.now(), log: quiet,
     loadBinance: async () => [
@@ -71,7 +71,7 @@ test("subscribes `tickers` of every mapped symbol on the public linear endpoint,
   service.stop();
 });
 
-test("pings every 20 s whatever the traffic", async () => {
+test("pings every 15 s (Bybit asks for 20) whatever the traffic", async () => {
   const { service } = setup();
   service.start();
   await vi.advanceTimersByTimeAsync(50);
@@ -165,4 +165,58 @@ test("instruments are read page by page with the cursor", async () => {
     .mockResolvedValueOnce({ list: [{ symbol: "ETHUSDT", contractType: "LinearPerpetual", status: "Trading", baseCoin: "ETH", quoteCoin: "USDT" }], nextPageCursor: "" });
   expect((await loadBybitInstruments(fetch)).map((i) => i.symbol)).toEqual(["BTCUSDT", "ETHUSDT"]);
   expect(fetch.mock.calls[1][1]).toMatchObject({ cursor: "p2", category: "linear" });
+});
+
+test("a ticker that went quiet for a minute is unavailable, not a frozen value", async () => {
+  const { service } = setup();
+  service.start();
+  await vi.advanceTimersByTimeAsync(50);
+  bybit.push(snapshot("BTCUSDT", "50000"));
+  bybit.push(snapshot("SHIBUSDT", "1"));
+  await vi.advanceTimersByTimeAsync(30_000);
+  bybit.push({ topic: "tickers.BTCUSDT", type: "delta", ts: Date.now(), data: { symbol: "BTCUSDT", lastPrice: "1" } });
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(service.live("BTCUSDT")).toMatchObject({ state: "ok", oi: 50000 }); // price-only deltas keep it alive
+  expect(service.live("1000SHIBUSDT")).toEqual({ state: "unavailable" }); // nothing for 61 s
+  service.stop();
+});
+
+test("a rejected subscribe chunk is retried topic by topic, so one bad topic does not sink the rest", async () => {
+  const { service } = setup();
+  service.start();
+  await vi.advanceTimersByTimeAsync(50);
+  const [socket] = bybit.live;
+  const first = socket.sent.find((m) => m.op === "subscribe")!;
+  bybit.push({ success: false, ret_msg: "Invalid symbol :[tickers.SHIBUSDT]", conn_id: "c", req_id: first.req_id, op: "subscribe" });
+  await vi.advanceTimersByTimeAsync(10);
+  const singles = socket.sent.filter((m) => m.op === "subscribe" && (m.args as string[]).length === 1).map((m) => (m.args as string[])[0]);
+  expect(singles.sort()).toEqual(["tickers.BTCUSDT", "tickers.SHIBUSDT"]);
+  // the bad one rejected again: given up, no endless loop
+  const bad = socket.sent.find((m) => m.op === "subscribe" && (m.args as string[])[0] === "tickers.SHIBUSDT" && (m.args as string[]).length === 1)!;
+  bybit.push({ success: false, ret_msg: "Invalid symbol", conn_id: "c", req_id: bad.req_id, op: "subscribe" });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(socket.sent.filter((m) => m.op === "subscribe")).toHaveLength(3);
+  service.stop();
+});
+
+test("«ΔOI 15м» falls back to the minute before when the 15-minute sample was missed (an outage)", async () => {
+  const { service } = setup();
+  service.start(); // 10:00:30
+  await vi.advanceTimersByTimeAsync(50);
+  bybit.push(snapshot("BTCUSDT", "50000"));
+  await vi.advanceTimersByTimeAsync(5000); // minute 0 sampled at 10:00:35
+  bybit.refusing = true;
+  bybit.drop(); // Bybit gone for all of minute 1
+  await vi.advanceTimersByTimeAsync(95_000); // 10:02:10
+  bybit.refusing = false;
+  while (bybit.live.length === 0) await vi.advanceTimersByTimeAsync(1000);
+  expect(Date.now()).toBeLessThan(Date.UTC(2026, 11, 19, 10, 3)); // back before minute 3
+  bybit.push(snapshot("BTCUSDT", "52000"));
+  while (Date.now() < Date.UTC(2026, 11, 19, 10, 16, 10)) {
+    bybit.push(delta("BTCUSDT", "52000"));
+    await vi.advanceTimersByTimeAsync(10_000); // traffic inside the 20 s watchdog (the fake answers no ping)
+  }
+  // minute 16: minute 1 was never sampled, minute 0 stands in → 52000 / 50000
+  expect(service.change15mPct("BTCUSDT")).toBeCloseTo(4, 6);
+  service.stop();
 });

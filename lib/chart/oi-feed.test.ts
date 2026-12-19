@@ -265,3 +265,12 @@ test("sum: an older page without Bybit is retried later, not taken for the end o
   expect(feed.snapshot().exhausted).toBe(false);
   feed.stop();
 });
+
+test("sum: Bybit's history unavailable while its stream is fine shows no lone live point", async () => {
+  const fetchPage = vi.fn<OiFeedOptions["fetchHistory"]>(async () => ({ points: [], bybit: "unavailable" }));
+  const { feed } = makeFeed({ fetchPage, fetchLive: vi.fn(async (): Promise<OiLive> => ({ oi: 30, bybit: "ok" })) });
+  feed.start();
+  await flush();
+  expect(feed.snapshot()).toMatchObject({ bybit: "unavailable", bybitLive: "ok", points: [] });
+  feed.stop();
+});

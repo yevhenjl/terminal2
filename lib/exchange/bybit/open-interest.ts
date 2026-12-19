@@ -31,7 +31,8 @@ export function parseBybitOiPage(result: unknown): { rows: BybitOiRow[]; nextPag
  */
 export async function fetchBybitOiHistory(
   bybitSymbol: string, tf: TF, startTime: number, endTime: number,
-  fetch: typeof fetchBybit = fetchBybit,
+  fetch: (path: string, params: Record<string, string>) => Promise<unknown> =
+    (path, params) => fetchBybit(path, params, DEFAULTS.bybit.requestTimeoutMs),
 ): Promise<BybitOiRow[]> {
   const rows: BybitOiRow[] = [];
   const maxPages = Math.ceil(DEFAULTS.oi.pageSize / DEFAULTS.bybit.oiPageSize) + 1;

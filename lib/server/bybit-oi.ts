@@ -19,7 +19,9 @@ export const BYBIT_PROTOCOL: WsProtocol = {
   heartbeatSec: CFG.pingSec,
   reply: (message) => {
     if (typeof message !== "object" || message === null || !("op" in message) || !("success" in message)) return null;
-    return { rejected: (message as { success: unknown }).success !== true };
+    const { success, req_id: reqId } = message as { success: unknown; req_id?: unknown };
+    const id = typeof reqId === "string" && reqId !== "" ? Number(reqId) : NaN;
+    return { rejected: success !== true, ...(Number.isInteger(id) && { id }) };
   },
 };
 
@@ -75,7 +77,7 @@ export class BybitOiService {
   private readonly routeOf = new Map<string, string>();
   private readonly unsubscribers = new Map<string, () => void>();
   private topicsKey = "";
-  /** Per Binance symbol: minute → Bybit OI in Binance units, the first value seen in that minute. */
+  /** Per Binance symbol: minute → Bybit OI in Binance units, the first value seen in that minute (17 minutes kept). */
   private readonly samples = new Map<string, Map<number, number>>();
   private started = false;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -124,6 +126,8 @@ export class BybitOiService {
     const route = this.routeOf.get(m.bybitSymbol);
     const value = this.store.get(m.bybitSymbol);
     if (!route || !value || this.opts.ws.getStatus(route) !== "open") return { state: "unavailable" };
+    // A subscription that died quietly (rejected after a reconnect, contract settled) must not freeze the sum
+    if (Date.now() - value.seenAt > CFG.staleSec * 1000) return { state: "unavailable" };
     return { state: "ok", oi: value.oi * m.qtyMultiplier, ts: value.ts };
   }
 
@@ -136,7 +140,9 @@ export class BybitOiService {
     const now = this.live(symbol);
     if (now.state !== "ok") return null;
     const minute = Math.floor(this.opts.now() / MIN);
-    const before = this.samples.get(symbol)?.get(minute - CFG.oiChangeMin);
+    // the sample of 15 minutes ago, or of the minute before if that one was missed (a reconnect, a stalled loop)
+    const byMinute = this.samples.get(symbol);
+    const before = byMinute?.get(minute - CFG.oiChangeMin) ?? byMinute?.get(minute - CFG.oiChangeMin - 1);
     if (before === undefined || before <= 0) return null;
     return (now.oi / before - 1) * 100;
   }
@@ -154,8 +160,9 @@ export class BybitOiService {
       let byMinute = this.samples.get(symbol);
       if (!byMinute) this.samples.set(symbol, (byMinute = new Map()));
       if (!byMinute.has(minute)) byMinute.set(minute, live.oi);
-      for (const m of byMinute.keys()) if (m < minute - CFG.oiChangeMin) byMinute.delete(m);
+      for (const m of byMinute.keys()) if (m < minute - CFG.oiChangeMin - 1) byMinute.delete(m);
     }
+    for (const symbol of this.samples.keys()) if (!this.mappingValue.has(symbol)) this.samples.delete(symbol);
   }
 
   private loadMapping(): Promise<Map<string, BybitMapping> | null> {

@@ -87,6 +87,19 @@ test("no mapping (Bybit down) is unavailable; a symbol not on Bybit is Binance a
   expect(body.points).toHaveLength(2);
 });
 
+test("a mapping load that hangs (Bybit blackholed) answers unavailable after the short wait", async () => {
+  vi.useFakeTimers();
+  try {
+    service.mappingFor.mockReturnValue(new Promise(() => {}));
+    fetchMock.mockResolvedValue(Response.json(binanceRows));
+    const pending = GET(new Request("http://localhost/api/oi?symbol=BTCUSDT&tf=5m&source=sum"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await (await pending).json()).toEqual({ points: [], bybit: "unavailable" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a bad source is a 400", async () => {
   expect((await GET(new Request("http://localhost/api/oi?symbol=BTCUSDT&tf=5m&source=bybit"))).status).toBe(400);
   expect(fetchMock).not.toHaveBeenCalled();

@@ -182,11 +182,11 @@ export class OiFeed {
   }
 
   private publish(patch: Partial<Omit<OiSnapshot, "points">>): void {
+    const next = { ...this.current, ...patch };
     const byT = new Map<number, OIPoint>(this.live);
     for (const p of this.history) byT.set(p.t, p);
-    this.current = {
-      ...this.current, ...patch, points: [...byT.values()].sort((a, b) => a.t - b.t),
-    };
+    // Without Bybit's history the sum is «нет данных»: a lone live point would pass for a series
+    this.current = { ...next, points: next.bybit === "unavailable" ? [] : [...byT.values()].sort((a, b) => a.t - b.t) };
     for (const listener of [...this.listeners]) listener();
   }
 }

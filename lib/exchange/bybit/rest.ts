@@ -18,7 +18,9 @@ const envelope = z.object({ retCode: z.number(), retMsg: z.string().optional(), 
  * the OI pane and the mapping ask for, so there is no limiter. With FIXTURES=1 the answer comes from the
  * recording and the network is never touched.
  */
-export async function fetchBybit(path: string, params: Record<string, string>): Promise<unknown> {
+export async function fetchBybit(
+  path: string, params: Record<string, string>, timeoutMs: number = DEFAULTS.bybit.restTimeoutMs,
+): Promise<unknown> {
   let body: unknown;
   if (fixturesEnabled()) {
     const hit = fixtureRest(path, params);
@@ -29,7 +31,7 @@ export async function fetchBybit(path: string, params: Record<string, string>): 
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     let response: Response;
     try {
-      response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(DEFAULTS.bybit.restTimeoutMs) });
+      response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
     } catch (error) {
       throw new BybitError(`Bybit is unreachable: ${String(error)}`);
     }

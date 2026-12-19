@@ -54,7 +54,8 @@ export async function GET(request: Request) {
 
 /** Binance's page summed with Bybit's history of the same periods (PRD §8 «Сумма»). */
 async function withBybit(symbol: string, tf: TF, points: OIPoint[]): Promise<{ points: OIPoint[]; bybit: string }> {
-  const mapping = await bybitOi().mappingFor(symbol);
+  // Never hold the chart for a blackholed Bybit: no mapping within the wait reads as unavailable
+  const mapping = await withTimeout(bybitOi().mappingFor(symbol), DEFAULTS.bybit.requestTimeoutMs);
   if (mapping === undefined) return { points: [], bybit: "unavailable" };
   if (mapping === null) return { points, bybit: "absent" };
   if (points.length === 0) return { points, bybit: "ok" };
@@ -66,5 +67,16 @@ async function withBybit(symbol: string, tf: TF, points: OIPoint[]): Promise<{ p
   } catch (error) {
     console.warn("oi: Bybit history unavailable", { symbol, error: String(error) });
     return { points: [], bybit: "unavailable" };
+  }
+}
+
+/** The promise's value, or undefined once `ms` have passed. */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }

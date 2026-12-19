@@ -19,8 +19,8 @@ export interface WsProtocol {
    * probe goes out on this fixed period instead of after `ws.idleProbeSec` of silence.
    */
   heartbeatSec?: number;
-  /** Null for data; otherwise the message answers one of our commands, rejected or not. */
-  reply(message: unknown): { rejected: boolean } | null;
+  /** Null for data; otherwise the message answers one of our commands, rejected or not, with its id when it carries one. */
+  reply(message: unknown): { rejected: boolean; id?: number } | null;
 }
 
 /** Binance USDⓈ-M: `/<route>/ws`, `{ method, params, id }`, replies `{ result | error, id }`. */
@@ -32,7 +32,8 @@ export const BINANCE_PROTOCOL: WsProtocol = {
   reply: (message) => {
     if (typeof message !== "object" || message === null || !("id" in message)) return null;
     if (!("result" in message || "error" in message)) return null;
-    return { rejected: "error" in message };
+    const { id } = message as { id: unknown };
+    return { rejected: "error" in message, ...(typeof id === "number" && { id }) };
   },
 };
 
@@ -92,6 +93,8 @@ interface Route<R extends string> {
   listeners: Set<WsListener>;
   /** Streams the current socket has been told to subscribe to. */
   onServer: Set<string>;
+  /** Subscribe commands awaiting their reply: id → streams. */
+  pending: Map<number, string[]>;
   attempt: number;
   /** Set by a lost connection, cleared by the next data message; makes the next open count as a reconnect. */
   failedSinceData: boolean;
@@ -187,7 +190,7 @@ export class WsManager<R extends string = WsRoute> {
     let r = this.routes.get(route);
     if (!r) {
       r = {
-        route, status: "idle", socket: null, streams: new Map(), listeners: new Set(), onServer: new Set(),
+        route, status: "idle", socket: null, streams: new Map(), listeners: new Set(), onServer: new Set(), pending: new Map(),
         attempt: 0, failedSinceData: false, connectedBefore: false, lastMessageAt: null, queue: [], sentAt: [], nextId: 1,
         reconnectTimer: null, syncTimer: null, sendTimer: null, watchdogTimer: null, probeTimer: null, heartbeatTimer: null, plannedTimer: null,
       };
@@ -258,7 +261,12 @@ export class WsManager<R extends string = WsRoute> {
     }
     const reply = this.protocol.reply(message);
     if (reply) {
-      if (reply.rejected) this.log.warn("ws: command rejected", { route: r.route, reply: message });
+      const streams = reply.id === undefined ? undefined : r.pending.get(reply.id);
+      if (reply.id !== undefined) r.pending.delete(reply.id);
+      if (reply.rejected) {
+        this.log.warn("ws: command rejected", { route: r.route, reply: message });
+        if (streams) this.retrySeparately(r, streams);
+      }
       return;
     }
     // Only data proves the connection is healthy; a bare reply can precede an immediate drop
@@ -297,6 +305,7 @@ export class WsManager<R extends string = WsRoute> {
     const socket = r.socket;
     r.socket = null;
     r.onServer = new Set();
+    r.pending = new Map();
     r.queue = [];
     r.sentAt = [];
     for (const key of ["sendTimer", "watchdogTimer", "probeTimer", "heartbeatTimer", "plannedTimer"] as const) {
@@ -335,16 +344,36 @@ export class WsManager<R extends string = WsRoute> {
     const chunk = this.protocol.subscribeChunk;
     for (const [op, list] of [["subscribe", add], ["unsubscribe", remove]] as const) {
       for (let i = 0; i < list.length; i += chunk) {
-        this.send(r, (id) => this.protocol.command(op, list.slice(i, i + chunk), id));
+        const streams = list.slice(i, i + chunk);
+        const id = this.send(r, (id) => this.protocol.command(op, streams, id));
+        if (op === "subscribe") r.pending.set(id, streams);
       }
     }
     r.onServer = new Set(r.streams.keys());
   }
 
+  /**
+   * A rejected SUBSCRIBE: one bad stream (a symbol delisted since the list was read) can sink the whole chunk,
+   * so its streams are sent again one by one. A single stream that is rejected again is given up until the next
+   * connection; it no longer counts as subscribed.
+   */
+  private retrySeparately(r: Route<R>, streams: string[]): void {
+    for (const s of streams) r.onServer.delete(s);
+    if (streams.length === 1) return;
+    for (const s of streams) {
+      if (!r.streams.has(s)) continue;
+      const id = this.send(r, (id) => this.protocol.command("subscribe", [s], id));
+      r.pending.set(id, [s]);
+      r.onServer.add(s);
+    }
+  }
+
   /** Queues one command; at most `ws.maxMessagesPerSec` leave in any second (Binance drops the connection above that). */
-  private send(r: Route<R>, message: (id: number) => string): void {
-    r.queue.push(message(r.nextId++));
+  private send(r: Route<R>, message: (id: number) => string): number {
+    const id = r.nextId++;
+    r.queue.push(message(id));
     this.drain(r);
+    return id;
   }
 
   private drain(r: Route<R>): void {
