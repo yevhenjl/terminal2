@@ -105,3 +105,25 @@ test("the panel that was open when the page was left opens again; closing it for
   fireEvent.keyDown(window, { key: "Escape" });
   expect(localStorage.getItem("scalp.view.lastPanel")).toBeNull();
 });
+
+test("`R` (or К on the Russian layout) opens «Рекомендуемые», `R` again closes it; not while typing", async () => {
+  render(<Home />);
+  await screen.findByTestId("candle-chart");
+  fireEvent.keyDown(window, { key: "к", code: "KeyR" });
+  expect(screen.getByTestId("recommended-panel")).toBeDefined();
+  expect(screen.getByTestId("recommended-button").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(window, { key: "r", code: "KeyR" });
+  expect(screen.queryByTestId("recommended-panel")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+  fireEvent.keyDown(screen.getByLabelText("Риск на сделку, USDT"), { key: "r", code: "KeyR" });
+  expect(screen.queryByTestId("recommended-panel")).toBeNull();
+});
+
+test("the gear sets the Impulse mode to «Волатильность» on the server", async () => {
+  render(<Home />);
+  await screen.findByTestId("candle-chart");
+  fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+  fireEvent.change(screen.getByLabelText("Импульс ≥5%/5m: считать"), { target: { value: "volatility" } });
+  await waitFor(() => expect(puts).toContainEqual({ impulseMode: "volatility" }));
+});

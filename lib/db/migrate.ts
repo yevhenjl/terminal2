@@ -17,6 +17,27 @@ export const MIGRATIONS: readonly Migration[] = [
       updated_at INTEGER NOT NULL
     )`,
   },
+  {
+    id: 2,
+    // The Signal journal (PRD §10.4, T14): one row per Signal raised and per state change of it, so the
+    // quality of signals can be checked and parameters tuned later. `state` is the Signal's state after
+    // the event (Impulse: active / tail / expired; Breakout: preparing / breaking / confirmed / failed);
+    // `payload` is the Signal's row as JSON at that moment.
+    sql: `CREATE TABLE signals (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      signal_id TEXT NOT NULL,
+      ts        INTEGER NOT NULL,
+      symbol    TEXT NOT NULL,
+      kind      TEXT NOT NULL,
+      side      TEXT NOT NULL,
+      event     TEXT NOT NULL,
+      state     TEXT NOT NULL,
+      payload   TEXT NOT NULL
+    );
+    CREATE INDEX signals_ts ON signals (ts);
+    CREATE INDEX signals_symbol_ts ON signals (symbol, ts);
+    CREATE INDEX signals_signal_id ON signals (signal_id)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

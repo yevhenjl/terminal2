@@ -49,6 +49,11 @@ export function SettingsPanel({ settings, saveError, onChange, onClose }: Settin
         options={[["auto", "Авто"], ["momentum", "Импульс"], ["meanReversion", "Возврат к среднему"]]}
         onChange={(directionMode) => onChange({ directionMode })}
       />
+      <SelectField
+        label="Импульс ≥5%/5m: считать" value={settings.impulseMode}
+        options={[["move", "Движение от экстремума"], ["volatility", "Волатильность (размах)"]]}
+        onChange={(impulseMode) => onChange({ impulseMode })}
+      />
 
       {saveError && (
         <p role="alert" className="text-xs text-red-500">Не сохранено: {saveError}</p>

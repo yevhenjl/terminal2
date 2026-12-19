@@ -41,6 +41,8 @@ interface AssetRowProps {
   precision: number | undefined;
   active: boolean;
   favorite: boolean;
+  /** The symbol's mark in «Рекомендуемые» (⚡ Impulse), or undefined. */
+  badge: string | undefined;
   /** Rows of the «Избранное» tab can be dragged to reorder the list. */
   draggable: boolean;
   /** Where the dragged favorite would land relative to this row, or null. */
@@ -56,7 +58,7 @@ interface AssetRowProps {
 
 // Memoised: the list re-renders every second, but only rows whose data changed get a new `row` object
 const AssetRow = memo(function AssetRow({
-  row, precision, active, favorite, draggable, dropMark, top, onSelect, onToggleFavorite, onDragStart, onDragOver, onDrop, onDragEnd,
+  row, precision, active, favorite, badge, draggable, dropMark, top, onSelect, onToggleFavorite, onDragStart, onDragOver, onDrop, onDragEnd,
 }: AssetRowProps) {
   // Highlight the price cell for 300 ms when the price moves: a new key restarts the CSS animation,
   // so no timers are needed (state is adjusted during render, React's pattern for "derived from a change")
@@ -100,6 +102,11 @@ const AssetRow = memo(function AssetRow({
           {favorite ? "★" : "☆"}
         </button>
         <span className="truncate font-medium">{tickerOf(row.symbol)}</span>
+        {badge && (
+          <span className="shrink-0 text-[10px] leading-none text-yellow-400" data-testid="asset-badge" title="Есть в «Рекомендуемых»">
+            {badge}
+          </span>
+        )}
       </span>
       <span
         key={seen.n}
@@ -122,10 +129,14 @@ export interface AssetListProps {
   /** Ordered favorites from the server settings (PRD §9). */
   favorites: readonly string[];
   onFavoritesChange: (favorites: string[]) => void;
+  /** Marks of symbols that are in «Рекомендуемые» (PRD §9: ▲ long, ▼ short, ⚡ Impulse). */
+  badges?: ReadonlyMap<string, string>;
 }
 
+const NO_BADGES: ReadonlyMap<string, string> = new Map();
+
 /** Right column (PRD §9): live, virtualised list with search, sorting, a liquidity filter and favorites. */
-export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange }: AssetListProps) {
+export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange, badges = NO_BADGES }: AssetListProps) {
   const { rows, connected, precision, loadError } = useAssetFeed();
   const [tab, setTab] = useState<AssetTab>(readAssetTab); // view state: the tab the trader left on
   const [query, setQuery] = useState("");
@@ -368,7 +379,7 @@ export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange
             return row ? (
               <AssetRow
                 key={row.symbol} row={row} precision={precision[row.symbol]} active={row.symbol === activeSymbol}
-                favorite={favoriteSet.has(row.symbol)} draggable={tab === "favorites"}
+                favorite={favoriteSet.has(row.symbol)} badge={badges.get(row.symbol)} draggable={tab === "favorites"}
                 dropMark={drag && drag.over === row.symbol ? drag.mark : null} top={item.start}
                 onSelect={onSelect} onToggleFavorite={toggle} onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onDragEnd={onDragEnd}
               />

@@ -1,10 +1,11 @@
 import { DEFAULTS } from "@/config/defaults";
-import type { TickersEvent } from "@/lib/screener/events";
+import type { EngineEvent } from "@/lib/screener/engine";
+import type { SnapshotEvent } from "@/lib/screener/events";
 
 /** What the stream needs from the screener engine. */
 export interface StreamSource {
-  snapshot(): TickersEvent;
-  onTickers(listener: (event: TickersEvent) => void): () => void;
+  snapshot(): SnapshotEvent;
+  onEvent(listener: (event: EngineEvent) => void): () => void;
 }
 
 export interface StreamOptions {
@@ -27,7 +28,7 @@ export const SSE_PING = ": ping\n\n";
 
 /**
  * The `/api/stream` response (PRD §3, §10.5): `snapshot` on connect, `tickers` once a second from
- * the engine, and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
+ * the engine, `diff` (Signal rows that changed) and `signal` (a new Signal) when there are any, and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
  * carries the engine's `ts`, exchange time corrected by the measured clock offset.
  */
 export function createStreamResponse({ engine, signal }: StreamOptions): Response {
@@ -44,7 +45,7 @@ export function createStreamResponse({ engine, signal }: StreamOptions): Respons
           cleanup(); // the stream was closed under us
         }
       };
-      const unsubscribe = engine.onTickers((event) => write(sseEvent("tickers", event)));
+      const unsubscribe = engine.onEvent((event) => write(sseEvent(event.type, event.data)));
       const heartbeat = setInterval(() => write(SSE_PING), DEFAULTS.stream.heartbeatSec * 1000);
       let closed = false;
       cleanup = () => {

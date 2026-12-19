@@ -33,6 +33,7 @@ export const settingsSchema = {
   rpi: z.boolean(),
   directionMode: z.enum(["momentum", "meanReversion", "auto"]),
   reversalPlan: z.boolean(),
+  impulseMode: z.enum(["move", "volatility"]),
 } satisfies { [K in keyof Settings]: z.ZodType<Settings[K]> };
 
 /** App. B defaults of the whole `Settings` object; user overrides are layered on top by `SettingsStore`. */
@@ -54,6 +55,7 @@ export function defaultSettings(): Settings {
     rpi: false,
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: false,
+    impulseMode: DEFAULTS.screener.impulse.mode,
   };
 }
 

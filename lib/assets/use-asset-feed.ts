@@ -1,17 +1,15 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { tickersEvent } from "@/lib/screener/events";
+import { useServerStream } from "@/lib/stream/use-server-stream";
 import { fetchAssetList } from "./api-client";
-import { AssetStore } from "./asset-store";
 
 /**
  * Rows of the asset list: start-up numbers from `/api/symbols`, then the server's `snapshot` and
- * `tickers` events over SSE (PRD §3, §10.5). EventSource reconnects on its own; each reconnect
- * brings a fresh snapshot.
+ * `tickers` events from the page's shared `/api/stream` connection (PRD §3, §10.5).
  */
 export function useAssetFeed() {
-  const [store] = useState(() => new AssetStore());
+  const { assets: store } = useServerStream();
   const [precision, setPrecision] = useState<Record<string, number>>({});
   const [loadError, setLoadError] = useState(false);
 
@@ -28,25 +26,6 @@ export function useAssetFeed() {
         setLoadError(true);
       });
     return () => controller.abort();
-  }, [store]);
-
-  useEffect(() => {
-    const source = new EventSource("/api/stream");
-    const handle = (apply: (event: ReturnType<typeof tickersEvent.parse>) => void) => (message: MessageEvent) => {
-      try {
-        apply(tickersEvent.parse(JSON.parse(String(message.data))));
-      } catch (error) {
-        console.warn("stream: invalid event skipped:", error);
-      }
-    };
-    source.addEventListener("snapshot", handle((e) => store.applySnapshot(e)));
-    source.addEventListener("tickers", handle((e) => store.applyTickers(e)));
-    source.onopen = () => store.setConnected(true);
-    source.onerror = () => store.setConnected(false);
-    return () => {
-      source.close();
-      store.setConnected(false);
-    };
   }, [store]);
 
   const rows = useSyncExternalStore(store.subscribe, store.getRows, store.getRows);

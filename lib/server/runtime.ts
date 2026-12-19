@@ -4,10 +4,15 @@ import { createServerSocket } from "@/lib/fixtures/server-socket";
 import { fixturesEnabled } from "@/lib/fixtures/server";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
+import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
+import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
+import type { ImpulseMode } from "@/lib/screener/impulse";
+import { SignalJournal } from "@/lib/signals/journal";
 import { WsManager } from "@/lib/ws/ws-manager";
 import type { WsHealth } from "./health";
 import { getSymbols, getTickers24h } from "./market-data";
+import { settingsDb, settingsStore } from "./settings-store";
 
 const timeResponse = z.object({ serverTime: z.number() });
 
@@ -75,9 +80,34 @@ export function screenerEngine(): ScreenerEngine {
         if (!result.ok) throw new Error(`ticker/24hr answered ${result.error.status}`);
         return result.value;
       },
+      loadColdStart: async (symbol) => {
+        const { interval, limit } = DEFAULTS.screener.impulse.coldStart;
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval, limit: String(limit) }, { weight: klinesWeight(limit) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
+      journal: (() => {
+        let journal: SignalJournal | null = null;
+        return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
+      })(),
+      impulseMode: cachedImpulseMode(),
     });
   }
   return rt.screener;
+}
+
+// Settings are read from SQLite; once every few seconds is plenty for a mode the trader rarely changes
+const SETTINGS_READ_MS = 5000;
+
+function cachedImpulseMode(): () => ImpulseMode {
+  let cached: { at: number; mode: ImpulseMode } | null = null;
+  return () => {
+    const now = Date.now();
+    if (!cached || now - cached.at >= SETTINGS_READ_MS) cached = { at: now, mode: settingsStore().get().impulseMode };
+    return cached.mode;
+  };
 }
 
 /** Starts the screener engine (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */

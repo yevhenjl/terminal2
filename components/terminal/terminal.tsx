@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
 import { StaleFrame } from "@/components/chart/stale-frame";
+import { RecommendedButton } from "@/components/recommended/recommended-button";
+import { RecommendedPanel } from "@/components/recommended/recommended-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
@@ -13,8 +15,10 @@ import { isStale } from "@/lib/chart/stale";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
+import { activeCount } from "@/lib/signals/signal-store";
+import { useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Settings, TF } from "@/lib/types";
-import { readLastPanel, writeLastPanel } from "@/lib/view-state";
+import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
 // is drawn only once they are known, so the chart never opens on the defaults and then jumps.
@@ -63,8 +67,17 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     setLastCandle(null);
   };
   const [panel, setPanel] = useState(readLastPanel); // view state: the panel that was open when the page was left
-  const openPanel = useCallback(() => { setPanel("settings"); writeLastPanel("settings"); }, []);
-  const closePanel = useCallback(() => { setPanel(null); writeLastPanel(null); }, []);
+  const showPanel = useCallback((next: PanelId | null) => { setPanel(next); writeLastPanel(next); }, []);
+  const openPanel = useCallback(() => showPanel("settings"), [showPanel]);
+  const closePanel = useCallback(() => showPanel(null), [showPanel]);
+  // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
+  const toggleRecommended = useCallback(() => setPanel((current) => {
+    const next = current === "recommended" ? null : "recommended";
+    writeLastPanel(next);
+    return next;
+  }), []);
+  const { impulses, pulse } = useSignals();
+  const badges = useMemo(() => new Map(impulses.map((r) => [r.symbol, "⚡"])), [impulses]);
   const ticker = useLiveTicker(symbol);
   const health = useHealth();
   const browserClock = useBrowserClock();
@@ -91,6 +104,17 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setTf]);
 
+  // `R` opens and closes «Рекомендуемые» (PRD §4); by key position, so К on the Russian layout works too
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyR" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleRecommended();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleRecommended]);
+
   const clockOffset = browserClock?.warning ? browserClock.offsetMs : health?.clock.warning ? health.clock.offsetMs : null;
 
   return (
@@ -112,13 +136,17 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} />}
+          {panel === "recommended" && <RecommendedPanel impulses={impulses} activeSymbol={symbol} onSelect={openSymbol} onClose={closePanel} />}
         </main>
         <aside
-          className="w-80 shrink-0 border-l border-border"
+          className="flex w-80 shrink-0 flex-col border-l border-border"
           data-testid="right-column"
           aria-label="Активы"
         >
-          <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} />
+          <div className="min-h-0 flex-1">
+            <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} badges={badges} />
+          </div>
+          <RecommendedButton count={activeCount(impulses)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
         </aside>
       </div>
     </div>

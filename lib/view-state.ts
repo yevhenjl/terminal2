@@ -1,8 +1,8 @@
 // View-only state (PRD §3): what the screen looked like, not what the trader configured.
 // Settings that the server needs live in the server `settings` table instead.
 
-export type PanelId = "settings";
-const PANELS: readonly PanelId[] = ["settings"];
+export type PanelId = "settings" | "recommended";
+const PANELS: readonly PanelId[] = ["settings", "recommended"];
 const LAST_PANEL = "scalp.view.lastPanel";
 
 /** The panel that was open when the trader last left, or null. */
