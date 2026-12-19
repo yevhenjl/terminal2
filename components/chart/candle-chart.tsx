@@ -14,6 +14,7 @@ import {
 import { toBar } from "@/lib/chart/bars";
 import { fetchKlines, fetchOiHistory, fetchOiLive, fetchTickSize } from "@/lib/chart/api-client";
 import { CandleFeed, type FeedStatus } from "@/lib/chart/candle-feed";
+import { AggDeltaCheck, type DeltaCheck } from "@/lib/chart/agg-delta";
 import { ChartPanes } from "@/lib/chart/chart-panes";
 import { tfMs } from "@/lib/chart/countdown";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
@@ -23,13 +24,14 @@ import type { OiUnit } from "@/lib/chart/oi-series";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
 import { SeriesCache } from "@/lib/chart/series-cache";
-import type { VolumeUnit } from "@/lib/chart/volume-series";
+import type { VolumeMode, VolumeUnit } from "@/lib/chart/volume-series";
+import type { CvdAnchor } from "@/lib/indicators/delta";
 import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
-import { defaultLogicalRange } from "@/lib/chart/viewport";
+import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import type { Candle, Side, TF } from "@/lib/types";
+import type { Candle, Settings, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
@@ -48,9 +50,13 @@ export interface CandleChartProps {
   onData?: (at: number) => void;
   /** A Breakout level to draw dashed (PRD §10.4), or null. */
   levelLine?: { price: number; side: Side } | null;
+  /** Where the CVD mode of the volume pane starts (PRD §8, setting `cvdAnchor`). */
+  cvdAnchor?: Settings["cvdAnchor"];
 }
 
-export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null }: CandleChartProps) {
+export function CandleChart({
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible",
+}: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -61,10 +67,18 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   // The candles the chart shows now; the volume and OI panes are drawn from them
   const shownRef = useRef<Candle[]>([]);
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
+  const [volumeMode, setVolumeMode] = useState<VolumeMode>("volume");
+  // Tagged with the symbol and timeframe they belong to, so a switch never shows the previous one's
+  const [deltaCheck, setDeltaCheck] = useState<{ key: string; check: DeltaCheck | null }>({ key: "", check: null });
   const [oiUnit, setOiUnit] = useState<OiUnit>("usdt");
   // «Сумма Binance + Bybit» by default: one exchange's OI is incomplete (PRD §8)
   const [oiSource, setOiSource] = useState<OiSource>("sum");
-  const [volumeReadout, setVolumeReadout] = useState<{ value: number | null; sma: number | null }>({ value: null, sma: null });
+  // Tagged with the mode it was drawn in: right after a switch the legend shows «—», not the other mode's number
+  const [volumeReadout, setVolumeReadout] = useState<{ mode: VolumeMode; value: number | null; sma: number | null }>(
+    { mode: "volume", value: null, sma: null },
+  );
+  // aggTrade sums per candle of the shown symbol and timeframe: the cross-check of the delta (PRD §8)
+  const aggCheckRef = useRef<{ key: string; check: AggDeltaCheck } | null>(null);
   // Top edges of the panes in px (comma separated), measured so the legends follow dragged separators
   const [tops, setTops] = useState("0,0,0");
   const drawVolumeRef = useRef<(full: boolean) => void>(() => {});
@@ -128,36 +142,73 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
     };
   }, []);
 
-  // Volume pane: bars, SMA20 and the projection of the forming candle (PRD §8)
+  useEffect(() => {
+    const entry = { key: `${symbol}|${tf}`, check: new AggDeltaCheck(tfMs(tf)) };
+    aggCheckRef.current = entry;
+    const off = ticker.subscribeTrades((trade) => entry.check.addTrade(trade));
+    return () => {
+      off();
+      if (aggCheckRef.current === entry) aggCheckRef.current = null;
+    };
+  }, [ticker, symbol, tf]);
+
+  // Volume pane: bars, SMA20 and the projection of the forming candle, or delta, or CVD (PRD §8)
   useEffect(() => {
     const panes = panesRef.current;
+    const chart = chartRef.current;
     const container = containerRef.current;
-    if (!panes || !container) return;
+    if (!panes || !chart || !container) return;
+    const timeScale = chart.timeScale();
+    // i₀ of the CVD drawn now; a scroll that moves the first visible candle redraws the line from it
+    let cvdFrom = -1;
+    const anchorNow = (): CvdAnchor => {
+      if (cvdAnchor === "utcDay") return "utcDay";
+      return { from: firstVisibleIndex(timeScale.getVisibleLogicalRange(), shownRef.current.length) };
+    };
     const draw = (full: boolean) => {
       const candles = shownRef.current;
-      panes.setVolume(candles, { unit: volumeUnit, tfMs: tfMs(tf), nowMs: Date.now() + clockOffsetRef.current, full });
+      const anchor = anchorNow();
+      const from = anchor === "utcDay" ? -1 : anchor.from;
+      const redraw = full || (volumeMode === "cvd" && from !== cvdFrom);
+      cvdFrom = from;
+      panes.setVolume(candles, {
+        unit: volumeUnit, tfMs: tfMs(tf), nowMs: Date.now() + clockOffsetRef.current, full: redraw, mode: volumeMode, cvdAnchor: anchor,
+      });
+      aggCheckRef.current?.check.addCandles(candles.slice(-3));
+      container.dataset.lastT = String(candles.at(-1)?.t ?? "");
       container.dataset.volumeBars = String(candles.length);
       container.dataset.volumeUnit = volumeUnit;
+      container.dataset.volumeMode = volumeMode;
+      container.dataset.cvdFrom = volumeMode === "cvd" && from >= 0 ? String(from) : "";
       container.dataset.volumeLast = String(panes.volumeReadout()?.value ?? "");
     };
     drawVolumeRef.current = draw;
     // After a timeframe change the shown candles are still the old ones until the feed delivers: it draws then
     if (container.dataset.key?.endsWith(`|${tf}`)) draw(true);
+    const onRange = () => {
+      if (volumeMode === "cvd" && cvdAnchor === "firstVisible") draw(false);
+    };
+    timeScale.subscribeVisibleLogicalRangeChange(onRange);
     // The projection grows with the clock even when no trade comes; legends and pane geometry follow here too
     const timer = setInterval(() => {
       draw(false);
       const readout = panes.volumeReadout();
+      const next = { mode: readout?.mode ?? volumeMode, value: readout?.value ?? null, sma: readout?.sma ?? null };
       setVolumeReadout((prev) =>
-        prev.value === (readout?.value ?? null) && prev.sma === (readout?.sma ?? null)
-          ? prev : { value: readout?.value ?? null, sma: readout?.sma ?? null });
+        prev.mode === next.mode && prev.value === next.value && prev.sma === next.sma ? prev : next);
+      const checker = aggCheckRef.current;
+      const check = checker?.check.lastCheck() ?? null;
+      setDeltaCheck((prev) => (prev.key === checker?.key && prev.check === check ? prev : { key: checker?.key ?? "", check }));
+      container.dataset.deltaCheck = check ? `${check.ok ? "ok" : "mismatch"}:${check.diffPct.toFixed(3)}` : "";
       setTops(panes.tops(container).map(Math.round).join(","));
       container.dataset.paneHeights = panes.heights().map(Math.round).join(",");
     }, PANES_TICK_MS);
     return () => {
       clearInterval(timer);
+      timeScale.unsubscribeVisibleLogicalRangeChange(onRange);
       drawVolumeRef.current = () => {};
     };
-  }, [tf, volumeUnit]);
+  }, [tf, volumeUnit, volumeMode, cvdAnchor]);
 
   // OI pane: points of the feed laid on the candles; scrolling to the left edge of the loaded OI loads older ones
   useEffect(() => {
@@ -363,7 +414,12 @@ export function CandleChart({ symbol, tf, ticker, clockOffsetMs = 0, onStatus, o
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
-      <VolumeLegend top={volumeTop} unit={volumeUnit} onUnitChange={setVolumeUnit} value={volumeReadout.value} sma={volumeReadout.sma} />
+      <VolumeLegend
+        top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
+        value={volumeReadout.mode === volumeMode ? volumeReadout.value : null}
+        sma={volumeReadout.mode === volumeMode ? volumeReadout.sma : null}
+        cvdAnchor={cvdAnchor} check={deltaCheck.key === `${symbol}|${tf}` ? deltaCheck.check : null}
+      />
       <OiLegend
         top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
         candleMs={tfMs(tf)} stepMs={oiStepMs}

@@ -517,7 +517,7 @@ P_{bull}(k) = Low + R \cdot k, \qquad P_{bear}(k) = High - R \cdot k, \qquad k \
 ```
 
 - Дельта — гистограмма вокруг нуля (зелёная вверх — перевес агрессивных покупок). Для закрытых свечей — из kline (поля 7 и 10), для формирующейся — из полей `q` и `Q` потока kline; поток `@aggTrade` СЛЕДУЕТ использовать для сверки и посекундной дельты в подсказках.
-- CVD — линия, начинающаяся с нуля на первой видимой свече (i₀) или в 00:00 UTC (настройка). Расхождение цены и CVD — основа подсказки H15.
+- CVD — линия, начинающаяся с нуля на первой видимой свече (i₀) или в 00:00 UTC (настройка `cvdAnchor`, по умолчанию первая видимая свеча; при 00:00 UTC сумма начинается заново с первой свечи каждых суток). Расхождение цены и CVD — основа подсказки H15.
 
 ### Ликвидации
 
@@ -1206,7 +1206,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; bookSource: BookSource; rpi: boolean;
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
-  impulseMode: 'move' | 'volatility'; } // 10.2: «Волатильность» = 'volatility'
+  impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
+  cvdAnchor: 'firstVisible' | 'utcDay'; } // 8: начало CVD — первая видимая свеча или 00:00 UTC
 ```
 
 ## Приложение B. Значения по умолчанию (`config/defaults.ts`)
@@ -1217,6 +1218,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | --- | --- | --- |
 | chart.defaultTf | 5m | 4 |
 | chart.historyBars | 1000 | 5 |
+| chart.cvdAnchor | firstVisible (первая видимая свеча; иначе utcDay — 00:00 UTC) | 8 |
+| chart.deltaCheckTolerancePct | 0.5 (% объёма свечи: допустимое расхождение дельты kline и суммы aggTrade) | 8 |
 | book.snapshotLimit | 1000 (Binance REST) и 10 000 (Bybit orderbook.full) | 6 |
 | book.rangePct | ±3% от цены | 6 |
 | book.wall.zRobust | 4 | 6 |

@@ -45,6 +45,10 @@ export const DEFAULTS = {
     olderPageBars: 500,
     // Relative heights of the candle, volume and OI panes; the separators can be dragged (PRD §8)
     panes: { stretch: [6, 2, 2] as readonly number[] },
+    // Volume pane «Дельта» / «CVD» (PRD §8): where CVD starts by default, and how far the kline delta of a closed
+    // candle may be from the sum of its aggTrades, in % of its quote volume, and still count as a match
+    cvdAnchor: "firstVisible" as Settings["cvdAnchor"],
+    deltaCheckTolerancePct: 0.5,
   },
 
   // Open Interest pane (PRD §8)

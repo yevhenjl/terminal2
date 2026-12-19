@@ -23,8 +23,8 @@ function fakeChart() {
     },
     panes: () => [{ setStretchFactor: () => {} }, { setStretchFactor: () => {} }, { setStretchFactor: () => {} }],
   } as unknown as IChartApi;
-  // addSeries order in ChartPanes: projection, bars, sma, oi
-  return { chart, projection: () => series[0], bars: () => series[1] };
+  // addSeries order in ChartPanes: projection, bars, sma, oi, delta, cvd
+  return { chart, series, projection: () => series[0], bars: () => series[1] };
 }
 
 const candle = (t: number, over: Partial<Candle> = {}): Candle => ({
@@ -70,5 +70,30 @@ test("the legend readout is the newest bar of what was drawn", () => {
   const panes = new ChartPanes(chart);
   expect(panes.volumeReadout()).toBeNull();
   panes.setVolume([candle(0, { qv: 7, v: 3 })], { unit: "coins", tfMs: 300_000, nowMs: 400_000, full: true });
-  expect(panes.volumeReadout()).toEqual({ value: 3, sma: null });
+  expect(panes.volumeReadout()).toEqual({ mode: "volume", value: 3, sma: null });
+});
+
+test("delta and CVD modes: each draws its own series and clears the others", () => {
+  const { chart, series } = fakeChart();
+  const panes = new ChartPanes(chart);
+  const [projection, bars, sma, , delta, cvd] = [0, 1, 2, 3, 4, 5].map((i) => () => series[i]);
+  // Δ = 2·takerBuyQv − qv: +200, −400
+  const candles = [candle(0, { takerBuyQv: 600 }), candle(300_000, { takerBuyQv: 300, closed: false })];
+  const opts = { unit: "usdt" as const, tfMs: 300_000, nowMs: 400_000, full: true };
+  panes.setVolume(candles, opts);
+  expect(bars().newest).toBe(300);
+
+  panes.setVolume(candles, { ...opts, full: false, mode: "delta" });
+  expect(delta().calls.at(-1)).toMatchObject({ op: "setData", data: [{ time: 0, value: 200 }, { time: 300, value: -400 }] });
+  for (const s of [bars(), sma(), projection()]) expect(s.calls.at(-1)).toEqual({ op: "setData", data: [] });
+  expect(panes.volumeReadout()).toEqual({ mode: "delta", value: -400, sma: null });
+
+  panes.setVolume(candles, { ...opts, full: false, mode: "cvd", cvdAnchor: { from: 0 } });
+  expect(delta().calls.at(-1)).toEqual({ op: "setData", data: [] });
+  expect(cvd().calls.at(-1)).toMatchObject({ op: "setData", data: [{ time: 0, value: 200 }, { time: 300, value: -200 }] });
+  expect(panes.volumeReadout()).toEqual({ mode: "cvd", value: -200, sma: null });
+
+  // a live update of the forming candle only moves the newest point
+  panes.setVolume([candles[0], { ...candles[1], takerBuyQv: 500 }], { ...opts, full: false, mode: "cvd", cvdAnchor: { from: 0 } });
+  expect(cvd().calls.at(-1)).toEqual({ op: "update", data: { time: 300, value: 200 } });
 });

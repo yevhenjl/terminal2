@@ -1,21 +1,38 @@
 import {
   HistogramSeries, LineSeries, LineType,
-  type IChartApi, type ISeriesApi,
+  type IChartApi, type ISeriesApi, type LineData, type UTCTimestamp, type WhitespaceData,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
 import type { Candle, OIPoint } from "@/lib/types";
 import { buildOiSeries, formatCompact, type OiUnit } from "./oi-series";
-import { buildVolumeView, type VolumeUnit } from "./volume-series";
+import type { CvdAnchor } from "@/lib/indicators/delta";
+import {
+  buildCvdLine, buildDeltaBars, buildVolumeView, type VolumeBar, type VolumeMode, type VolumeUnit,
+} from "./volume-series";
 
 const compactFormat = { type: "custom", formatter: formatCompact, minMove: 0.01 } as const;
 const SMA_COLOR = "#f5a623";
 const OI_COLOR = "#7c8cf8";
+const CVD_COLOR = "#4fc3f7";
 
 export interface VolumeReadout {
-  /** Volume of the newest candle, in the shown unit. */
+  mode: VolumeMode;
+  /** Newest value of the mode: volume in the shown unit, delta or CVD in USDT. */
   value: number;
-  /** SMA20 at the newest candle; null during the warm-up. */
+  /** SMA20 at the newest candle; null during the warm-up and outside the «Объём» mode. */
   sma: number | null;
+}
+
+export interface VolumeDrawOptions {
+  unit: VolumeUnit;
+  tfMs: number;
+  nowMs: number;
+  /** Replace the whole series rather than update the newest point. */
+  full: boolean;
+  /** «Объём» when absent. */
+  mode?: VolumeMode;
+  /** Start of CVD (mode «CVD» only); the first candle when absent. */
+  cvdAnchor?: CvdAnchor;
 }
 
 /**
@@ -28,10 +45,14 @@ export class ChartPanes {
   private readonly bars: ISeriesApi<"Histogram">;
   private readonly sma: ISeriesApi<"Line">;
   private readonly oi: ISeriesApi<"Line">;
+  private readonly delta: ISeriesApi<"Histogram">;
+  private readonly cvd: ISeriesApi<"Line">;
   private hasTail = false;
+  /** Mode drawn now; switching clears the series of the previous one. */
+  private drawnMode: VolumeMode | null = null;
+  private readout: VolumeReadout | null = null;
   /** Bars on the volume series now; a change in their number (new candle, older page) means a full redraw. */
   private drawnBars = 0;
-  private lastView: ReturnType<typeof buildVolumeView> | null = null;
 
   constructor(private readonly chart: IChartApi) {
     const quiet = { lastValueVisible: false, priceLineVisible: false } as const;
@@ -40,31 +61,49 @@ export class ChartPanes {
     this.bars = chart.addSeries(HistogramSeries, { ...quiet, priceFormat: compactFormat }, 1);
     this.sma = chart.addSeries(LineSeries, { ...quiet, color: SMA_COLOR, lineWidth: 1, priceFormat: compactFormat, crosshairMarkerVisible: false }, 1);
     this.oi = chart.addSeries(LineSeries, { priceLineVisible: false, color: OI_COLOR, lineWidth: 2, priceFormat: compactFormat }, 2);
+    // Delta and CVD modes of the volume pane (PRD §8): empty until their mode is picked
+    this.delta = chart.addSeries(HistogramSeries, { ...quiet, priceFormat: compactFormat }, 1);
+    this.cvd = chart.addSeries(LineSeries, { ...quiet, color: CVD_COLOR, lineWidth: 2, priceFormat: compactFormat }, 1);
     const { stretch } = DEFAULTS.chart.panes;
     chart.panes().forEach((pane, i) => pane.setStretchFactor(stretch[i] ?? 1));
   }
 
   /**
-   * Draws volume for `candles`. `full` replaces the whole series (snapshot, older page, unit change);
-   * otherwise only the newest bar is updated, which is what a live kline event or the projection's clock changes.
+   * Draws the volume pane for `candles` in its mode (PRD §8). `full` replaces the whole series (snapshot, older
+   * page, unit, mode or CVD anchor change); otherwise only the newest point is updated, which is what a live kline
+   * event or the projection's clock changes.
    */
-  setVolume(candles: Candle[], opts: { unit: VolumeUnit; tfMs: number; nowMs: number; full: boolean }): void {
+  setVolume(candles: Candle[], opts: VolumeDrawOptions): void {
     if (candles.length === 0) {
       this.clearVolume();
       return;
     }
-    const view = buildVolumeView(candles, opts);
-    this.lastView = view;
-    // A new candle also redraws: the bar that was forming may have been highlighted by its projection
-    const full = opts.full || view.bars.length !== this.drawnBars;
-    if (full) {
-      this.bars.setData(view.bars);
-      this.sma.setData(view.sma);
-      this.drawnBars = view.bars.length;
-    } else {
-      this.bars.update(view.bars[view.bars.length - 1]);
-      this.sma.update(view.sma[view.sma.length - 1]);
+    const mode = opts.mode ?? "volume";
+    if (mode !== this.drawnMode) {
+      this.clearVolume();
+      this.drawnMode = mode;
     }
+    // A new candle also redraws: the bar that was forming may have been highlighted by its projection
+    const full = opts.full || candles.length !== this.drawnBars;
+    this.drawnBars = candles.length;
+    if (mode === "delta") {
+      const bars = buildDeltaBars(candles);
+      this.put(this.delta, bars, full);
+      this.readout = { mode, value: bars[bars.length - 1].value, sma: null };
+      return;
+    }
+    if (mode === "cvd") {
+      const line = buildCvdLine(candles, opts.cvdAnchor ?? { from: 0 });
+      this.put(this.cvd, line, full);
+      const last = line[line.length - 1];
+      this.readout = "value" in last ? { mode, value: last.value, sma: null } : null;
+      return;
+    }
+    const view = buildVolumeView(candles, opts);
+    this.put(this.bars, view.bars, full);
+    this.put(this.sma, view.sma, full);
+    const sma = view.sma[view.sma.length - 1];
+    this.readout = { mode, value: view.bars[view.bars.length - 1].value, sma: "value" in sma ? sma.value : null };
     if (full) {
       // The tail may belong to a candle of another timeframe: lightweight-charts refuses an update older than its newest point
       this.projection.setData(view.projection ? [view.projection] : []);
@@ -78,20 +117,24 @@ export class ChartPanes {
     }
   }
 
-  clearVolume(): void {
-    this.bars.setData([]);
-    this.sma.setData([]);
-    this.projection.setData([]);
-    this.drawnBars = 0;
-    this.hasTail = false;
-    this.lastView = null;
+  private put<T extends VolumeBar | LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>>(
+    series: ISeriesApi<"Histogram"> | ISeriesApi<"Line">, data: T[], full: boolean,
+  ): void {
+    if (full) series.setData(data);
+    else series.update(data[data.length - 1]);
   }
 
-  /** Newest volume bar and its SMA20 as last drawn; null while nothing is drawn. */
+  clearVolume(): void {
+    for (const s of [this.bars, this.sma, this.projection, this.delta, this.cvd]) s.setData([]);
+    this.drawnBars = 0;
+    this.hasTail = false;
+    this.drawnMode = null;
+    this.readout = null;
+  }
+
+  /** Newest value of the volume pane as last drawn (volume and its SMA20, delta or CVD); null while nothing is drawn. */
   volumeReadout(): VolumeReadout | null {
-    const bar = this.lastView?.bars.at(-1);
-    const sma = this.lastView?.sma.at(-1);
-    return bar ? { value: bar.value, sma: sma && "value" in sma ? sma.value : null } : null;
+    return this.readout;
   }
 
   /**
