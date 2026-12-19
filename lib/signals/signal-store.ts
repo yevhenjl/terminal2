@@ -1,4 +1,5 @@
-import type { DiffEvent, ImpulseRow, SignalEvent } from "@/lib/screener/events";
+import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, WarmupStatus } from "@/lib/screener/events";
+import type { Side } from "@/lib/types";
 
 /**
  * The browser's copy of the Signal rows («Рекомендуемые», PRD §10.4–10.5): the `snapshot` sets them,
@@ -8,6 +9,10 @@ import type { DiffEvent, ImpulseRow, SignalEvent } from "@/lib/screener/events";
 export class SignalStore {
   private readonly impulses = new Map<string, ImpulseRow>();
   private cache: ImpulseRow[] | null = [];
+  /** Breakout rows by `SYMBOL:side`. */
+  private readonly breakouts = new Map<string, BreakoutRow>();
+  private breakoutCache: BreakoutRow[] | null = [];
+  private warmupStatus: WarmupStatus = { ready: 0, total: 0 };
   private pulse = 0;
   private lastSignal: SignalEvent["signal"] | null = null;
   private readonly listeners = new Set<() => void>();
@@ -19,14 +24,21 @@ export class SignalStore {
 
   getImpulses = (): ImpulseRow[] => (this.cache ??= [...this.impulses.values()]);
 
+  getBreakouts = (): BreakoutRow[] => (this.breakoutCache ??= [...this.breakouts.values()]);
+
+  getWarmup = (): WarmupStatus => this.warmupStatus;
+
   /** Grows by one with every new Signal; the button restarts its pulse animation on a change. */
   getPulse = (): number => this.pulse;
 
   getLastSignal = (): SignalEvent["signal"] | null => this.lastSignal;
 
-  applySnapshot(impulses: readonly ImpulseRow[]): void {
+  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "warmup">>): void {
     this.impulses.clear();
-    for (const row of impulses) if (row.state !== "expired") this.impulses.set(row.symbol, row);
+    for (const row of event.impulses) if (row.state !== "expired") this.impulses.set(row.symbol, row);
+    this.breakouts.clear();
+    for (const row of event.breakouts ?? []) if (row.state !== "expired") this.breakouts.set(breakoutKey(row), row);
+    this.warmupStatus = event.warmup ?? { ready: 0, total: 0 };
     this.changed();
   }
 
@@ -36,6 +48,12 @@ export class SignalStore {
       if (row.state === "expired") this.impulses.delete(row.symbol);
       else this.impulses.set(row.symbol, row);
     }
+    for (const key of event.removedBreakouts) this.breakouts.delete(key);
+    for (const row of event.breakouts) {
+      if (row.state === "expired") this.breakouts.delete(breakoutKey(row));
+      else this.breakouts.set(breakoutKey(row), row);
+    }
+    if (event.warmup) this.warmupStatus = event.warmup;
     this.changed();
   }
 
@@ -47,6 +65,7 @@ export class SignalStore {
 
   private changed(): void {
     this.cache = null;
+    this.breakoutCache = null;
     this.emit();
   }
 
@@ -55,9 +74,37 @@ export class SignalStore {
   }
 }
 
-/** Active Impulse rows: what the counter on the «Рекомендуемые» button shows (PRD §9). */
-export function activeCount(rows: readonly ImpulseRow[]): number {
-  return rows.filter((r) => r.state === "active").length;
+export const breakoutKey = (row: Pick<BreakoutRow, "symbol" | "side">): string => `${row.symbol}:${row.side}`;
+
+/**
+ * What the counter on the «Рекомендуемые» button shows (PRD §9): active Impulse rows plus Breakouts that are
+ * breaking or confirmed («Готовится» and «Ложный пробой» are not something to act on now).
+ */
+export function activeCount(rows: readonly ImpulseRow[], breakouts: readonly BreakoutRow[] = []): number {
+  return rows.filter((r) => r.state === "active").length
+    + breakouts.filter((b) => b.state === "breaking" || b.state === "confirmed").length;
+}
+
+/**
+ * The Breakout tab of one side (PRD §10.3): by Breakout Strength until the scalp rating exists (M1), then the
+ * symbol, so the order is stable.
+ */
+export function sortBreakouts(rows: readonly BreakoutRow[], side: Side): BreakoutRow[] {
+  return rows.filter((r) => r.side === side).sort((a, b) => b.strength - a.strength || a.symbol.localeCompare(b.symbol));
+}
+
+/**
+ * The asset list's mark of a symbol (PRD §9): ⚡ Impulse, ▲ / ▼ a Breakout long / short that has not failed.
+ */
+export function signalBadges(impulses: readonly ImpulseRow[], breakouts: readonly BreakoutRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (symbol: string, mark: string) => {
+    const now = out.get(symbol) ?? "";
+    if (!now.includes(mark)) out.set(symbol, now + mark);
+  };
+  for (const r of impulses) add(r.symbol, "⚡");
+  for (const b of breakouts) if (b.state !== "failed") add(b.symbol, b.side === "long" ? "▲" : "▼");
+  return out;
 }
 
 /**

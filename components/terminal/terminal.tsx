@@ -15,9 +15,10 @@ import { isStale } from "@/lib/chart/stale";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
-import { activeCount } from "@/lib/signals/signal-store";
+import type { BreakoutRow } from "@/lib/screener/events";
+import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useSignals } from "@/lib/stream/use-server-stream";
-import type { Candle, Settings, TF } from "@/lib/types";
+import type { Candle, Settings, Side, TF } from "@/lib/types";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
@@ -72,8 +73,15 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
-  const { impulses, pulse } = useSignals();
-  const badges = useMemo(() => new Map(impulses.map((r) => [r.symbol, "⚡"])), [impulses]);
+  const { impulses, breakouts, warmup, pulse } = useSignals();
+  const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
+  // The Breakout level the trader opened from «Рекомендуемые» (PRD §10.4): drawn dashed while its symbol is shown
+  const [level, setLevel] = useState<{ symbol: string; price: number; side: Side } | null>(null);
+  const openBreakout = useCallback((row: BreakoutRow, nextTf: TF) => {
+    setLevel({ symbol: row.symbol, price: row.level, side: row.side });
+    if (row.symbol !== symbol) setLastCandle(null);
+    if (row.symbol !== symbol || nextTf !== tf) update({ lastSymbol: row.symbol, defaultTf: nextTf });
+  }, [symbol, tf, update]);
   const ticker = useLiveTicker(symbol);
   const health = useHealth();
   const browserClock = useBrowserClock();
@@ -129,10 +137,16 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
+            levelLine={level?.symbol === symbol ? level : null}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} />}
-          {panel === "recommended" && <RecommendedPanel impulses={impulses} activeSymbol={symbol} onSelect={openSymbol} onClose={closePanel} />}
+          {panel === "recommended" && (
+            <RecommendedPanel
+              impulses={impulses} breakouts={breakouts} warmup={warmup} activeSymbol={symbol}
+              onSelect={openSymbol} onOpenBreakout={openBreakout} onClose={closePanel}
+            />
+          )}
         </main>
         <aside
           className="flex w-80 shrink-0 flex-col border-l border-border"
@@ -142,7 +156,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <div className="min-h-0 flex-1">
             <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} badges={badges} />
           </div>
-          <RecommendedButton count={activeCount(impulses)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
+          <RecommendedButton count={activeCount(impulses, breakouts)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
         </aside>
       </div>
     </div>

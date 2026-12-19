@@ -1,0 +1,251 @@
+import { DEFAULTS } from "@/config/defaults";
+import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
+import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
+import { klinesWeight } from "@/lib/exchange/binance/klines";
+import { consoleLogger, type Logger } from "@/lib/log";
+import type { Candle, TF } from "@/lib/types";
+import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
+import { BreakoutTracker, breakoutContext, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
+import { CandleSeries } from "./candle-series";
+import type { BreakoutRow, WarmupStatus } from "./events";
+import { WarmupQueue } from "./warmup";
+
+const UNIVERSE = DEFAULTS.screener.universe;
+const LIMITS = DEFAULTS.warmup.limits;
+const TF5_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+
+/** The two kline connections of PRD §10.3: one route per timeframe, both on Binance's `/market`. */
+export type KlineRoute = "kline15m" | "kline5m";
+
+/**
+ * Both kline connections go to Binance's `/market` route (PRD §10.3): the route names only split the streams
+ * over two sockets. SUBSCRIBE in batches of 200 streams, at least 150 ms apart.
+ */
+export const KLINE_PROTOCOL: WsProtocol = {
+  ...BINANCE_PROTOCOL,
+  url: (baseUrl) => `${baseUrl.replace(/\/$/, "")}/market/ws`,
+  subscribeChunk: DEFAULTS.screener.klines.subscribeChunk,
+  commandGapMs: DEFAULTS.screener.klines.subscribeGapMs,
+};
+
+export interface BreakoutScreenerOptions {
+  /** A manager whose routes `kline15m` / `kline5m` are each one `/market` connection. */
+  ws: WsManager<KlineRoute>;
+  /** `klines?symbol&interval&limit` through the shared REST limiter. */
+  loadKlines: (symbol: string, tf: TF, limit: number) => Promise<Candle[]>;
+  /** ΔOI over 45 minutes in percent (Bybit), null = unknown. */
+  oiChange45m?: (symbol: string) => number | null;
+  /** For the warm-up pace and its log. */
+  weightLimit: () => number;
+  usedWeight1m: () => number;
+  log?: Logger;
+}
+
+interface SymbolData {
+  m15: CandleSeries;
+  m5: CandleSeries;
+  /** Context of the closed 15m candles, rebuilt when they change. */
+  ctx: BreakoutContext | null;
+  ctxVersion: number;
+}
+
+/**
+ * Breakout 15m over the Universe (PRD §10.1, §10.3): picks the Universe from the list and the live turnover,
+ * keeps 200 closed 15m and 300 closed 5m candles per symbol (warm-up by REST, then `kline_15m` / `kline_5m`),
+ * and runs the Breakout state machine once a second for the symbols that are warm. Owned by the screener
+ * engine, which feeds it the clock, the list, turnovers and prices.
+ */
+export class BreakoutScreener {
+  private readonly data = new Map<string, SymbolData>();
+  private universe = new Set<string>();
+  /** Symbols that left the Universe → when; their candles stay for `keepDroppedMin`. */
+  private readonly dropped = new Map<string, number>();
+  private readonly tracker = new BreakoutTracker();
+  private readonly warmupQueue: WarmupQueue;
+  private universeAt = -Infinity;
+  private topicsKey = "";
+  private unsubscribers: (() => void)[] = [];
+  private readonly log: Logger;
+  private started = false;
+
+  constructor(private readonly opts: BreakoutScreenerOptions) {
+    this.log = opts.log ?? consoleLogger;
+    this.warmupQueue = new WarmupQueue({ weightLimit: opts.weightLimit, usedWeight1m: opts.usedWeight1m, log: this.log });
+  }
+
+  start(): void {
+    this.started = true;
+  }
+
+  stop(): void {
+    this.started = false;
+    this.warmupQueue.stop();
+    for (const off of this.unsubscribers) off();
+    this.unsubscribers = [];
+    this.topicsKey = "";
+    this.universeAt = -Infinity;
+  }
+
+  /** The Universe now. */
+  members(): ReadonlySet<string> {
+    return this.universe;
+  }
+
+  warmup(): WarmupStatus {
+    let ready = 0;
+    for (const symbol of this.universe) if (this.isWarm(symbol)) ready++;
+    return { ready, total: this.universe.size };
+  }
+
+  rows(): BreakoutRow[] {
+    return this.tracker.rows();
+  }
+
+  /** RVOL of the forming 5m candle (projected), for the Impulse tab; null outside the warm Universe data. */
+  rvol5m(symbol: string, nowMs: number): number | null {
+    const d = this.data.get(symbol);
+    const forming = d?.m5.forming();
+    if (!d || !forming || !d.m5.isSeeded()) return null;
+    const value = candleRvol(forming, d.m5.closed().slice(-DEFAULTS.screener.breakout.rvolPeriod).map((c) => c.qv), nowMs, TF5_MS);
+    return value === null ? null : Math.round(value * 100) / 100;
+  }
+
+  /**
+   * Universe membership from the list and the 24h turnovers (PRD §10.1), at most every `universe.refreshSec`
+   * unless `force`: TRADING USDT-M crypto perpetuals (the list), turnover ≥ 20M, listed ≥ 3 days.
+   */
+  refreshUniverse(listed: readonly SymbolInfo[], turnover: (symbol: string) => number, nowMs: number, force = false): void {
+    if (!this.started || (!force && nowMs - this.universeAt < UNIVERSE.refreshSec * 1000)) return;
+    this.universeAt = nowMs;
+    const next = new Set<string>();
+    for (const s of listed) {
+      if (turnover(s.symbol) < UNIVERSE.minQuoteVol24h) continue;
+      if (s.onboardDate !== undefined && nowMs - s.onboardDate < UNIVERSE.minListingDays * DAY_MS) continue;
+      next.add(s.symbol);
+    }
+    for (const symbol of this.universe) if (!next.has(symbol)) this.dropped.set(symbol, nowMs);
+    for (const symbol of next) this.dropped.delete(symbol);
+    for (const [symbol, at] of this.dropped) {
+      if (nowMs - at >= UNIVERSE.keepDroppedMin * 60_000) {
+        this.dropped.delete(symbol);
+        this.data.delete(symbol);
+      }
+    }
+    this.universe = next;
+    const tracked = [...next, ...this.dropped.keys()];
+    for (const symbol of tracked) if (!this.data.has(symbol)) this.data.set(symbol, this.emptyData());
+    this.resubscribe(tracked.sort());
+    this.warmupQueue.retain((symbol) => this.data.has(symbol));
+    this.queueWarmup(turnover);
+  }
+
+  /** One second: the state machine for every warm Universe symbol; rows of symbols that left end. */
+  tick(nowMs: number, priceOf: (symbol: string) => number | null): BreakoutEvent[] {
+    const events: BreakoutEvent[] = [];
+    for (const symbol of this.universe) {
+      const input = this.input(symbol, nowMs, priceOf(symbol));
+      if (input) events.push(...this.tracker.step(symbol, input, nowMs));
+    }
+    for (const symbol of this.tracker.symbols()) {
+      if (!this.universe.has(symbol)) events.push(...this.tracker.step(symbol, null, nowMs));
+    }
+    return events;
+  }
+
+  private emptyData(): SymbolData {
+    return { m15: new CandleSeries(TF15_MS, LIMITS["15m"]), m5: new CandleSeries(TF5_MS, LIMITS["5m"]), ctx: null, ctxVersion: -1 };
+  }
+
+  private isWarm(symbol: string): boolean {
+    const d = this.data.get(symbol);
+    return d !== undefined && d.m15.warm(LIMITS["15m"]) && d.m5.warm(LIMITS["5m"]);
+  }
+
+  private input(symbol: string, nowMs: number, livePrice: number | null) {
+    if (!this.isWarm(symbol)) return null;
+    const d = this.data.get(symbol)!;
+    if (d.ctxVersion !== d.m15.version) {
+      d.ctx = breakoutContext(d.m15.closed());
+      d.ctxVersion = d.m15.version;
+    }
+    const ctx = d.ctx;
+    if (!ctx) return null;
+    const forming = d.m15.forming();
+    const price = forming && forming.t > ctx.t ? forming.c : livePrice;
+    if (price === null) return null;
+    const closed = d.m15.closed();
+    const last = closed.at(-1)!;
+    const n = DEFAULTS.screener.breakout.rvolPeriod;
+    const formingRvol = forming && forming.t > ctx.t ? candleRvol(forming, ctx.volumes.slice(-n), nowMs) : null;
+    return {
+      ctx,
+      forming: forming && forming.t > ctx.t ? forming : null,
+      price,
+      rvol: formingRvol,
+      lastClosed: { candle: last, rvol: candleRvol(last, closed.slice(-n - 1, -1).map((c) => c.qv), nowMs) },
+      oiChg3Pct: this.oi(symbol),
+    };
+  }
+
+  private oi(symbol: string): number | null {
+    try {
+      const v = this.opts.oiChange45m?.(symbol) ?? null;
+      return v === null || !Number.isFinite(v) ? null : v;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Cold symbols go to the warm-up, largest turnover first. */
+  private queueWarmup(turnover: (symbol: string) => number): void {
+    const cold = [...this.data.keys()]
+      .filter((symbol) => !this.data.get(symbol)!.m15.isSeeded() || !this.data.get(symbol)!.m5.isSeeded())
+      .filter((symbol) => !this.warmupQueue.has(symbol))
+      .sort((a, b) => turnover(b) - turnover(a) || a.localeCompare(b));
+    this.warmupQueue.add(cold.map((symbol) => this.job(symbol)));
+  }
+
+  private job(symbol: string) {
+    // one candle more than the closed ones needed: the last row of the answer is the forming candle
+    const l15 = LIMITS["15m"] + 1;
+    const l5 = LIMITS["5m"] + 1;
+    return {
+      symbol,
+      weight: klinesWeight(l15) + klinesWeight(l5),
+      run: async () => {
+        const d = this.data.get(symbol);
+        if (!d) return true; // left the Universe meanwhile
+        if (!d.m15.isSeeded()) d.m15.seed(await this.opts.loadKlines(symbol, "15m", l15));
+        if (!d.m5.isSeeded()) d.m5.seed(await this.opts.loadKlines(symbol, "5m", l5));
+        return true;
+      },
+    };
+  }
+
+  /** The kline streams of every tracked symbol on their two connections; the new set goes first, then the old one is let go. */
+  private resubscribe(symbols: string[]): void {
+    const key = symbols.join(",");
+    if (key === this.topicsKey) return;
+    this.topicsKey = key;
+    const previous = this.unsubscribers;
+    this.unsubscribers = [
+      this.opts.ws.subscribe("kline15m", symbols.map((s) => klineStreamName(s, "15m")), (m) => this.onKline(m)),
+      this.opts.ws.subscribe("kline5m", symbols.map((s) => klineStreamName(s, "5m")), (m) => this.onKline(m)),
+    ];
+    for (const off of previous) off();
+  }
+
+  private onKline(message: unknown): void {
+    const update = parseKlineEvent(message);
+    if (!update) return;
+    const d = this.data.get(update.symbol);
+    if (!d) return;
+    const series = update.tf === "15m" ? d.m15 : update.tf === "5m" ? d.m5 : null;
+    if (!series) return;
+    if (!series.apply(update.candle) && !this.warmupQueue.has(update.symbol)) {
+      this.log.info("breakout: candle gap, loading the history again", { symbol: update.symbol, tf: update.tf });
+      this.warmupQueue.add([this.job(update.symbol)]);
+    }
+  }
+}

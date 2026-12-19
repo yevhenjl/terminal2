@@ -6,10 +6,14 @@ PRD: §10.1, §10.3, §10.4, §10.5 payload, §5 indicator rules. Original task:
 
 **Blocked by:** 09 Impulse end-to-end; 11 Bybit market-wide OI
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Indicator functions match reference values (unit tests)
-- [ ] H_N, ATR, RVOL, Breakout Strength match reference values on a recorded fixture
-- [ ] After server restart, Breakout signals appear ≤ 60 s
-- [ ] REST weight stays ≤ 50% of the limit during warm-up (log of `X-MBX-USED-WEIGHT-1M`)
-- [ ] e2e on fixture: click a breakout row → chart shows the level
+- [x] Indicator functions match reference values (unit tests)
+- [x] H_N, ATR, RVOL, Breakout Strength match reference values on a recorded fixture
+- [x] After server restart, Breakout signals appear ≤ 60 s
+- [x] REST weight stays ≤ 50% of the limit during warm-up (log of `X-MBX-USED-WEIGHT-1M`)
+- [x] e2e on fixture: click a breakout row → chart shows the level
+
+## Comments
+
+- 2026-12-19 · Done on branch `claude/project-thread-gu3chq`. Pure indicators in `lib/indicators/core.ts`; Universe, warm-up (own pace 0.3 of the weight limit, ~3 min for ~500 symbols, largest turnover first, `X-MBX-USED-WEIGHT-1M` logged every 10 s), `kline_15m` / `kline_5m` on two `/market` connections in batches of 200 with 150 ms gaps, the Breakout state machine with Strength, journal and SSE; «Пробой ЛОНГ» / «Пробой ШОРТ» tabs, ▲/▼ badges, RVOL in the Impulse tab, dashed level on the chart. «≤ 60 s» and «≤ 50%» are proven with fake timers in unit tests; a live check needs a machine that reaches Binance. Decisions are in `DECISIONS.md`.

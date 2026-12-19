@@ -7,6 +7,9 @@ import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
 import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
+import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
+import { restLimiter } from "@/lib/exchange/binance/rate-limiter";
+import type { TF } from "@/lib/types";
 import type { ImpulseMode } from "@/lib/screener/impulse";
 import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
@@ -71,6 +74,7 @@ export function screenerEngine(): ScreenerEngine {
     });
     registerWsManager("screener", ws);
     const clock = serverClock();
+    const breakout = createBreakoutScreener();
     rt.screener = new ScreenerEngine({
       ws,
       now: () => clock.exchangeNow(),
@@ -98,9 +102,32 @@ export function screenerEngine(): ScreenerEngine {
       })(),
       impulseMode: cachedImpulseMode(),
       oiChange15m: (symbol) => bybitOi().change15mPct(symbol),
+      breakout,
     });
   }
   return rt.screener;
+}
+
+function createBreakoutScreener(): BreakoutScreener {
+  const ws = new WsManager<KlineRoute>({
+    baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
+    protocol: KLINE_PROTOCOL,
+    createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+  });
+  registerWsManager("klines", ws as unknown as WsManager<string>);
+  return new BreakoutScreener({
+    ws,
+    loadKlines: async (symbol: string, tf: TF, limit: number) => {
+      const result = await fetchBinance(
+        "/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) },
+      );
+      if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
+      return parseKlineRows(await result.response.json(), result.fetchedAt);
+    },
+    oiChange45m: (symbol) => bybitOi().changePct(symbol, DEFAULTS.screener.breakout.oiChangeMin),
+    weightLimit: () => restLimiter.state().weightLimit1m,
+    usedWeight1m: () => restLimiter.state().usedWeight1m,
+  });
 }
 
 // Settings are read from SQLite; once every few seconds is plenty for a mode the trader rarely changes

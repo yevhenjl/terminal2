@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeWsServer } from "./testing/fake-ws-server";
-import { backoffDelayMs, WsManager } from "./ws-manager";
+import { backoffDelayMs, BINANCE_PROTOCOL, WsManager } from "./ws-manager";
 
 let server: FakeWsServer;
 const quietLog = { info: vi.fn(), warn: vi.fn() };
@@ -287,5 +287,21 @@ describe("backoffDelayMs (PRD §15)", () => {
   test("jitter stays within ±20%", () => {
     expect(backoffDelayMs(2, () => 0)).toBe(3200);
     expect(backoffDelayMs(2, () => 1)).toBe(4800);
+  });
+});
+
+describe("WsManager command gap", () => {
+  test("a protocol with commandGapMs keeps its commands at least that far apart (kline batches, PRD §10.3)", async () => {
+    const manager = new WsManager({
+      baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog,
+      protocol: { ...BINANCE_PROTOCOL, subscribeChunk: 200, commandGapMs: 150 },
+    });
+    manager.subscribe("market", Array.from({ length: 900 }, (_, i) => `s${i}@kline_15m`), () => {});
+    await advance(2000);
+    const [conn] = server.live;
+    const subs = conn.sent.filter((m) => m.method === "SUBSCRIBE");
+    expect(subs.map((m) => m.params!.length)).toEqual([200, 200, 200, 200, 100]);
+    for (let i = 1; i < 5; i++) expect(conn.sentAt[i] - conn.sentAt[i - 1]).toBeGreaterThanOrEqual(150);
+    manager.close();
   });
 });

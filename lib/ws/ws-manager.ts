@@ -19,6 +19,8 @@ export interface WsProtocol {
    * probe goes out on this fixed period instead of after `ws.idleProbeSec` of silence.
    */
   heartbeatSec?: number;
+  /** Least time between two commands on one connection (PRD §10.3: kline batches «с паузой ≥ 150 мс»). */
+  commandGapMs?: number;
   /** Null for data; otherwise the message answers one of our commands, rejected or not, with its id when it carries one. */
   reply(message: unknown): { rejected: boolean; id?: number } | null;
 }
@@ -381,11 +383,16 @@ export class WsManager<R extends string = WsRoute> {
     while (r.socket && r.status === "open" && r.queue.length > 0) {
       const now = Date.now();
       r.sentAt = r.sentAt.filter((t) => now - t < 1000);
-      if (r.sentAt.length >= CFG.maxMessagesPerSec) {
+      const gap = this.protocol.commandGapMs ?? 0;
+      const lastSent = r.sentAt.at(-1);
+      const waitMs = r.sentAt.length >= CFG.maxMessagesPerSec
+        ? r.sentAt[0] + 1000 - now
+        : lastSent !== undefined && now - lastSent < gap ? lastSent + gap - now : 0;
+      if (waitMs > 0) {
         r.sendTimer = setTimeout(() => {
           r.sendTimer = null;
           this.drain(r);
-        }, r.sentAt[0] + 1000 - now);
+        }, waitMs);
         return;
       }
       r.sentAt.push(now);

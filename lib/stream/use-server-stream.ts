@@ -10,10 +10,12 @@ export function useServerStream() {
   return stream;
 }
 
-/** The «Рекомендуемые» data: Impulse rows and the new-Signal counter. */
+/** The «Рекомендуемые» data: Impulse and Breakout rows, the Universe warm-up and the new-Signal counter. */
 export function useSignals() {
   const { signals } = useServerStream();
   const impulses = useSyncExternalStore(signals.subscribe, signals.getImpulses, signals.getImpulses);
+  const breakouts = useSyncExternalStore(signals.subscribe, signals.getBreakouts, signals.getBreakouts);
+  const warmup = useSyncExternalStore(signals.subscribe, signals.getWarmup, signals.getWarmup);
   const pulse = useSyncExternalStore(signals.subscribe, signals.getPulse, signals.getPulse);
-  return { impulses, pulse };
+  return { impulses, breakouts, warmup, pulse };
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Side, Signal } from "@/lib/types";
+import type { BreakoutState, Side, Signal } from "@/lib/types";
 
 /** One line of the asset list (PRD §9). */
 export interface TickerRow {
@@ -49,11 +49,51 @@ export interface ImpulseRow {
   tailSince: number | null;
   /** «Изменение OI за 15 мин», percent, from Bybit (live, also in the tail); null = «нет данных». */
   oiChg15mPct: number | null;
+  /** RVOL of the forming 5m candle (projected, PRD §10.2); null outside the warmed-up Universe. */
+  rvol5m: number | null;
+}
+
+/**
+ * One row of the «Пробой ЛОНГ» / «Пробой ШОРТ» tabs (PRD §10.3, §10.5): the Breakout Signal of a symbol and
+ * side. `expired` only appears in the journal, when the row leaves the table.
+ */
+export interface BreakoutRow {
+  id: string;
+  symbol: string;
+  side: Side;
+  state: BreakoutState | "expired";
+  /** H_N for long, L_N for short; frozen from the break on. */
+  level: number;
+  /** The price the row was computed at. */
+  price: number;
+  /** Distance from the level in the direction of the break, % and ATR: negative = not reached yet. */
+  distPct: number;
+  distAtr: number;
+  /** RVOL of the forming 15m candle (of the confirming one while «Подтверждён»). */
+  rvol: number | null;
+  /** ΔOI over 45 min (3 candles of 15m), %, from Bybit; null = «нет данных». */
+  oiChg3Pct: number | null;
+  /** Breakout Strength 0…100. */
+  strength: number;
+  /** «перегрет»: the breakout candle's body is above 3·ATR. */
+  overheated: boolean;
+  /** When the Signal was raised. */
+  since: number;
+  /** When the row entered its current state. */
+  stateSince: number;
+}
+
+/** Warm-up of the Universe (PRD §10.1): `ready` of `total` symbols have their 15m and 5m history. */
+export interface WarmupStatus {
+  ready: number;
+  total: number;
 }
 
 /** `snapshot`: everything on connect (PRD §10.5). */
 export interface SnapshotEvent extends TickersEvent {
   impulses: ImpulseRow[];
+  breakouts: BreakoutRow[];
+  warmup: WarmupStatus;
 }
 
 /** `diff`: the Signal rows that changed in the last second, and the ones that left (by symbol). */
@@ -61,6 +101,11 @@ export interface DiffEvent {
   ts: number;
   impulses: ImpulseRow[];
   removed: string[];
+  /** Breakout rows that changed, and the ones that left (`SYMBOL:side`). */
+  breakouts: BreakoutRow[];
+  removedBreakouts: string[];
+  /** Sent when it changed. */
+  warmup?: WarmupStatus;
 }
 
 /** `signal`: a new Signal, for the counter pulse and (later) notifications. */
@@ -81,11 +126,42 @@ const impulseRow = z.object({
   tailSince: z.number().nullable(),
   // a server from before ticket 11 sends no OI column
   oiChg15mPct: z.number().nullable().default(null),
+  // a server from before ticket 12 sends no RVOL column
+  rvol5m: z.number().nullable().default(null),
 });
+const breakoutRow = z.object({
+  id: z.string(),
+  symbol: z.string(),
+  side,
+  state: z.enum(["preparing", "breaking", "confirmed", "failed", "expired"]),
+  level: z.number(),
+  price: z.number(),
+  distPct: z.number(),
+  distAtr: z.number(),
+  rvol: z.number().nullable(),
+  oiChg3Pct: z.number().nullable(),
+  strength: z.number(),
+  overheated: z.boolean(),
+  since: z.number(),
+  stateSince: z.number(),
+});
+const warmupStatus = z.object({ ready: z.number(), total: z.number() });
 
 /** `snapshot`: a server from before ticket 09 sends no `impulses`, read as none. */
-export const snapshotEvent = tickersEvent.extend({ impulses: z.array(impulseRow).default([]) });
-export const diffEvent = z.object({ ts: z.number(), impulses: z.array(impulseRow), removed: z.array(z.string()) });
+// A server from before ticket 12 sends no breakouts and no warm-up, read as none
+export const snapshotEvent = tickersEvent.extend({
+  impulses: z.array(impulseRow).default([]),
+  breakouts: z.array(breakoutRow).default([]),
+  warmup: warmupStatus.default({ ready: 0, total: 0 }),
+});
+export const diffEvent = z.object({
+  ts: z.number(),
+  impulses: z.array(impulseRow).default([]),
+  removed: z.array(z.string()).default([]),
+  breakouts: z.array(breakoutRow).default([]),
+  removedBreakouts: z.array(z.string()).default([]),
+  warmup: warmupStatus.optional(),
+});
 export const signalEvent = z.object({
   ts: z.number(),
   signal: z.object({
@@ -95,5 +171,9 @@ export const signalEvent = z.object({
     kind: z.enum(["breakout15m", "impulse5m"]),
     side,
     movePct: z.number().optional(),
+    state: z.enum(["preparing", "breaking", "confirmed", "failed"]).optional(),
+    level: z.number().optional(),
+    strength: z.number().optional(),
+    rvol: z.number().optional(),
   }),
 });

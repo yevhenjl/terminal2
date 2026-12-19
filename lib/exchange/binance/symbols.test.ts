@@ -46,3 +46,8 @@ describe("list of symbols on a real exchangeInfo (PRD §9)", () => {
     expect(symbols).not.toContain("GAIBUSDT");
   });
 });
+
+test("keeps the listing time (onboardDate) for the Universe's ≥ 3 days rule (PRD §10.1)", () => {
+  const btc = parseExchangeInfo(real).find((s) => s.symbol === "BTCUSDT");
+  expect(btc?.onboardDate).toBeGreaterThan(1_500_000_000_000);
+});

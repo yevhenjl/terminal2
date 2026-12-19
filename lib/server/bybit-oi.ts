@@ -77,7 +77,7 @@ export class BybitOiService {
   private readonly routeOf = new Map<string, string>();
   private readonly unsubscribers = new Map<string, () => void>();
   private topicsKey = "";
-  /** Per Binance symbol: minute → Bybit OI in Binance units, the first value seen in that minute (17 minutes kept). */
+  /** Per Binance symbol: minute → Bybit OI in Binance units, the first value seen in that minute (47 minutes kept). */
   private readonly samples = new Map<string, Map<number, number>>();
   private started = false;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -137,12 +137,20 @@ export class BybitOiService {
    * or there is no sample from back then.
    */
   change15mPct(symbol: string): number | null {
+    return this.changePct(symbol, CFG.oiChangeMin);
+  }
+
+  /**
+   * Bybit's OI change over `minutes` in percent (15 for the Impulse column, 45 = three 15m candles for the
+   * Breakout, PRD §10.3); same rules as `change15mPct`.
+   */
+  changePct(symbol: string, minutes: number): number | null {
     const now = this.live(symbol);
     if (now.state !== "ok") return null;
     const minute = Math.floor(this.opts.now() / MIN);
-    // the sample of 15 minutes ago, or of the minute before if that one was missed (a reconnect, a stalled loop)
+    // the sample of `minutes` ago, or of the minute before if that one was missed (a reconnect, a stalled loop)
     const byMinute = this.samples.get(symbol);
-    const before = byMinute?.get(minute - CFG.oiChangeMin) ?? byMinute?.get(minute - CFG.oiChangeMin - 1);
+    const before = byMinute?.get(minute - minutes) ?? byMinute?.get(minute - minutes - 1);
     if (before === undefined || before <= 0) return null;
     return (now.oi / before - 1) * 100;
   }
@@ -160,7 +168,7 @@ export class BybitOiService {
       let byMinute = this.samples.get(symbol);
       if (!byMinute) this.samples.set(symbol, (byMinute = new Map()));
       if (!byMinute.has(minute)) byMinute.set(minute, live.oi);
-      for (const m of byMinute.keys()) if (m < minute - CFG.oiChangeMin - 1) byMinute.delete(m);
+      for (const m of byMinute.keys()) if (m < minute - Math.max(CFG.oiChangeMin, CFG.oiSampleKeepMin) - 1) byMinute.delete(m);
     }
     for (const symbol of this.samples.keys()) if (!this.mappingValue.has(symbol)) this.samples.delete(symbol);
   }
