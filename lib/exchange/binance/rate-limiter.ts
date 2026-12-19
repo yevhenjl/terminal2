@@ -136,7 +136,8 @@ export class RestLimiter {
       status: banned ? "banned" : paused ? "paused" : "ok",
       retryAfterSec: resumeAt === null ? 0 : Math.ceil((resumeAt - now) / 1000),
       resumeAt,
-      usedWeight1m: this.usedWeight1m,
+      // Binance's number is about the minute it was reported in: older than that, it says nothing any more
+      usedWeight1m: this.reported && now - this.reported.at < WINDOW_MS ? this.usedWeight1m : 0,
       weightLimit1m: this.weightLimit,
       budget1m: this.budget,
       queued: this.queue.length,

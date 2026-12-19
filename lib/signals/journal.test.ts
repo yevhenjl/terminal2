@@ -21,3 +21,13 @@ test("an empty batch writes nothing", () => {
   journal.record([]);
   expect(journal.recent()).toEqual([]);
 });
+
+test("open(): the newest line of each Signal of a kind since a time, without the expired ones", () => {
+  const journal = new SignalJournal(openDb(":memory:"));
+  const b = (signalId: string, ts: number, state: string, event: "raised" | "state" = "state") =>
+    entry({ signalId, ts, kind: "breakout15m", state, event, payload: { state } });
+  journal.record([b("old", 1, "breaking", "raised"), b("a", 10, "preparing", "raised"), b("c", 11, "breaking", "raised")]);
+  journal.record([b("a", 12, "breaking"), b("c", 13, "expired"), entry({ ts: 14 })]);
+  expect(journal.open("breakout15m", 5).map((r) => [r.signalId, r.state])).toEqual([["a", "breaking"]]);
+  expect(journal.open("breakout15m", 0).map((r) => r.signalId)).toEqual(["old", "a"]);
+});

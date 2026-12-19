@@ -248,3 +248,14 @@ describe("parseRateLimits", () => {
     expect(parseRateLimits(null)).toEqual([]);
   });
 });
+
+test("the reported used weight is shown for the minute it was reported in, then reads 0", async () => {
+  vi.useFakeTimers();
+  const limiter = new RestLimiter();
+  limiter.recordResponse(new Headers({ "X-MBX-USED-WEIGHT-1M": "439" }));
+  await vi.advanceTimersByTimeAsync(59_000);
+  expect(limiter.state().usedWeight1m).toBe(439);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(limiter.state().usedWeight1m).toBe(0);
+  vi.useRealTimers();
+});

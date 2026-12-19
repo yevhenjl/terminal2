@@ -55,11 +55,14 @@ export class WarmupQueue {
   /** Adds jobs at the end (a symbol already waiting or loading is not added twice). */
   add(jobs: readonly WarmupJob[]): void {
     this.stopped = false;
+    let added = 0;
     for (const job of jobs) {
       if (this.queued.has(job.symbol) || this.running.has(job.symbol)) continue;
       this.queue.push(job);
       this.queued.add(job.symbol);
+      added++;
     }
+    if (added === 0) return; // nothing new: no new progress log (the Universe refresh calls this every minute)
     this.startLog();
     this.pump();
   }

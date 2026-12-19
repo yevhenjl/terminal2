@@ -7,10 +7,12 @@ import type { Candle, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
 import { BreakoutTracker, breakoutContext, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
 import { CandleSeries } from "./candle-series";
-import type { BreakoutRow, WarmupStatus } from "./events";
+import { breakoutRow, type BreakoutRow, type WarmupStatus } from "./events";
+import { z } from "zod";
 import { WarmupQueue } from "./warmup";
 
 const UNIVERSE = DEFAULTS.screener.universe;
+const BREAKOUT = DEFAULTS.screener.breakout;
 const LIMITS = DEFAULTS.warmup.limits;
 const TF5_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
@@ -41,8 +43,16 @@ export interface BreakoutScreenerOptions {
   /** For the warm-up pace and its log. */
   weightLimit: () => number;
   usedWeight1m: () => number;
+  /** Journal lines of the Breakout Signals still open (newest line of each), read once at start. */
+  loadOpen?: (sinceTs: number) => { payload: unknown }[];
   log?: Logger;
 }
+
+const memoSchema = z.object({
+  atr: z.number(), breakCandleT: z.number().nullable(), confirmedAt: z.number().nullable(),
+  confirmRvol: z.number().nullable(), failedAt: z.number().nullable(), seenClosedT: z.number(),
+});
+const openSignal = breakoutRow.extend({ memo: memoSchema });
 
 interface SymbolData {
   m15: CandleSeries;
@@ -76,8 +86,26 @@ export class BreakoutScreener {
     this.warmupQueue = new WarmupQueue({ weightLimit: opts.weightLimit, usedWeight1m: opts.usedWeight1m, log: this.log });
   }
 
-  start(): void {
+  /** `nowMs`: exchange time, for taking back the Signals that were open before a restart. */
+  start(nowMs = Date.now()): void {
+    if (this.started) return;
     this.started = true;
+    this.restoreOpen(nowMs);
+  }
+
+  /** The Signals that were open when the server stopped come back with their id and state (no second `raised`). */
+  private restoreOpen(nowMs: number): void {
+    if (!this.opts.loadOpen) return;
+    try {
+      const items = this.opts.loadOpen(nowMs - BREAKOUT.restoreLookbackMin * 60_000)
+        .map((line) => openSignal.safeParse(line.payload))
+        .filter((r) => r.success)
+        .map(({ data: { memo, ...row } }) => ({ row, memo }));
+      this.tracker.restore(items, nowMs, BREAKOUT.restoreWaitMin * 60_000);
+      if (items.length > 0) this.log.info("breakout: open Signals taken back from the journal", { count: items.length });
+    } catch (error) {
+      this.log.warn("breakout: journal unreadable, open Signals not taken back", { error: String(error) });
+    }
   }
 
   stop(): void {
