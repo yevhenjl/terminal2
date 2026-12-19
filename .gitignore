@@ -53,3 +53,6 @@ next-env.d.ts
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# agent worktrees (full copies of the repo)
+/.claude/worktrees/
