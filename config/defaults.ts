@@ -140,6 +140,9 @@ export const DEFAULTS = {
     bybit: {
       snapshotRetryMs: 300,
       resyncSec: 2,
+      // A snapshot request that has not answered by then is dropped and made again. Live on a home line the ~0.8 MB
+      // BTCUSDT snapshot took 0.4–2 s, so a 2 s cut would throw away answers that were about to arrive
+      snapshotTimeoutSec: 5,
       // Mapping or snapshot failed (Bybit down): try again after this
       retrySec: 5,
     },

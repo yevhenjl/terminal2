@@ -101,7 +101,7 @@ describe("BybitBookEngine", () => {
     expect(engine.status()).toBe("live");
   });
 
-  it("asks again when a snapshot request hangs past the resync window", async () => {
+  it("asks again when a snapshot request hangs past its timeout", async () => {
     // a request that never answers by itself: only its abort ends it
     fetchSnapshot.mockImplementationOnce((_s, signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))));
     engine.open("BTCUSDT");
@@ -109,7 +109,7 @@ describe("BybitBookEngine", () => {
     ws.push(TOPIC, 10);
     await vi.advanceTimersByTimeAsync(0);
     expect(engine.status()).toBe("loading");
-    await vi.advanceTimersByTimeAsync(DEFAULTS.book.bybit.resyncSec * 1000 + 10);
+    await vi.advanceTimersByTimeAsync(DEFAULTS.book.bybit.snapshotTimeoutSec * 1000 + 10);
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
     expect(engine.status()).toBe("live");
   });

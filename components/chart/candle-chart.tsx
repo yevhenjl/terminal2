@@ -602,13 +602,15 @@ export function CandleChart({
     const container = containerRef.current;
     if (!primitive || !chart || !series || !container || !bookClient) return;
     primitive.setShown(bookShow);
+    // the Fib labels sit at the right edge too: they move left of the strip while it is shown
+    fibRef.current?.setLabelInset(bookShow ? DEFAULTS.book.strip.widthPx : 0);
     container.dataset.book = bookShow ? "on" : "off";
     primitive.setFrame(null);
     primitive.setStatus("loading");
+    // the previous symbol's frame must not be read as this one's
+    for (const key of ["bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs"] as const) container.dataset[key] = "";
     if (!bookShow) {
       bookClient.close();
-      container.dataset.bookStatus = "";
-      container.dataset.bookBins = "";
       return;
     }
     bookClient.onStatus((s, status) => {

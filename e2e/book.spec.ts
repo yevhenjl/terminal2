@@ -80,11 +80,16 @@ test("B hides and shows the strip, and the choice is saved", async ({ page }) =>
   await expect.poll(() => puts.at(-1)?.bookShow).toBe(true);
 });
 
-test("a symbol that is not on Bybit says so instead of drawing an empty strip", async ({ page }) => {
+test("a symbol that is not on Bybit says so, and the previous symbol's bins are gone", async ({ page }) => {
   // the fixtures hold the book of BTCUSDT only: every other symbol maps to «absent»
-  await mockSettings(page, { lastSymbol: "ETHUSDT" });
+  await mockSettings(page);
   await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
+  await bringBookIntoView(page);
+  await expect.poll(async () => (await bins(page)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+  await page.locator('[data-testid=asset-row][data-symbol=ETHUSDT]').click();
   await expect(chart(page)).toHaveAttribute("data-book-status", "absent", { timeout: 30_000 });
+  expect(await bins(page)).toEqual([]);
 });
 
 test("the chart keeps ≥ 50 FPS with the strip on while it is zoomed and scrolled", async ({ page }) => {

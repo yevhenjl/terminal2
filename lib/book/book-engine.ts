@@ -197,9 +197,9 @@ export class BybitBookEngine {
     if (!bybit || !controller) return;
     this.snapshotInFlight = true;
     this.armResync();
-    // a hung request must not hold off the next try past the resync window
+    // a hung request must not hold off the next try for long
     const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), CFG.resyncSec * 1000);
+    const timer = setTimeout(() => timeout.abort(), CFG.snapshotTimeoutSec * 1000);
     const signal = AbortSignal.any([controller.signal, timeout.signal]);
     this.opts.fetchSnapshot(bybit.symbol, signal).finally(() => clearTimeout(timer)).then(
       (snapshot) => {
