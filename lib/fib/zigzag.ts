@@ -30,7 +30,8 @@ export interface ZigZagRule {
  * ZigZag over High / Low of closed candles (PRD §7): a peak is confirmed when a later Low is more than θ below it,
  * a trough when a later High is more than θ above it, θ = atrMult · ATR at the candle that confirms. Only candles
  * up to the current one are read (ATR is Wilder's, causal too), so a pivot confirmed once stays where it is when
- * candles are appended. A candle that makes a new extreme is not also checked for the reversal: the order of its
+ * candles are appended. The guarantee is append-only: the ATR seed and the first pivot depend on where the input
+ * starts, so prepending older history may move the oldest pivots (the recent ones re-sync within a few legs). A candle that makes a new extreme is not also checked for the reversal: the order of its
  * High and Low inside the candle is unknown. Nothing is confirmed while ATR warms up.
  */
 export function zigzag(candles: readonly Hlc[], rule: ZigZagRule): ZigZag {
@@ -52,11 +53,18 @@ export function zigzag(candles: readonly Hlc[], rule: ZigZagRule): ZigZag {
       const peak = hi < i && candles[hi].h - l > theta;
       const trough = lo < i && h - candles[lo].l > theta;
       if (!peak && !trough) continue;
-      // both: the earlier extreme is the first pivot, the move to the later one is already under way
-      const first = peak && (!trough || hi < lo) ? "high" : "low";
-      const p = first === "high" ? hi : lo;
-      pivots.push({ index: p, price: first === "high" ? candles[p].h : candles[p].l, kind: first, confirmedAt: i });
-      cand = extremeAfter(candles, p, i, first === "high" ? "low" : "high");
+      const pivotAt = (index: number, kind: "high" | "low"): Pivot =>
+        ({ index, price: kind === "high" ? candles[index].h : candles[index].l, kind, confirmedAt: i });
+      if (peak && trough) {
+        // both extremes are already left by more than θ: both are pivots, the earlier first
+        const [first, second] = hi < lo ? [pivotAt(hi, "high"), pivotAt(lo, "low")] : [pivotAt(lo, "low"), pivotAt(hi, "high")];
+        pivots.push(first, second);
+        cand = extremeAfter(candles, second.index, i, second.kind === "high" ? "low" : "high");
+        continue;
+      }
+      const first = pivotAt(peak ? hi : lo, peak ? "high" : "low");
+      pivots.push(first);
+      cand = extremeAfter(candles, first.index, i, first.kind === "high" ? "low" : "high");
       continue;
     }
     if (cand.kind === "high" ? h > cand.price : l < cand.price) {
@@ -91,19 +99,20 @@ export interface SwingLeg {
 }
 
 export interface SwingLegRule extends ZigZagRule {
-  /** A leg shorter than minLegAtr · ATR (ATR at B) is skipped for the one before it (PRD §7: 2). */
+  /** A last leg shorter than minLegAtr · ATR (ATR at B) gives way to the one before it (PRD §7: 2). */
   minLegAtr: number;
 }
 
 /**
  * The Swing Leg (PRD §7, GLOSSARY): the last completed ZigZag move A → B, both pivots confirmed, at least
- * minLegAtr · ATR long; a shorter one gives way to the one before it, and so on back. Null when no leg qualifies.
+ * minLegAtr · ATR long; a shorter one gives way to the one before it. Null when neither qualifies.
  */
 export function lastSwingLeg(candles: readonly Hlc[], rule: SwingLegRule, zz: ZigZag = zigzag(candles, rule)): SwingLeg | null {
   const { pivots } = zz;
   if (pivots.length < 2) return null;
   const atr = atrWilder(candles, rule.atrPeriod);
-  for (let j = pivots.length - 1; j >= 1; j--) {
+  // PRD §7 item 2: the last leg, or else the one before it; nothing older (it would be far off-screen)
+  for (let j = pivots.length - 1; j >= Math.max(1, pivots.length - 2); j--) {
     const a = pivots[j - 1];
     const b = pivots[j];
     const atrB = atr[b.index];

@@ -120,6 +120,12 @@ test("Z switches the anchor to the last Swing Leg and back, and the choice is sa
   const leg = lastSwingLeg(closed, DEFAULTS.fib.zigzag);
   expect(leg).not.toBeNull();
   const { a, b } = leg!;
+  // independent of the ZigZag code: A and B are a trough and a peak (or the reverse) of the served sine, > 2·ATR apart
+  const near = (i: number) => closed.slice(Math.max(0, i - 5), i + 6);
+  for (const p of [a, b]) {
+    expect(p.price).toBe(p.kind === "high" ? Math.max(...near(p.index).map((c) => c.h)) : Math.min(...near(p.index).map((c) => c.l)));
+  }
+  expect(a.kind).not.toBe(b.kind);
   await expect(chart(page)).toHaveAttribute(
     "data-fib-leg", `${closed[a.index].t}:${a.price} ${closed[b.index].t}:${b.price}`,
   );

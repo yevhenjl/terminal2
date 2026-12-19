@@ -81,6 +81,35 @@ describe("zigzag", () => {
     expect(zigzag(flat, RULE).pivots).toEqual([]);
   });
 
+  it("confirms both extremes when the first candle with ATR has left both by more than θ", () => {
+    const flat = (h = 100.5, l = 99.5) => ({ h, l, c: 100 });
+    const candles = Array.from({ length: 16 }, () => flat());
+    candles[3] = flat(110, 99.5);
+    candles[8] = flat(100.5, 90);
+    candles[13] = flat(101, 99);
+    candles[14] = flat(92, 91);
+    candles[15] = flat(100.5, 85);
+    const zz = zigzag(candles, RULE);
+    expect(zz.pivots.map((p) => [p.index, p.kind, p.confirmedAt])).toEqual([[3, "high", 13], [8, "low", 13], [13, "high", 14]]);
+    expect(zz.pending).toMatchObject({ index: 15, kind: "low", price: 85 });
+  });
+
+  it("keeps the earliest of equal highs as the pivot", () => {
+    const up = Array.from({ length: 30 }, (_, i) => ({ h: 100 + i + 0.5, l: 100 + i - 0.5, c: 100 + i }));
+    const tie = [{ h: 129.5, l: 128, c: 129 }, { h: 129.5, l: 128.5, c: 129 }, { h: 126, l: 124, c: 125 }];
+    const zz = zigzag([...up, ...tie], RULE);
+    expect(zz.pivots.at(-1)).toMatchObject({ index: 29, kind: "high", price: 129.5 });
+  });
+
+  it("keeps the recent pivots when older history is prepended", () => {
+    const candles = path(TURNS, WIGGLES);
+    const recent = zigzag(candles.slice(40), RULE).pivots.map((p) => p.index + 40);
+    const full = zigzag(candles, RULE).pivots.map((p) => p.index);
+    // the seeds differ, the pivots from the second leg of the shorter input on are the same
+    expect(full.slice(-6)).toEqual(recent.slice(-6));
+    expect(lastSwingLeg(candles.slice(40), LEG_RULE)?.b.index).toBe(lastSwingLeg(candles, LEG_RULE)!.b.index - 40);
+  });
+
   it("does not take a reversal on the candle that makes the new extreme", () => {
     // steady rise, then one wide candle with a new High and a Low far below: the peak is confirmed by the next one
     const up = Array.from({ length: 30 }, (_, i) => ({ h: 100 + i + 0.5, l: 100 + i - 0.5, c: 100 + i }));
@@ -112,6 +141,12 @@ describe("lastSwingLeg", () => {
     const leg = lastSwingLeg(candles, { ...RULE, minLegAtr: (last + before) / 2 });
     expect(leg).toMatchObject({ a: { index: 135, kind: "low" }, b: { index: 165, kind: "high" }, up: true });
     expect(lastSwingLeg(candles, { ...RULE, minLegAtr: 1000 })).toBeNull();
+    // only the leg before the last one is tried: with both too short there is no leg, older ones are not searched
+    const tooLong = Math.max(last, before) + 0.01;
+    const { pivots } = zigzag(candles, RULE);
+    const older = pivots.slice(1, -2).map((b, j) => Math.abs(b.price - pivots[j].price) / (atr[b.index] ?? 1));
+    expect(Math.max(...older)).toBeGreaterThan(tooLong);
+    expect(lastSwingLeg(candles, { ...RULE, minLegAtr: tooLong })).toBeNull();
   });
 
   it("is null without two confirmed pivots", () => {
