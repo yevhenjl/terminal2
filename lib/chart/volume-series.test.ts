@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import klines from "@/fixtures/binance/klines-BTCUSDT-5m-120.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
 import type { Candle } from "@/lib/types";
-import { buildVolumeView, VOLUME_SMA_PERIOD, volumeColors } from "./volume-series";
+import { buildCvdLine, buildDeltaBars, buildVolumeView, VOLUME_SMA_PERIOD, volumeColors } from "./volume-series";
 
 const T = 300_000;
 const candle = (i: number, over: Partial<Candle> = {}): Candle => ({
@@ -98,5 +98,20 @@ describe("projection tail of the forming candle", () => {
     expect(view([...history, f], "usdt", f.t + 0.5 * T).bars[70].color).toBe(volumeColors.up.bright);
     // without a projection (first 25%) the 1500 so far is below 2×SMA20 ≈ 2150
     expect(view([...history, f], "usdt", f.t + 0.1 * T).bars[70].color).toBe(volumeColors.up.normal);
+  });
+});
+
+describe("delta bars and CVD line (PRD §8)", () => {
+  test("delta: around zero, green up for buys, red down for sells", () => {
+    const bars = buildDeltaBars([candle(0, { takerBuyQv: 700 }), candle(1, { takerBuyQv: 200 })]);
+    expect(bars).toEqual([
+      { time: 0, value: 400, color: volumeColors.up.normal },
+      { time: 300, value: -600, color: volumeColors.down.normal },
+    ]);
+  });
+
+  test("CVD: whitespace before the anchor, running sum from it", () => {
+    const line = buildCvdLine([candle(0, { takerBuyQv: 700 }), candle(1, { takerBuyQv: 200 }), candle(2, { takerBuyQv: 600 })], { from: 1 });
+    expect(line).toEqual([{ time: 0 }, { time: 300, value: -600 }, { time: 600, value: -400 }]);
   });
 });

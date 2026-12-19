@@ -59,6 +59,12 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         onChange={(impulseMode) => onChange({ impulseMode })}
       />
 
+      <SelectField
+        label="CVD: начало отсчёта" value={settings.cvdAnchor}
+        options={[["firstVisible", "Первая видимая свеча"], ["utcDay", "00:00 UTC"]]}
+        onChange={(cvdAnchor) => onChange({ cvdAnchor })}
+      />
+
       <NotifySettings notify={settings.notify} onChange={(notify) => onChange({ notify })} onTestSound={onTestSound} />
 
       {saveError && (

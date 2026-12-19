@@ -1,5 +1,6 @@
 import type { LineData, UTCTimestamp, WhitespaceData } from "lightweight-charts";
 import { applyWarmup } from "@/lib/indicators/warmup";
+import { candleDelta, cvd, type CvdAnchor } from "@/lib/indicators/delta";
 import { projectVolume, shouldProject } from "@/lib/indicators/volume";
 import type { Candle } from "@/lib/types";
 
@@ -74,4 +75,24 @@ export function buildVolumeView(candles: Candle[], { unit, tfMs, nowMs }: Volume
   });
   const projection = projected === null ? null : { time: seconds(lastCandle.t), value: projected, color: shade(lastCandle).tail };
   return { bars, sma, projection };
+}
+
+/** Modes of the volume pane (PRD §8): «Объём» (default), «Дельта», «CVD». */
+export type VolumeMode = "volume" | "delta" | "cvd";
+
+/** Delta bars around zero (PRD §8): green up = aggressive buys prevail, red down = sells. Always USDT. */
+export function buildDeltaBars(candles: Candle[]): VolumeBar[] {
+  return candles.map((c) => {
+    const value = candleDelta(c);
+    return { time: seconds(c.t), value, color: (value >= 0 ? volumeColors.up : volumeColors.down).normal };
+  });
+}
+
+/** CVD line on every candle's time (PRD §8); whitespace before the anchor. Always USDT. */
+export function buildCvdLine(candles: Candle[], anchor: CvdAnchor): (LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>)[] {
+  const values = cvd(candles, anchor);
+  return candles.map((c, i) => {
+    const v = values[i];
+    return v === null ? { time: seconds(c.t) } : { time: seconds(c.t), value: v };
+  });
 }

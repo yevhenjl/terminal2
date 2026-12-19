@@ -18,7 +18,14 @@ describe("parseMarketEvent", () => {
   test("aggTrade: price and time of the trade", () => {
     expect(parseMarketEvent(aggTrade)).toEqual({
       kind: "aggTrade", symbol: "BTCUSDT", price: 45010.2, time: 1797494648099, eventTime: 1797494648100,
+      trade: { firstId: 1, lastId: 1, qty: 0.25, sellerAggressor: true },
     });
+  });
+
+  test("aggTrade without size, trade ids or side still gives the price, without a trade for the delta", () => {
+    const event = parseMarketEvent({ ...aggTrade, q: undefined, m: undefined });
+    expect(event).toMatchObject({ kind: "aggTrade", price: 45010.2 });
+    expect(event).not.toHaveProperty("trade");
     expect(parseMarketEvent({ ...aggTrade, E: undefined })).toMatchObject({ time: 1797494648099, eventTime: 1797494648099 });
   });
 

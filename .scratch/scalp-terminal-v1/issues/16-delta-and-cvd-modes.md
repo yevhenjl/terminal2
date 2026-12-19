@@ -6,7 +6,7 @@ PRD: §8 «Дельта и CVD». Original task: T09b.
 
 **Blocked by:** 10 Volume and OI panes (Binance)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Delta and CVD match hand calculation on fixture
-- [ ] CVD anchor setting switches between first visible candle and 00:00 UTC
+- [x] Delta and CVD match hand calculation on fixture
+- [x] CVD anchor setting switches between first visible candle and 00:00 UTC

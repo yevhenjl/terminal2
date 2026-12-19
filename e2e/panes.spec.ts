@@ -155,3 +155,98 @@ test("pane heights can be dragged by the separators", async ({ page }) => {
   await expect.poll(async () => (await heights())[1], { timeout: 3000 }).toBeGreaterThan(before[1] + 40);
   await expect.poll(async () => (await heights())[0]).toBeLessThan(before[0] - 40);
 });
+
+test("volume pane modes: «Дельта» is 2·takerBuyQuote − quoteVolume, «CVD» sums it from the first visible candle", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await expect(page.getByTestId("volume-mode-volume")).toHaveAttribute("aria-pressed", "true");
+
+  // synthetic candles: quote volume 450 000, taker buys 200 000 → Δ = −50 000 on every candle
+  await page.getByTestId("volume-mode-delta").click();
+  await expect(chart(page)).toHaveAttribute("data-volume-mode", "delta");
+  await expect(page.getByTestId("volume-value")).toHaveText("-50.00K");
+  await expect(page.getByTestId("volume-sma")).toHaveCount(0);
+  await expect(page.getByTestId("volume-unit")).toHaveCount(0);
+
+  await page.getByTestId("volume-mode-cvd").click();
+  await expect(chart(page)).toHaveAttribute("data-volume-mode", "cvd");
+  await expect(page.getByTestId("cvd-anchor")).toHaveText("от первой видимой");
+  const expectCvdFromFirstVisible = async () => {
+    const from = Number(await chart(page).getAttribute("data-cvd-from"));
+    const bars = Number(await chart(page).getAttribute("data-volume-bars"));
+    expect(from).toBeGreaterThan(0);
+    expect(Number(await chart(page).getAttribute("data-volume-last"))).toBe(-50_000 * (bars - from));
+    return from;
+  };
+  let before = 0;
+  await expect(async () => { before = await expectCvdFromFirstVisible(); }).toPass();
+
+  // drag the chart to the right: earlier candles come into view, so i₀ moves left and the sum grows
+  const box = (await chart(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3, { steps: 10 });
+  await page.mouse.up();
+  await expect(async () => {
+    const after = await expectCvdFromFirstVisible();
+    expect(after).toBeLessThan(before);
+  }).toPass();
+});
+
+test("CVD from 00:00 UTC (setting): the sum starts with the first candle of the UTC day", async ({ page }) => {
+  await mockBackend(page, { settings: { cvdAnchor: "utcDay" } });
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await page.getByTestId("volume-mode-cvd").click();
+  await expect(page.getByTestId("cvd-anchor")).toHaveText("с 00:00 UTC");
+  await expect(chart(page)).toHaveAttribute("data-cvd-from", "");
+  await expect(async () => {
+    const step = 300_000;
+    const lastOpen = Math.floor(Date.now() / step) * step;
+    const dayStart = Math.floor(lastOpen / 86_400_000) * 86_400_000;
+    const today = Math.min(300, (lastOpen - dayStart) / step + 1);
+    expect(Number(await chart(page).getAttribute("data-volume-last"))).toBe(-50_000 * today);
+  }).toPass();
+});
+
+test("the gear switches the CVD start and saves it on the server", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await page.getByTestId("volume-mode-cvd").click();
+  await expect(page.getByTestId("cvd-anchor")).toHaveText("от первой видимой");
+  await page.getByRole("button", { name: /настройки/i }).click();
+  await page.getByLabel("CVD: начало отсчёта").selectOption("utcDay");
+  await expect(page.getByTestId("cvd-anchor")).toHaveText("с 00:00 UTC");
+  expect(backend.settingsPuts).toContainEqual({ cvdAnchor: "utcDay" });
+});
+
+test("delta cross-check: a candle seen whole on @aggTrade matches its kline delta", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await expect.poll(() => backend.messages.some((m) => m.params.includes("btcusdt@aggTrade"))).toBe(true);
+  await page.getByTestId("volume-mode-delta").click();
+
+  const t0 = makeCandles("5m", 1)[0].t;
+  let id = 1000;
+  const trade = (T: number, q: string, m: boolean) => {
+    const f = id;
+    id += 3;
+    return { e: "aggTrade", E: T, a: f, s: "BTCUSDT", p: "45000", q, f, l: f + 2, T, m };
+  };
+  backend.push(trade(t0 - 1, "1", false)); // the trade before the candle: proves its first trade is seen
+  backend.push(trade(t0 + 1_000, "6", false)); // buy 270 000
+  backend.push(trade(t0 + 2_000, "4", true)); // sell 180 000
+  backend.push({
+    e: "kline", E: t0 + 300_001, s: "BTCUSDT",
+    k: {
+      t: t0, T: t0 + 299_999, s: "BTCUSDT", i: "5m", o: "45000", c: "45000", h: "45000", l: "45000",
+      v: "10", n: 6, x: true, q: "450000", V: "6", Q: "270000", B: "0", f: 1000, L: 1005,
+    },
+  });
+  backend.push(trade(t0 + 300_010, "1", false)); // a trade of the next candle: all of t0's trades are in
+  await expect(chart(page)).toHaveAttribute("data-delta-check", "ok:0.000");
+  await expect(page.getByTestId("delta-check")).toHaveText("aggTrade ✓");
+});

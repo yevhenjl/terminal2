@@ -42,6 +42,21 @@ test("the last price follows aggTrade; events of other symbols are ignored", () 
   expect(ticker_.snapshot().lastPrice).toBe(101.25);
 });
 
+test("trades with size, ids and side go to the trade listeners for the delta check; price-only ones do not", () => {
+  const stream = fakeStream();
+  const t = new LiveTicker({ symbol: "BTCUSDT", stream, fetchFundingInterval: async () => 8 });
+  t.start();
+  const trades: unknown[] = [];
+  const off = t.subscribeTrades((trade) => trades.push(trade));
+  stream.emit({ ...aggTrade("100.5"), f: 7, l: 9, m: true });
+  stream.emit(aggTrade("101")); // no f / l / m
+  stream.emit({ ...aggTrade("50", "ETHUSDT"), f: 1, l: 1, m: false });
+  expect(trades).toEqual([{ firstId: 7, lastId: 9, qty: 1, sellerAggressor: true, time: 5, price: 100.5 }]);
+  off();
+  stream.emit({ ...aggTrade("100.5"), f: 10, l: 10, m: false });
+  expect(trades).toHaveLength(1);
+});
+
 test("mark price, funding and 24h change are exposed; funding is normalised with the symbol's interval", async () => {
   const stream = fakeStream();
   const t = new LiveTicker({ symbol: "BTCUSDT", stream, fetchFundingInterval: async () => 4 });

@@ -4,6 +4,7 @@ import {
   aggTradeStreamName, markPriceStreamName, parseMarketEvent, tickerStreamName,
 } from "@/lib/exchange/binance/market-stream";
 import { backoffDelayMs, type WsManager } from "@/lib/ws/ws-manager";
+import type { AggTrade } from "./agg-delta";
 import { LatencyStats, type LatencySummary } from "./latency-stats";
 
 export interface TickerSnapshot {
@@ -43,6 +44,7 @@ export interface LiveTickerOptions {
 export class LiveTicker {
   private current: TickerSnapshot = EMPTY;
   private readonly listeners = new Set<() => void>();
+  private readonly tradeListeners = new Set<(trade: AggTrade) => void>();
   private unsubscribe: (() => void) | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
@@ -87,6 +89,12 @@ export class LiveTicker {
     return () => this.listeners.delete(listener);
   };
 
+  /** Every aggTrade that carries size and side, for the delta cross-check (PRD §8); no snapshot change involved. */
+  subscribeTrades = (listener: (trade: AggTrade) => void): (() => void) => {
+    this.tradeListeners.add(listener);
+    return () => this.tradeListeners.delete(listener);
+  };
+
   private update(patch: Partial<TickerSnapshot>): void {
     const next = { ...this.current, ...patch };
     const rate = next.fundingRate;
@@ -103,6 +111,10 @@ export class LiveTicker {
     switch (event.kind) {
       case "aggTrade":
         this.latencyStats.add((this.opts.now ?? Date.now)() - event.eventTime);
+        if (event.trade) {
+          const trade = { ...event.trade, time: event.time, price: event.price };
+          for (const listener of [...this.tradeListeners]) listener(trade);
+        }
         this.update({ lastPrice: event.price });
         break;
       case "markPrice":

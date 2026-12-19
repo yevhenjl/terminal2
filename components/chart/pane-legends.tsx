@@ -4,13 +4,16 @@ import { useSyncExternalStore } from "react";
 import { DEFAULTS } from "@/config/defaults";
 import { formatCompact, oiDeltas, type OiUnit } from "@/lib/chart/oi-series";
 import type { OiFeed, OiSnapshot } from "@/lib/chart/oi-feed";
-import type { VolumeUnit } from "@/lib/chart/volume-series";
+import type { DeltaCheck } from "@/lib/chart/agg-delta";
+import type { VolumeMode, VolumeUnit } from "@/lib/chart/volume-series";
+import type { Settings } from "@/lib/types";
 import type { OiSource } from "@/lib/exchange/binance/open-interest";
 
 const EMPTY: OiSnapshot = { points: [], loaded: false, exhausted: false, bybit: null, bybitLive: null };
 const noop = () => () => {};
 const DASH = "—";
 const UNIT_OPTIONS: ["usdt" | "coins", string][] = [["usdt", "USDT"], ["coins", "монеты"]];
+const MODE_OPTIONS: [VolumeMode, string][] = [["volume", "Объём"], ["delta", "Дельта"], ["cvd", "CVD"]];
 const SOURCE_OPTIONS: [OiSource, string][] = [["binance", "Binance"], ["sum", "Сумма"]];
 
 const legendBox = "pointer-events-none absolute left-2 z-10 flex items-center gap-3 rounded bg-background/70 px-2 py-0.5 text-xs text-muted-foreground";
@@ -39,24 +42,51 @@ const tone = (value: number | null) => (value === null || value === 0 ? "" : val
 
 export interface VolumeLegendProps {
   top: number;
+  mode: VolumeMode;
+  onModeChange: (mode: VolumeMode) => void;
   unit: VolumeUnit;
   onUnitChange: (unit: VolumeUnit) => void;
-  /** Volume of the newest candle in the shown unit, and SMA20 (null while warming up). */
+  /** Newest value of the mode (volume in the shown unit, delta or CVD in USDT), and SMA20 (null while warming up). */
   value: number | null;
   sma: number | null;
+  cvdAnchor: Settings["cvdAnchor"];
+  /** Newest comparison of a closed candle's kline delta with its aggTrades; null before the first one. */
+  check: DeltaCheck | null;
 }
 
-/** Top-left of the volume pane (PRD §8): current volume, SMA20 and the USDT / coins switch. */
-export function VolumeLegend({ top, unit, onUnitChange, value, sma }: VolumeLegendProps) {
+const signed = (value: number) => `${value > 0 ? "+" : ""}${formatCompact(value)}`;
+
+/**
+ * Top-left of the volume pane (PRD §8): the «Объём / Дельта / CVD» switch, the newest value of the mode, SMA20 and
+ * the USDT / coins switch for volume, the aggTrade cross-check for delta, the start of the sum for CVD.
+ * Delta and CVD are in USDT only: a kline carries taker buys in coins, but the delta of PRD §8 is in quote volume.
+ */
+export function VolumeLegend({ top, mode, onModeChange, unit, onUnitChange, value, sma, cvdAnchor, check }: VolumeLegendProps) {
   return (
     <div className={legendBox} style={{ top: top + 2 }} data-testid="volume-legend">
-      <span>Объём</span>
-      <span className="font-mono tabular-nums text-foreground" data-testid="volume-value">{value === null ? DASH : formatCompact(value)}</span>
-      <span>SMA20 <span className="font-mono tabular-nums" data-testid="volume-sma">{sma === null ? DASH : formatCompact(sma)}</span></span>
-      <UnitToggle
-        testId="volume-unit" value={unit} onChange={onUnitChange}
-        options={UNIT_OPTIONS}
-      />
+      <UnitToggle testId="volume-mode" value={mode} onChange={onModeChange} options={MODE_OPTIONS} />
+      <span className={`font-mono tabular-nums ${mode === "volume" ? "text-foreground" : tone(value)}`} data-testid="volume-value">
+        {value === null ? DASH : mode === "volume" ? formatCompact(value) : signed(value)}
+      </span>
+      {mode === "volume" && (
+        <>
+          <span>SMA20 <span className="font-mono tabular-nums" data-testid="volume-sma">{sma === null ? DASH : formatCompact(sma)}</span></span>
+          <UnitToggle testId="volume-unit" value={unit} onChange={onUnitChange} options={UNIT_OPTIONS} />
+        </>
+      )}
+      {mode === "delta" && check && (
+        <span
+          data-testid="delta-check"
+          title={`Сверка с aggTrade по свече ${new Date(check.t).toISOString().slice(11, 16)} UTC: kline ${signed(check.kline)}, aggTrade ${signed(check.agg)}`}
+          className={check.ok ? "" : "text-amber-500"}
+        >
+          {check.ok ? "aggTrade ✓" : `aggTrade ≠ ${check.diffPct.toFixed(2)}%`}
+        </span>
+      )}
+      {mode === "cvd" && (
+        <span data-testid="cvd-anchor">{cvdAnchor === "utcDay" ? "с 00:00 UTC" : "от первой видимой"}</span>
+      )}
+      {mode !== "volume" && <span>USDT</span>}
     </div>
   );
 }
