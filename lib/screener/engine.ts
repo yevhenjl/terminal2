@@ -3,7 +3,10 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import { parseMiniTickerFrame, type Ticker24h } from "@/lib/exchange/binance/tickers";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { WsManager } from "@/lib/ws/ws-manager";
-import type { TickerRow, TickersEvent } from "./events";
+import type { JournalEntry } from "@/lib/signals/journal";
+import type { Candle } from "@/lib/types";
+import type { DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent } from "./events";
+import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { PriceRing } from "./price-ring";
 
 export interface ScreenerEngineOptions {
@@ -15,11 +18,25 @@ export interface ScreenerEngineOptions {
   loadTickers: () => Promise<Ticker24h[]>;
   /** Exchange time in ms (local clock plus the measured offset). */
   now: () => number;
+  /** Impulse cold start (PRD §10.2): the last 1m klines of a symbol (`limit=6`); without it the buffer fills live. */
+  loadColdStart?: (symbol: string) => Promise<Candle[]>;
+  /** Appends to the `signals` journal (PRD §10.4); called at most once a second. */
+  journal?: (entries: JournalEntry[]) => void;
+  /** «Импульс» mode from the server settings, read every second. */
+  impulseMode?: () => ImpulseMode;
   log?: Logger;
 }
 
+/** What the engine publishes; `/api/stream` turns each into an SSE event of the same name. */
+export type EngineEvent =
+  | { type: "tickers"; data: TickersEvent }
+  | { type: "diff"; data: DiffEvent }
+  | { type: "signal"; data: SignalEvent };
+
 interface SymbolState {
   ring: PriceRing;
+  /** Sliding-window min/max of the Impulse (PRD §10.2). */
+  window: ImpulseWindow;
   last: number | null;
   change24hPct: number;
   quoteVolume24h: number;
@@ -28,6 +45,9 @@ interface SymbolState {
 }
 
 const CFG = DEFAULTS.screener;
+const IMPULSE = CFG.impulse;
+// Cold-start requests in flight at once; the REST limiter paces them anyway
+const COLD_START_CONCURRENCY = 4;
 
 const round = (x: number, decimals: number) => {
   const f = 10 ** decimals;
@@ -49,7 +69,12 @@ const sameRow = (a: TickerRow | null, b: TickerRow) =>
 export class ScreenerEngine {
   private readonly states = new Map<string, SymbolState>();
   private listed: Set<string> | null = null;
-  private readonly listeners = new Set<(event: TickersEvent) => void>();
+  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private readonly impulses = new ImpulseTracker();
+  /** The Impulse row of each symbol as last sent, to put only changes into `diff`. */
+  private readonly emittedImpulses = new Map<string, string>();
+  private tickers24hLoaded = false;
+  private coldStarted = false;
   private readonly log: Logger;
   private started = false;
   private unsubscribe: (() => void) | null = null;
@@ -74,6 +99,7 @@ export class ScreenerEngine {
 
   stop(): void {
     this.started = false;
+    this.coldStarted = false; // a later start fills the buffer again
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -81,8 +107,8 @@ export class ScreenerEngine {
     this.listedTimer = this.tickersTimer = this.tickTimer = null;
   }
 
-  /** Every row of the list as of now (the SSE `snapshot`). */
-  snapshot(): TickersEvent {
+  /** Every row of the list and every Signal row as of now (the SSE `snapshot`). */
+  snapshot(): SnapshotEvent {
     const ts = this.opts.now();
     const sec = Math.floor(ts / 1000);
     const tickers: TickerRow[] = [];
@@ -90,13 +116,20 @@ export class ScreenerEngine {
       const row = this.rowOf(symbol, state, sec);
       if (row) tickers.push(row);
     }
-    return { ts, tickers };
+    return { ts, tickers, impulses: this.impulses.rows() };
+  }
+
+  /** Every event the engine publishes (`tickers` once a second, `diff` and `signal` when there are any). */
+  onEvent(listener: (event: EngineEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   /** Called once a second with the rows that changed; returns the unsubscribe function. */
   onTickers(listener: (event: TickersEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.onEvent((event) => {
+      if (event.type === "tickers") listener(event.data);
+    });
   }
 
   stats(): { started: boolean; symbols: number } {
@@ -106,7 +139,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), last: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), last: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -140,21 +173,91 @@ export class ScreenerEngine {
   private tick(): void {
     const ts = this.opts.now();
     const sec = Math.floor(ts / 1000);
+    const mode = this.impulseMode();
     const changed: TickerRow[] = [];
+    const impulseEvents: ImpulseEvent[] = [];
     for (const [symbol, state] of this.states) {
       // TradFi, stablecoins and quarterlies are in the feed but not in the list: no history for them
       if (state.last === null || !this.listed?.has(symbol)) continue;
       state.ring.push(sec, state.last);
+      state.window.push(sec, state.last);
       const row = this.rowOf(symbol, state, sec);
       if (row && !sameRow(state.emitted, row)) {
         state.emitted = row;
         changed.push(row);
       }
+      impulseEvents.push(...this.impulseStep(symbol, state, sec, ts, mode));
+    }
+    // A symbol that dropped out of the list (delisted) lets its Signal run out like any other, and its
+    // repeat-rule memory is forgotten in time
+    for (const symbol of this.impulses.symbols()) {
+      if (!this.listed?.has(symbol)) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
+    this.publish({ type: "tickers", data: { ts, tickers: changed } });
+    this.publishImpulses(ts, impulseEvents);
+  }
+
+  /** The Impulse of one symbol at this second (PRD §10.2): only symbols at or above the turnover floor are scanned. */
+  private impulseStep(symbol: string, state: SymbolState, sec: number, ts: number, mode: ImpulseMode): ImpulseEvent[] {
+    const scanned = state.quoteVolume24h >= DEFAULTS.impulse.minQuoteVol24h;
+    const metrics = scanned && state.last !== null ? state.window.metrics(state.last) : null;
+    const condition = metrics ? impulseCondition(metrics, mode) : null;
+    const r5 = state.ring.changePct(sec, IMPULSE.windowSec);
+    return this.impulses.step(symbol, condition, r5, ts);
+  }
+
+  private impulseMode(): ImpulseMode {
+    try {
+      return this.opts.impulseMode?.() ?? IMPULSE.mode;
+    } catch (error) {
+      this.log.warn("screener: impulse mode unreadable, using the default", { error: String(error) });
+      return IMPULSE.mode;
+    }
+  }
+
+  /** Journal, `diff` (rows that changed and rows that left) and one `signal` per new Signal. */
+  private publishImpulses(ts: number, events: ImpulseEvent[]): void {
+    const journal: JournalEntry[] = [];
+    const signals: SignalEvent[] = [];
+    for (const event of events) {
+      const { row } = event;
+      journal.push({
+        signalId: row.id, ts, symbol: row.symbol, kind: "impulse5m", side: row.side,
+        event: event.type === "raised" ? "raised" : "state", state: row.state, payload: row,
+      });
+      if (event.type === "raised") signals.push({ ts, signal: event.signal });
+    }
+    if (journal.length > 0 && this.opts.journal) {
+      try {
+        this.opts.journal(journal);
+      } catch (error) {
+        this.log.warn("screener: signals journal write failed", { error: String(error) });
+      }
+    }
+
+    const upserts: ImpulseRow[] = [];
+    const current = new Map(this.impulses.rows().map((r) => [r.symbol, r]));
+    for (const [symbol, row] of current) {
+      const json = JSON.stringify(row);
+      if (this.emittedImpulses.get(symbol) === json) continue;
+      this.emittedImpulses.set(symbol, json);
+      upserts.push(row);
+    }
+    const removed: string[] = [];
+    for (const symbol of this.emittedImpulses.keys()) {
+      if (current.has(symbol)) continue;
+      this.emittedImpulses.delete(symbol);
+      removed.push(symbol);
+    }
+    if (upserts.length > 0 || removed.length > 0) this.publish({ type: "diff", data: { ts, impulses: upserts, removed } });
+    for (const signal of signals) this.publish({ type: "signal", data: signal });
+  }
+
+  private publish(event: EngineEvent): void {
     for (const listener of this.listeners) {
       try {
-        listener({ ts, tickers: changed });
+        listener(event);
       } catch (error) {
         this.log.warn("screener: listener failed", { error: String(error) });
       }
@@ -169,6 +272,7 @@ export class ScreenerEngine {
       for (const state of this.states.values()) state.emitted = null; // a changed list re-sends everything
       delayMs = DEFAULTS.rest.exchangeInfoCacheMin * 60_000;
       this.log.info("screener: list loaded", { symbols: this.listed.size });
+      void this.coldStart();
     } catch (error) {
       this.log.warn("screener: exchangeInfo load failed, retrying", { error: String(error) });
     }
@@ -184,9 +288,64 @@ export class ScreenerEngine {
         state.change24hPct = t.change24hPct;
         state.quoteVolume24h = t.quoteVolume24h;
       }
+      this.tickers24hLoaded = true;
+      void this.coldStart();
     } catch (error) {
       this.log.warn("screener: 24h tickers load failed, retrying", { error: String(error) });
       if (this.started) this.tickersTimer = setTimeout(() => void this.seedTickers(), CFG.loadRetrySec * 1000);
     }
+  }
+
+  /**
+   * Impulse cold start (PRD §10.2): once the list and the 24h turnovers are known, the last six 1m
+   * klines of every scanned symbol fill its price buffer, so the screener works at once instead of
+   * after five minutes. Each candle becomes open → first extreme → second extreme → close spread over its
+   * minute (the order of high and low is a guess from the candle's colour); live prices always win.
+   */
+  private async coldStart(): Promise<void> {
+    const load = this.opts.loadColdStart;
+    if (!load || this.coldStarted || !this.listed || !this.tickers24hLoaded) return;
+    this.coldStarted = true;
+    const symbols = [...this.states]
+      .filter(([symbol, s]) => this.listed!.has(symbol) && s.quoteVolume24h >= DEFAULTS.impulse.minQuoteVol24h)
+      .sort((a, b) => b[1].quoteVolume24h - a[1].quoteVolume24h)
+      .map(([symbol]) => symbol);
+    let filled = 0;
+    let failed = 0;
+    let next = 0;
+    const worker = async () => {
+      while (this.started && next < symbols.length) {
+        const symbol = symbols[next++];
+        try {
+          this.backfill(symbol, await load(symbol));
+          filled++;
+        } catch {
+          failed++;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: COLD_START_CONCURRENCY }, worker));
+    this.log.info("screener: impulse cold start done", { symbols: symbols.length, filled, failed });
+    // Nothing came back (REST down at boot): try again with the next exchangeInfo refresh
+    if (filled === 0 && failed > 0) this.coldStarted = false;
+  }
+
+  private backfill(symbol: string, candles: Candle[]): void {
+    const state = this.states.get(symbol);
+    if (!state || candles.length === 0) return;
+    const nowSec = Math.floor(this.opts.now() / 1000);
+    for (const c of candles) {
+      const start = Math.floor(c.t / 1000);
+      const span = Math.min(59, nowSec - 1 - start); // the forming candle only reaches up to now
+      // a candle from the future (clock skew) or older than the ring (a stale answer) would plant wrong prices
+      if (span < 0 || start + 59 < nowSec - CFG.priceBufferSec) continue;
+      const [first, second] = c.c >= c.o ? [c.l, c.h] : [c.h, c.l];
+      const points = span >= 3 ? [c.o, first, second, c.c] : [c.c];
+      points.forEach((price, i) => {
+        const at = points.length === 1 ? start + span : start + Math.round((span * i) / (points.length - 1));
+        state.ring.backfill(at, price);
+      });
+    }
+    state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
   }
 }

@@ -5,10 +5,11 @@ import { migrate, MIGRATIONS } from "./migrate";
 const tables = (db: Database.Database) =>
   (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
 
-test("migrate creates the settings table on an empty database", () => {
+test("migrate creates the settings and signals tables on an empty database", () => {
   const db = new Database(":memory:");
   migrate(db);
   expect(tables(db)).toContain("settings");
+  expect(tables(db)).toContain("signals");
 });
 
 test("migrate is idempotent: a second run changes nothing and keeps the data", () => {

@@ -140,3 +140,10 @@
 /* the duration is set inline from DEFAULTS.assets.flashMs */
 .flash-up { animation-name: flash-up; animation-timing-function: ease-out; }
 .flash-down { animation-name: flash-down; animation-timing-function: ease-out; }
+
+/* «Рекомендуемые» counter: pulses when a new Signal arrives (PRD §9); a new React key restarts it */
+@keyframes signal-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 oklch(0.795 0.184 86.047 / 70%); }
+  50% { transform: scale(1.25); box-shadow: 0 0 0 6px oklch(0.795 0.184 86.047 / 0%); }
+}
+.signal-pulse { animation: signal-pulse 600ms ease-out 3; }

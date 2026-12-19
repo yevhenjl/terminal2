@@ -3,8 +3,10 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
+import type { JournalEntry } from "@/lib/signals/journal";
+import type { Candle } from "@/lib/types";
 import type { TickersEvent } from "./events";
-import { ScreenerEngine } from "./engine";
+import { ScreenerEngine, type EngineEvent } from "./engine";
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -168,6 +170,144 @@ describe("ScreenerEngine", () => {
     engine.start();
     await advance(100);
     expect(engine.stats()).toEqual({ started: true, symbols: 2 });
+    engine.stop();
+  });
+});
+
+describe("ScreenerEngine: Impulse", () => {
+  function setupImpulse(over: Partial<ConstructorParameters<typeof ScreenerEngine>[0]> = {}) {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const journal: JournalEntry[] = [];
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("SOLUSDT")], loadTickers: async () => [],
+      now: () => Date.now(), log: quietLog, journal: (e) => journal.push(...e), ...over,
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    return { engine, events, journal };
+  }
+  type DataOf = { [E in EngineEvent as E["type"]]: E["data"] };
+  const of = <T extends keyof DataOf>(events: EngineEvent[], type: T): DataOf[T][] =>
+    events.filter((e) => e.type === type).map((e) => e.data as DataOf[T]);
+
+  test("a 5% move raises one `signal`, a `diff` row, and a journal line, within a second of the frame", async () => {
+    const { engine, events, journal } = setupImpulse();
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(60_000);
+    frame(mini("SOLUSDT", 104.9));
+    await advance(1000);
+    expect(of(events, "signal")).toEqual([]);
+
+    const sentAt = Date.now();
+    frame(mini("SOLUSDT", 105));
+    await advance(1000);
+    const signals = of(events, "signal");
+    expect(signals).toHaveLength(1);
+    expect(signals[0].signal).toMatchObject({ symbol: "SOLUSDT", kind: "impulse5m", side: "long", movePct: 5 });
+    expect(signals[0].ts - sentAt).toBeLessThanOrEqual(1000);
+    expect(of(events, "diff").at(-1)).toMatchObject({ impulses: [{ symbol: "SOLUSDT", state: "active", m5Pct: 5 }], removed: [] });
+    expect(engine.snapshot().impulses).toHaveLength(1);
+    expect(journal).toMatchObject([{ symbol: "SOLUSDT", kind: "impulse5m", event: "raised", state: "active" }]);
+    engine.stop();
+  });
+
+  test("`diff` carries only changes: nothing while the row stands still, `removed` when it leaves", async () => {
+    const { engine, events, journal } = setupImpulse();
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    const diffs = () => of(events, "diff").length;
+    const before = diffs();
+    await advance(3000); // same price, same window: the row does not change
+    expect(diffs()).toBe(before);
+
+    await advance(300_000); // the low leaves the window: the condition stops, tail for 10 min
+    expect(engine.snapshot().impulses[0].state).toBe("tail");
+    await advance(600_000);
+    expect(engine.snapshot().impulses).toEqual([]);
+    expect(of(events, "diff").at(-1)).toMatchObject({ impulses: [], removed: ["SOLUSDT"] });
+    expect(journal.map((j) => j.state)).toEqual(["active", "tail", "expired"]);
+    engine.stop();
+  });
+
+  test("symbols below 10M of 24h turnover are not scanned", async () => {
+    const { engine, events } = setupImpulse();
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100, 100, 9_000_000));
+    await advance(1000);
+    frame(mini("SOLUSDT", 110, 100, 9_000_000));
+    await advance(1000);
+    expect(of(events, "signal")).toEqual([]);
+    engine.stop();
+  });
+
+  test("«Волатильность» mode signals on the range after the price came back", async () => {
+    let mode: "move" | "volatility" = "move";
+    const { engine, events } = setupImpulse({ impulseMode: () => mode });
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 94));
+    await advance(1000);
+    frame(mini("SOLUSDT", 97));
+    await advance(1000);
+    expect(of(events, "signal")).toHaveLength(1); // the drop itself (−6%) in the default mode
+    expect(engine.snapshot().impulses[0]).toMatchObject({ side: "short", state: "tail" }); // back to −3%: over
+    mode = "volatility";
+    await advance(1000);
+    // the range 100 → 94 is still in the window; the later extreme is the low, so it is the short Signal again
+    expect(engine.snapshot().impulses[0]).toMatchObject({ state: "active", side: "short" });
+    expect(engine.snapshot().impulses[0].m5Pct).toBeCloseTo(-(100 / 94 - 1) * 100, 1);
+    engine.stop();
+  });
+
+  test("cold start fills the buffer from 1m klines, so a move that started before the start is seen at once", async () => {
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000) * 60_000;
+    const candle = (t: number, o: number, h: number, l: number, c: number): Candle => ({
+      t, o, h, l, c, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: t + 60_000 <= now,
+    });
+    const loadColdStart = vi.fn(async (symbol: string) =>
+      symbol === "SOLUSDT"
+        ? [candle(minute - 240_000, 100, 100.5, 99.8, 100), candle(minute - 180_000, 100, 101, 99.9, 101),
+           candle(minute - 120_000, 101, 102, 100.9, 102), candle(minute - 60_000, 102, 103, 101.9, 103),
+           candle(minute, 103, 103.5, 102.9, 103.4)]
+        : [],
+    );
+    const { engine, events } = setupImpulse({
+      loadColdStart,
+      loadTickers: async () => [
+        { symbol: "SOLUSDT", last: 103.4, change24hPct: 0, quoteVolume24h: 5e8 },
+        { symbol: "BTCUSDT", last: 1, change24hPct: 0, quoteVolume24h: 5e6 },
+      ],
+    });
+    engine.start();
+    await advance(100);
+    expect(loadColdStart.mock.calls.map((c) => c[0])).toEqual(["SOLUSDT"]); // BTC is below the 10M floor here
+    frame(mini("SOLUSDT", 105, 100, 5e8)); // +5.2% from the cold-start low of 99.8
+    await advance(1000);
+    expect(of(events, "signal")).toHaveLength(1);
+    expect(engine.snapshot().impulses[0].m5Pct).toBeCloseTo((105 / 99.8 - 1) * 100, 1);
+    engine.stop();
+  });
+
+  test("a failing journal does not stop the screener", async () => {
+    const { engine, events } = setupImpulse({ journal: () => { throw new Error("disk full"); } });
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    expect(of(events, "signal")).toHaveLength(1);
+    expect(quietLog.warn).toHaveBeenCalledWith("screener: signals journal write failed", expect.anything());
     engine.stop();
   });
 });

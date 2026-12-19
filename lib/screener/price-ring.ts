@@ -22,6 +22,20 @@ export class PriceRing {
     if (sec > this.newest) this.newest = sec;
   }
 
+  /**
+   * Fills a second from older data (the cold start's 1m klines): a second newer than the ring's newest
+   * is a plain `push`; an older one inside the ring is written only where no price of that second was
+   * recorded, so live prices always win.
+   */
+  backfill(sec: number, price: number): void {
+    if (sec > this.newest) return this.push(sec, price);
+    if (sec <= this.newest - this.capacity) return;
+    const slot = sec % this.capacity;
+    if (this.stamps[slot] === sec) return;
+    this.prices[slot] = price;
+    this.stamps[slot] = sec;
+  }
+
   /** The price in force at second `sec`: the latest one recorded at or before it, within the ring. */
   priceAt(sec: number): number | null {
     if (this.newest === -Infinity) return null; // nothing recorded yet

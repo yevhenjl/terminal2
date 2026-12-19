@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { TickerRow, TickersEvent } from "@/lib/screener/events";
+import type { EngineEvent } from "@/lib/screener/engine";
+import type { SnapshotEvent, TickerRow, TickersEvent } from "@/lib/screener/events";
 import { createStreamResponse } from "./stream";
 
 const row = (symbol: string, last: number): TickerRow => ({
@@ -7,15 +8,16 @@ const row = (symbol: string, last: number): TickerRow => ({
 });
 
 function fakeEngine() {
-  const listeners = new Set<(e: TickersEvent) => void>();
+  const listeners = new Set<(e: EngineEvent) => void>();
   return {
     listeners,
-    snapshot: (): TickersEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)] }),
-    onTickers: (fn: (e: TickersEvent) => void) => {
+    snapshot: (): SnapshotEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [] }),
+    onEvent: (fn: (e: EngineEvent) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    emit: (e: TickersEvent) => listeners.forEach((fn) => fn(e)),
+    emit: (e: TickersEvent) => listeners.forEach((fn) => fn({ type: "tickers", data: e })),
+    emitEvent: (e: EngineEvent) => listeners.forEach((fn) => fn(e)),
   };
 }
 
@@ -52,7 +54,21 @@ test("sends `snapshot` on connect, carrying the engine exchange-time ts", async 
   const frame = text().split("\n\n")[0];
   expect(frame.split("\n")[0]).toBe("event: snapshot");
   const data = JSON.parse(frame.split("\n")[1].replace("data: ", ""));
-  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)] });
+  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [] });
+});
+
+test("forwards `diff` and `signal` under their own event names", async () => {
+  const engine = fakeEngine();
+  const res = createStreamResponse({ engine, signal: new AbortController().signal });
+  const text = collect(res);
+  await advance(0);
+  const diff = { ts: 5, impulses: [], removed: ["SOLUSDT"] };
+  const signal = { ts: 6, signal: { id: "x", ts: 6, symbol: "SOLUSDT", kind: "impulse5m" as const, side: "long" as const, movePct: 5.2 } };
+  engine.emitEvent({ type: "diff", data: diff });
+  engine.emitEvent({ type: "signal", data: signal });
+  await advance(0);
+  expect(text()).toContain(`event: diff\ndata: ${JSON.stringify(diff)}\n\n`);
+  expect(text()).toContain(`event: signal\ndata: ${JSON.stringify(signal)}\n\n`);
 });
 
 test("forwards each engine `tickers` event", async () => {

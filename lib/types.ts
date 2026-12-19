@@ -92,4 +92,5 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; bookSource: BookSource; rpi: boolean;
-  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; }
+  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
+  impulseMode: 'move' | 'volatility'; }

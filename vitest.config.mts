@@ -8,6 +8,8 @@ export default defineConfig({
   plugins: [tsconfigPaths(), react()],
   test: {
     environment: "node",
+    // A test that reaches the server runtime (screener settings, signal journal) must not touch ./data/terminal.db
+    env: { DB_PATH: ":memory:" },
     // The WsManager 23 h test advances fake timers through ~8000 idle probes; 5 s is not enough on a busy machine
     testTimeout: 20_000,
     include: ["**/*.test.{ts,tsx}"],

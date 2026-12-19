@@ -123,6 +123,14 @@ export const DEFAULTS = {
     impulse: {
       pct5m: 5,
       repeat: { minIntervalMin: 15, stepPct: 2.5 },
+      // §10.2: M₅ and R₅ look back this far; the extremes come from sliding-window min/max deques
+      windowSec: 300,
+      // §10.2: a signal stays in the table this long after its condition stops, greyed out
+      tailMin: 10,
+      // §10.2 cold start: `klines?interval=1m&limit=6` per symbol fills the price buffer at once
+      coldStart: { interval: "1m" as TF, limit: 6 },
+      // §10.2 «Волатильность»: by default the move is measured from the window's extreme to the current price
+      mode: "move" as Settings["impulseMode"],
     },
   },
 

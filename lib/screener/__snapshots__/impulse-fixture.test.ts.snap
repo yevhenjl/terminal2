@@ -1,0 +1,54 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`M↑₅, M↓₅ and R₅ match the brute-force reference at every second of the recording 1`] = `
+{
+  "ADAUSDT": {
+    "down": -0.468,
+    "up": 0.627,
+  },
+  "AVAXUSDT": {
+    "down": -0.27,
+    "up": 0.509,
+  },
+  "BNBUSDT": {
+    "down": -0.32,
+    "up": 0.39,
+  },
+  "BTCUSDT": {
+    "down": -0.344,
+    "up": 0.517,
+  },
+  "DOGEUSDT": {
+    "down": -0.305,
+    "up": 0.416,
+  },
+  "ETHUSDT": {
+    "down": -0.558,
+    "up": 0.952,
+  },
+  "LINKUSDT": {
+    "down": -0.415,
+    "up": 0.55,
+  },
+  "LTCUSDT": {
+    "down": -0.614,
+    "up": 0.842,
+  },
+  "SOLUSDT": {
+    "down": -0.35,
+    "up": 0.44,
+  },
+  "SUIUSDT": {
+    "down": -0.707,
+    "up": 0.622,
+  },
+  "TRXUSDT": {
+    "down": -0.147,
+    "up": 0.151,
+  },
+  "XRPUSDT": {
+    "down": -0.339,
+    "up": 0.459,
+  },
+}
+`;
