@@ -24,6 +24,8 @@ export interface ScreenerEngineOptions {
   journal?: (entries: JournalEntry[]) => void;
   /** «Импульс» mode from the server settings, read every second. */
   impulseMode?: () => ImpulseMode;
+  /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown. */
+  oiChange15m?: (symbol: string) => number | null;
   log?: Logger;
 }
 
@@ -116,7 +118,7 @@ export class ScreenerEngine {
       const row = this.rowOf(symbol, state, sec);
       if (row) tickers.push(row);
     }
-    return { ts, tickers, impulses: this.impulses.rows() };
+    return { ts, tickers, impulses: this.impulseRows() };
   }
 
   /** Every event the engine publishes (`tickers` once a second, `diff` and `signal` when there are any). */
@@ -224,7 +226,8 @@ export class ScreenerEngine {
       const { row } = event;
       journal.push({
         signalId: row.id, ts, symbol: row.symbol, kind: "impulse5m", side: row.side,
-        event: event.type === "raised" ? "raised" : "state", state: row.state, payload: row,
+        event: event.type === "raised" ? "raised" : "state", state: row.state,
+        payload: { ...row, oiChg15mPct: this.oiChange(row.symbol) },
       });
       if (event.type === "raised") signals.push({ ts, signal: event.signal });
     }
@@ -237,7 +240,7 @@ export class ScreenerEngine {
     }
 
     const upserts: ImpulseRow[] = [];
-    const current = new Map(this.impulses.rows().map((r) => [r.symbol, r]));
+    const current = new Map(this.impulseRows().map((r) => [r.symbol, r]));
     for (const [symbol, row] of current) {
       const json = JSON.stringify(row);
       if (this.emittedImpulses.get(symbol) === json) continue;
@@ -252,6 +255,21 @@ export class ScreenerEngine {
     }
     if (upserts.length > 0 || removed.length > 0) this.publish({ type: "diff", data: { ts, impulses: upserts, removed } });
     for (const signal of signals) this.publish({ type: "signal", data: signal });
+  }
+
+  /** The tracker's rows with the OI column filled in. */
+  private impulseRows(): ImpulseRow[] {
+    return this.impulses.rows().map((row) => ({ ...row, oiChg15mPct: this.oiChange(row.symbol) }));
+  }
+
+  private oiChange(symbol: string): number | null {
+    try {
+      const value = this.opts.oiChange15m?.(symbol) ?? null;
+      return value === null || !Number.isFinite(value) ? null : round(value, 2);
+    } catch (error) {
+      this.log.warn("screener: OI change unreadable", { symbol, error: String(error) });
+      return null;
+    }
   }
 
   private publish(event: EngineEvent): void {

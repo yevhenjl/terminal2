@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { Candle, OIPoint, TF } from "@/lib/types";
+import type { OiSource } from "@/lib/exchange/binance/open-interest";
+import type { Candle, TF } from "@/lib/types";
+import type { OiLive, OiPage } from "./oi-feed";
 
 const candle = z.object({
   t: z.number(), o: z.number(), h: z.number(), l: z.number(), c: z.number(), v: z.number(),
@@ -37,22 +39,34 @@ export async function fetchFundingInterval(symbol: string, signal?: AbortSignal)
   return fundingResponse.parse(await res.json()).intervalHours;
 }
 
-const oiPoints = z.object({ points: z.array(z.object({ t: z.number(), oi: z.number(), oiUsdt: z.number() })) });
+const bybitState = z.enum(["ok", "absent", "unavailable"]).optional();
+const oiPage = z.object({
+  points: z.array(z.object({ t: z.number(), oi: z.number(), oiUsdt: z.number() })),
+  bybit: bybitState,
+});
 
-/** OI points aligned to the candles of `tf`: the latest page, or with `endTime` the one before it (`/api/oi`). */
-export async function fetchOiHistory(symbol: string, tf: TF, signal?: AbortSignal, endTime?: number): Promise<OIPoint[]> {
+/**
+ * OI points aligned to the candles of `tf`: the latest page, or with `endTime` the one before it (`/api/oi`).
+ * With `source=sum` Bybit's OI is added and `bybit` says whether it could be.
+ */
+export async function fetchOiHistory(
+  symbol: string, tf: TF, signal?: AbortSignal, endTime?: number, source: OiSource = "binance",
+): Promise<OiPage> {
   const params = new URLSearchParams({ symbol, tf });
   if (endTime !== undefined) params.set("endTime", String(endTime));
+  if (source !== "binance") params.set("source", source);
   const res = await fetch(`/api/oi?${params}`, { signal });
   if (!res.ok) throw new Error(`open interest request failed: ${res.status}`);
-  return oiPoints.parse(await res.json()).points;
+  return oiPage.parse(await res.json());
 }
 
-const oiLive = z.object({ oi: z.number() });
+const oiLive = z.object({ oi: z.number(), bybit: bybitState });
 
-/** Current open interest of a symbol in coins (`/api/oi/live`). */
-export async function fetchOiLive(symbol: string, signal?: AbortSignal): Promise<{ oi: number }> {
-  const res = await fetch(`/api/oi/live?${new URLSearchParams({ symbol })}`, { signal });
+/** Current open interest of a symbol in coins (`/api/oi/live`); with `source=sum` Binance + Bybit. */
+export async function fetchOiLive(symbol: string, signal?: AbortSignal, source: OiSource = "binance"): Promise<OiLive> {
+  const params = new URLSearchParams({ symbol });
+  if (source !== "binance") params.set("source", source);
+  const res = await fetch(`/api/oi/live?${params}`, { signal });
   if (!res.ok) throw new Error(`live open interest request failed: ${res.status}`);
   return oiLive.parse(await res.json());
 }

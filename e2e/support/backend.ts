@@ -47,14 +47,16 @@ export interface BackendOptions {
   assets?: boolean;
   /** Leave `/api/settings` to the real server (the restart test); default is an in-memory stand-in. */
   realSettings?: boolean;
+  /** How Bybit's half of the OI sum answers (default `ok`; the sum then equals the Binance numbers). */
+  bybit?: "ok" | "absent" | "unavailable";
 }
 
 export interface Backend {
   klinesRequests: { tf: TF; limit: number; endTime?: number }[];
   /** PUT bodies the page sent to the settings stand-in. */
   settingsPuts: Partial<Settings>[];
-  /** `/api/oi` requests: the timeframe and `endTime` of each. */
-  oiRequests: { tf: TF; endTime?: number }[];
+  /** `/api/oi` requests: the timeframe, `endTime` and `source` of each. */
+  oiRequests: { tf: TF; endTime?: number; source?: string }[];
   /** Number of `/api/oi/live` requests, and the times they came at. */
   oiLiveAt: number[];
   /** Number of WebSocket connections the page opened to the /market route. */
@@ -103,20 +105,27 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   }
   await page.route("**/api/oi/live*", async (route) => {
     backend.oiLiveAt.push(Date.now());
+    const sum = new URL(route.request().url()).searchParams.get("source") === "sum";
     // 22 000 coins, plus one more per request so every refresh is visible
-    await route.fulfill({ json: { oi: 22_000 + backend.oiLiveAt.length, time: Date.now() } });
+    await route.fulfill({
+      json: { oi: 22_000 + backend.oiLiveAt.length, time: Date.now(), ...(sum && { bybit: opts.bybit ?? "ok" }) },
+    });
   });
   await page.route("**/api/oi?*", async (route) => {
     const url = new URL(route.request().url());
     const tf = url.searchParams.get("tf") as TF;
     const endTime = url.searchParams.get("endTime");
-    backend.oiRequests.push({ tf, ...(endTime && { endTime: Number(endTime) }) });
+    const source = url.searchParams.get("source");
+    backend.oiRequests.push({ tf, ...(endTime && { endTime: Number(endTime) }), ...(source && { source }) });
     const depth = opts.oiDepth ?? 5000;
     const step = TF_MS[tf];
     const newest = Math.floor(Date.now() / step) * step;
     const available = endTime ? Math.max(0, depth - Math.round((newest - Number(endTime)) / step)) : depth;
     const count = Math.min(endTime ? 500 : (opts.oiFirstPage ?? 300), available);
-    await route.fulfill({ json: { points: makeOiPoints(tf, count, endTime ? Number(endTime) : undefined) } });
+    const points = makeOiPoints(tf, count, endTime ? Number(endTime) : undefined);
+    if (source !== "sum") return route.fulfill({ json: { points } });
+    const bybit = opts.bybit ?? "ok";
+    await route.fulfill({ json: { points: bybit === "unavailable" ? [] : points, bybit } });
   });
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),

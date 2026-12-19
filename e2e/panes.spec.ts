@@ -45,12 +45,45 @@ test("OI pane: legend with current OI and the change over 1, 3 and 12 candles; c
   await loaded(page, "BTCUSDT|5m");
 
   await expect(chart(page)).toHaveAttribute("data-oi-points", /^30[0-9]$/);
-  expect(backend.oiRequests[0]).toEqual({ tf: "5m" });
+  expect(backend.oiRequests[0]).toEqual({ tf: "5m", source: "sum" });
   await expect(page.getByTestId("oi-value")).toHaveText(/^\d+\.\d\d[MB]$/);
   for (const n of [1, 3, 12]) await expect(page.getByTestId(`oi-delta-${n}`)).toHaveText(/^[+-]?\d+\.\d\d%$/);
 
   await page.getByTestId("oi-unit-coins").click();
   await expect(page.getByTestId("oi-value")).toHaveText(/^22\.\d\dK$/);
+});
+
+test("OI source: «Сумма Binance + Bybit» by default, switchable to Binance alone", async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await expect(page.getByTestId("oi-source-sum")).toHaveAttribute("aria-pressed", "true");
+  await expect(chart(page)).toHaveAttribute("data-oi-points", /^30[0-9]$/);
+
+  await page.getByTestId("oi-source-binance").click();
+  await expect(page.getByTestId("oi-source-binance")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => backend.oiRequests.at(-1)).toEqual({ tf: "5m" });
+  await expect(chart(page)).toHaveAttribute("data-oi-points", /^30[0-9]$/);
+});
+
+test("Bybit unreachable: the sum says «нет данных», Binance alone still works", async ({ page }) => {
+  await mockBackend(page, { bybit: "unavailable" });
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await expect(page.getByTestId("oi-no-data")).toBeVisible();
+  await expect(chart(page)).toHaveAttribute("data-oi-points", "0");
+
+  await page.getByTestId("oi-source-binance").click();
+  await expect(chart(page)).toHaveAttribute("data-oi-points", /^30[0-9]$/);
+  await expect(page.getByTestId("oi-no-data")).toHaveCount(0);
+});
+
+test("a symbol without a Bybit contract: the sum is Binance's OI, marked «нет на Bybit»", async ({ page }) => {
+  await mockBackend(page, { bybit: "absent" });
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await expect(page.getByTestId("oi-bybit-absent")).toBeVisible();
+  await expect(chart(page)).toHaveAttribute("data-oi-points", /^30[0-9]$/);
 });
 
 test("the last OI point is refreshed at least every 10 s, on the forming candle", async ({ page }) => {

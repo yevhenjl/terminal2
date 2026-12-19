@@ -43,6 +43,9 @@ export default defineConfig({
       FIXTURES_SPEED: "20",
       BINANCE_REST: "http://127.0.0.1:9",
       BINANCE_WS: "ws://127.0.0.1:9", // the server's own sockets (the browser's default stays, for mocked tests)
+      // Bybit stays off with FIXTURES=1; a dead port all the same, should that ever change
+      BYBIT_REST: "http://127.0.0.1:9",
+      BYBIT_WS: "ws://127.0.0.1:9",
     },
   },
 });

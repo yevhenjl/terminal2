@@ -58,6 +58,28 @@ export const DEFAULTS = {
     deltaCandles: [1, 3, 12] as const,
   },
 
+  // Bybit V5, the required secondary source for OI (PRD §2, ADR-0001)
+  bybit: {
+    // `instruments-info` (mapping Binance ↔ Bybit) is refreshed as rarely as exchangeInfo
+    instrumentsCacheMin: 60,
+    instrumentsPageSize: 1000,
+    // `/v5/market/open-interest` returns at most 200 points a request
+    oiPageSize: 200,
+    // Bybit asks for a ping every 20 s; 15 keeps the pong inside the 20 s watchdog even on a quiet connection
+    pingSec: 15,
+    // A symbol whose ticker sent nothing for this long counts as unavailable (a lost or rejected subscription)
+    staleSec: 60,
+    // Topics per subscribe command; one connection carries at most topicsPerConnection topics, so its
+    // `args` stay well under Bybit's 21 000 characters
+    subscribeChunk: 10,
+    topicsPerConnection: 300,
+    // Window of the «изменение OI за 15 мин» column (PRD §10.2); a sample is kept every minute
+    oiChangeMin: 15,
+    // Background loads (instruments) may wait; a chart request must not hang on a blackholed Bybit
+    restTimeoutMs: 10_000,
+    requestTimeoutMs: 3000,
+  },
+
   // Binance REST adapter (PRD §2)
   rest: {
     exchangeInfoCacheMin: 60,

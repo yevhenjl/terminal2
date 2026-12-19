@@ -8,7 +8,7 @@ export interface ScreenerStats {
   symbols: number;
 }
 
-export type WsHealth = WsRouteHealth & { name: string };
+export type WsHealth = WsRouteHealth<string> & { name: string };
 
 export interface HealthInput {
   now: number;

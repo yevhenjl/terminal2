@@ -23,7 +23,7 @@ async function setup(page: Page) {
   await page.route("**/api/stream", (route) => {
     const n = connections++;
     const now = Date.now();
-    const impulse = { id: "impulse5m-SOLUSDT-long-1", symbol: "SOLUSDT", side: "long", state: "active", m5Pct: 5.53, r5Pct: 5.1, since: now, tailSince: null };
+    const impulse = { id: "impulse5m-SOLUSDT-long-1", symbol: "SOLUSDT", side: "long", state: "active", m5Pct: 5.53, r5Pct: 5.1, since: now, tailSince: null, oiChg15mPct: 1.84 };
     let body = "retry: 300\n";
     if (n === 0) body += sse("snapshot", { ts: now, tickers, impulses: [] });
     else if (n === 1) {
@@ -60,6 +60,7 @@ test("an Impulse shows up ≤ 3 s after its event: ⚡ in the list, counter on t
   await expect(impulseRow).toContainText("SOL");
   await expect(impulseRow).toContainText("▲ вверх");
   await expect(impulseRow).toContainText("+5.53%");
+  await expect(impulseRow.getByTestId("impulse-oi")).toHaveText("+1.84%");
   await impulseRow.click();
   await expect(page.getByTestId("symbol")).toHaveText("SOLUSDT");
   await expect(panel).toBeVisible();

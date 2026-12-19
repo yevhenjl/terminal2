@@ -47,3 +47,10 @@ export const oiHistQuery = z.object({
 });
 
 export const oiLiveQuery = z.object({ symbol });
+
+/** Whose OI the pane shows (PRD §8): Binance alone, or «Сумма Binance + Bybit» (the default). */
+export const OI_SOURCES = ["binance", "sum"] as const;
+export type OiSource = (typeof OI_SOURCES)[number];
+
+/** `source` of `/api/oi` and `/api/oi/live`; Binance when absent (the behaviour before ticket 11). */
+export const oiSourceQuery = z.enum(OI_SOURCES).optional().default("binance");

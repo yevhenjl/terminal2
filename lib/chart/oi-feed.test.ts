@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import limit from "@/fixtures/binance/oi-limit-BTCUSDT.json";
 import type { OIPoint } from "@/lib/types";
-import { OiFeed, type OiFeedOptions } from "./oi-feed";
+import { OiFeed, type OiFeedOptions, type OiLive } from "./oi-feed";
 
 const T = 300_000; // 5m
 const DAY = 86_400_000;
@@ -13,12 +13,20 @@ const OPEN = Date.UTC(2026, 11, 17, 8, 30);
 const pt = (t: number, oiUsdt: number): OIPoint => ({ t, oi: oiUsdt / 100, oiUsdt });
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-function makeFeed(over: Partial<OiFeedOptions> = {}) {
-  const history = vi.fn(async (): Promise<OIPoint[]> => [pt(OPEN - 2 * T, 1000), pt(OPEN - T, 1100)]);
-  const live = vi.fn(async () => ({ oi: 12, time: Date.now() }));
+type Over = Partial<Omit<OiFeedOptions, "fetchHistory">> & {
+  /** Binance-only pages, as plain point lists. */
+  fetchHistory?: (endTime?: number) => Promise<OIPoint[]>;
+  /** Whole pages (the sum, with its `bybit` state). */
+  fetchPage?: OiFeedOptions["fetchHistory"];
+};
+
+function makeFeed({ fetchHistory, fetchPage, ...over }: Over = {}) {
+  const history = fetchHistory ?? vi.fn(async (): Promise<OIPoint[]> => [pt(OPEN - 2 * T, 1000), pt(OPEN - T, 1100)]);
+  const live = vi.fn(async (): Promise<OiLive> => ({ oi: 12 }));
   const feed = new OiFeed({
     symbol: "BTCUSDT", candleMs: T, stepMs: T,
-    fetchHistory: history, fetchLive: live, getPrice: () => 100, now: () => Date.now(), log: silent, ...over,
+    fetchHistory: fetchPage ?? (async (endTime) => ({ points: await history(endTime) })),
+    fetchLive: live, getPrice: () => 100, now: () => Date.now(), log: silent, ...over,
   });
   return { feed, history, live };
 }
@@ -196,10 +204,11 @@ test("one older request at a time; a failure pauses further ones for a backoff",
 });
 
 test("older candles are not requested before the first page is in", async () => {
-  const { feed, history } = makeFeed({ fetchHistory: () => new Promise(() => {}) });
+  const { feed, history } = makeFeed({ fetchHistory: vi.fn(() => new Promise<OIPoint[]>(() => {})) });
   feed.start();
   await feed.loadOlder();
-  expect(history).not.toHaveBeenCalled();
+  expect(history).toHaveBeenCalledTimes(1); // the first page only, still pending
+  expect(history).toHaveBeenCalledWith(undefined);
 });
 
 test("a listener may ask for the next older page as soon as one has arrived (the pane does, until the data ends)", async () => {
@@ -215,4 +224,53 @@ test("a listener may ask for the next older page as soon as one has arrived (the
   await vi.advanceTimersByTimeAsync(10);
   expect(feed.snapshot().points.map((p) => p.t)).toEqual([OPEN - 5 * T, OPEN - 4 * T, OPEN - 3 * T, OPEN - 2 * T, OPEN]);
   expect(feed.snapshot().exhausted).toBe(true);
+});
+
+test("sum: Bybit down empties the pane as «нет данных» and the first page is retried until Bybit is back", async () => {
+  const fetchPage = vi.fn<OiFeedOptions["fetchHistory"]>()
+    .mockResolvedValueOnce({ points: [], bybit: "unavailable" })
+    .mockResolvedValue({ points: [pt(OPEN - T, 2200)], bybit: "ok" });
+  const { feed } = makeFeed({ fetchPage, fetchLive: vi.fn(async (): Promise<OiLive> => ({ oi: 30, bybit: "unavailable" })) });
+  feed.start();
+  await flush();
+  expect(feed.snapshot()).toMatchObject({ loaded: true, bybit: "unavailable", bybitLive: "unavailable", points: [] });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(fetchPage).toHaveBeenCalledTimes(2);
+  expect(feed.snapshot()).toMatchObject({ bybit: "ok", points: [pt(OPEN - T, 2200)] });
+  feed.stop();
+});
+
+test("sum: a live answer without Bybit adds no point; with Bybit the summed OI is the live point", async () => {
+  const fetchLive = vi.fn<OiFeedOptions["fetchLive"]>()
+    .mockResolvedValueOnce({ oi: 12, bybit: "unavailable" })
+    .mockResolvedValue({ oi: 20, bybit: "ok" });
+  const { feed } = makeFeed({ fetchLive });
+  feed.start();
+  await flush();
+  expect(feed.snapshot().points.some((p) => p.t === OPEN)).toBe(false);
+  expect(feed.snapshot().bybitLive).toBe("unavailable");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(feed.snapshot().points.at(-1)).toEqual({ t: OPEN, oi: 20, oiUsdt: 2000 });
+  expect(feed.snapshot().bybitLive).toBe("ok");
+  feed.stop();
+});
+
+test("sum: an older page without Bybit is retried later, not taken for the end of the data", async () => {
+  const fetchPage = vi.fn<OiFeedOptions["fetchHistory"]>(async (endTime) =>
+    endTime === undefined ? { points: [pt(OPEN - 2 * T, 1000)], bybit: "ok" } : { points: [], bybit: "unavailable" });
+  const { feed } = makeFeed({ fetchPage });
+  feed.start();
+  await flush();
+  await feed.loadOlder();
+  expect(feed.snapshot().exhausted).toBe(false);
+  feed.stop();
+});
+
+test("sum: Bybit's history unavailable while its stream is fine shows no lone live point", async () => {
+  const fetchPage = vi.fn<OiFeedOptions["fetchHistory"]>(async () => ({ points: [], bybit: "unavailable" }));
+  const { feed } = makeFeed({ fetchPage, fetchLive: vi.fn(async (): Promise<OiLive> => ({ oi: 30, bybit: "ok" })) });
+  feed.start();
+  await flush();
+  expect(feed.snapshot()).toMatchObject({ bybit: "unavailable", bybitLive: "ok", points: [] });
+  feed.stop();
 });
