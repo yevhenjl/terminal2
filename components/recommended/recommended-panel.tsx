@@ -210,7 +210,8 @@ function BreakoutTable({ side, rows, warmup, activeSymbol, onOpen }: {
             data-symbol={row.symbol}
             data-state={row.state}
             aria-current={row.symbol === activeSymbol ? "true" : undefined}
-            onClick={() => onOpen(row, "5m")}
+            // the second click of a double click is not a new 5m open: the double click itself opens 15m
+            onClick={(e) => { if (e.detail <= 1) onOpen(row, "5m"); }}
             onDoubleClick={() => onOpen(row, "15m")}
             title="Клик — 5m с уровнем пробоя, двойной клик — 15m"
             className={`${BREAKOUT_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${row.state === "failed" ? "opacity-60" : ""}`}

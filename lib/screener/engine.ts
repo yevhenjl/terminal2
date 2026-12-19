@@ -273,9 +273,9 @@ export class ScreenerEngine {
         signalId: row.id, ts, symbol: row.symbol, kind: "breakout15m", side: row.side,
         event: event.type === "raised" ? "raised" : "state", state: row.state, payload: row,
       });
-      // a new Breakout and every step of it (break, confirmation, failure) reach the browser for the pulse and,
-      // later, the notifications (PRD §10.4)
-      if (event.type !== "expired") signals.push({ ts, signal: event.signal });
+      // what a trader acts on reaches the browser as `signal` (pulse, later the notifications of PRD §10.4): a break
+      // and its confirmation. «Готовится» and «Ложный пробой» are journaled and shown, but do not pulse
+      if (event.type !== "expired" && (row.state === "breaking" || row.state === "confirmed")) signals.push({ ts, signal: event.signal });
     }
     if (journal.length > 0 && this.opts.journal) {
       try {

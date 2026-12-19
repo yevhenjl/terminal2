@@ -75,10 +75,13 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
   const { impulses, breakouts, warmup, pulse } = useSignals();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
-  // The Breakout level the trader opened from «Рекомендуемые» (PRD §10.4): drawn dashed while its symbol is shown
-  const [level, setLevel] = useState<{ symbol: string; price: number; side: Side } | null>(null);
+  // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
+  // shown, following the live row («Готовится» moves with H_N); once the row is gone, the level of the click stays
+  const [opened, setOpened] = useState<{ symbol: string; price: number; side: Side } | null>(null);
+  const liveRow = opened ? breakouts.find((b) => b.symbol === opened.symbol && b.side === opened.side) : undefined;
+  const level = opened && liveRow ? { ...opened, price: liveRow.level } : opened;
   const openBreakout = useCallback((row: BreakoutRow, nextTf: TF) => {
-    setLevel({ symbol: row.symbol, price: row.level, side: row.side });
+    setOpened({ symbol: row.symbol, price: row.level, side: row.side });
     if (row.symbol !== symbol) setLastCandle(null);
     if (row.symbol !== symbol || nextTf !== tf) update({ lastSymbol: row.symbol, defaultTf: nextTf });
   }, [symbol, tf, update]);

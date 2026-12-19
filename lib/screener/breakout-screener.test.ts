@@ -133,3 +133,24 @@ test("after a restart, a Breakout is on the stream ≤ 60 s later (500 symbols, 
   expect(warmup.ready).toBeLessThan(500);
   engine.stop();
 });
+
+test("a symbol whose series goes stale ends its rows instead of freezing them; a 50-candle page repairs it", async () => {
+  const server = new FakeWsServer();
+  const loads: { symbol: string; tf: TF; limit: number; at: number }[] = [];
+  const screener = makeScreener(server, new Set(["AUSDT"]), loads);
+  screener.start();
+  screener.refreshUniverse([info("AUSDT")], () => 5e7, NOW, true);
+  await vi.advanceTimersByTimeAsync(2000);
+  const events = screener.tick(Date.now(), () => 101);
+  expect(events.map((e) => [e.type, e.row.state])).toEqual([["raised", "breaking"]]);
+
+  // the stream skips a close: the 15m series is stale, the row ends at the next tick
+  const formingT = Math.floor(Date.now() / 900_000) * 900_000;
+  server.push("market", { e: "kline", E: Date.now(), s: "AUSDT", k: { t: formingT + 900_000, i: "15m", x: false, n: 1, o: "101", h: "101", l: "101", c: "101", v: "1", q: "100", Q: "50" } });
+  expect(screener.warmup().ready).toBe(0);
+  expect(screener.tick(Date.now(), () => 101).map((e) => e.type)).toEqual(["expired"]);
+  expect(screener.rows()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(loads.at(-1)).toMatchObject({ symbol: "AUSDT", tf: "15m", limit: 51 });
+  screener.stop();
+});

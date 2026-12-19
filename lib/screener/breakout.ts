@@ -126,7 +126,7 @@ interface Entry {
   atr: number;
   /** Open time of the candle in which the break started. */
   breakCandleT: number | null;
-  /** Close time of the candle that confirmed it. */
+  /** Close time of the candle that confirmed it (= open of the next candle). */
   confirmedAt: number | null;
   /** When the «Готовится» condition stopped holding (grace period), or null. */
   lapsedAt: number | null;
@@ -179,7 +179,7 @@ export class BreakoutTracker {
     const entry = this.entries.get(key);
     if (!input) {
       if (!entry) return [];
-      this.end(key, entry, nowMs);
+      this.end(key, Math.floor(nowMs / TF15_MS) * TF15_MS);
       return [{ type: "expired", row: { ...entry.row, state: "expired" } }];
     }
     const s = side === "long" ? 1 : -1;
@@ -219,7 +219,7 @@ export class BreakoutTracker {
     if (input.lastClosed) entry.seenClosedT = Math.max(entry.seenClosedT, input.lastClosed.candle.t);
 
     if (state === "failed") {
-      if (nowMs - (entry.failedAt ?? nowMs) >= CFG.failedShowMin * 60_000) return this.finish(key, entry, nowMs);
+      if (nowMs - (entry.failedAt ?? nowMs) >= CFG.failedShowMin * 60_000) return this.finish(key, entry, formingT);
     } else if (state === "preparing") {
       level = side === "long" ? ctx.high : ctx.low;
       atr = ctx.atr;
@@ -233,7 +233,7 @@ export class BreakoutTracker {
         entry.lapsedAt = null;
       } else {
         entry.lapsedAt ??= nowMs;
-        if (nowMs - entry.lapsedAt >= CFG.preparingGraceSec * 1000) return this.finish(key, entry, nowMs);
+        if (nowMs - entry.lapsedAt >= CFG.preparingGraceSec * 1000) return this.finish(key, entry, formingT);
       }
     } else {
       // breaking or confirmed: the level and ATR are frozen
@@ -246,13 +246,15 @@ export class BreakoutTracker {
       }
       if (state === "confirmed" && prev === "breaking") entry.confirmRvol = closed?.rvol ?? null;
       if (state === "confirmed") rvolShown = entry.confirmRvol; // the confirming candle's RVOL stays on the row
-      if (s * (price - level) < -CFG.falseAtr * atr && nowMs < windowEnd) {
+      // windows count in candle time: the close of a candle arrives some hundreds of ms after the boundary, and
+      // a tick in between must not end a break that this very close would confirm
+      if (s * (price - level) < -CFG.falseAtr * atr && formingT < windowEnd) {
         state = "failed";
         entry.failedAt = nowMs;
-      } else if (state === "breaking" && nowMs >= windowEnd) {
-        return this.finish(key, entry, nowMs); // never confirmed within 2 candles: the break fizzled
-      } else if (state === "confirmed" && nowMs >= (entry.confirmedAt ?? nowMs) + CFG.confirmedHoldBars * TF15_MS) {
-        return this.finish(key, entry, nowMs);
+      } else if (state === "breaking" && formingT >= windowEnd) {
+        return this.finish(key, entry, formingT); // never confirmed within 2 candles: the break fizzled
+      } else if (state === "confirmed" && formingT >= (entry.confirmedAt ?? formingT) + CFG.confirmedHoldBars * TF15_MS) {
+        return this.finish(key, entry, formingT);
       }
     }
 
@@ -274,16 +276,16 @@ export class BreakoutTracker {
     return candle !== null && Math.abs(candle.c - candle.o) > CFG.overheatBodyAtr * atr;
   }
 
-  private finish(key: string, entry: Entry, nowMs: number): BreakoutEvent[] {
-    this.end(key, entry, nowMs);
+  private finish(key: string, entry: Entry, formingT: number): BreakoutEvent[] {
+    this.end(key, formingT);
     return [{ type: "expired", row: { ...entry.row, state: "expired" } }];
   }
 
-  private end(key: string, entry: Entry, nowMs: number): void {
+  /** Ends a row; the same side starts again only in the candle after `formingT`. */
+  private end(key: string, formingT: number): void {
     this.entries.delete(key);
-    // the same side starts again only in the next 15m candle
-    this.blockedUntil.set(key, Math.floor(nowMs / TF15_MS) * TF15_MS + TF15_MS);
-    for (const [k, until] of this.blockedUntil) if (until <= nowMs - TF15_MS) this.blockedUntil.delete(k);
+    this.blockedUntil.set(key, formingT + TF15_MS);
+    for (const [k, until] of this.blockedUntil) if (until < formingT) this.blockedUntil.delete(k);
   }
 
   private makeRow(

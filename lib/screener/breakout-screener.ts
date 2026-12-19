@@ -14,6 +14,8 @@ const UNIVERSE = DEFAULTS.screener.universe;
 const LIMITS = DEFAULTS.warmup.limits;
 const TF5_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+// PRD §5 step 6: after a reconnect the last 50 candles close the hole
+const REPAIR_LIMIT = DEFAULTS.ws.resyncCandles + 1;
 
 /** The two kline connections of PRD §10.3: one route per timeframe, both on Binance's `/market`. */
 export type KlineRoute = "kline15m" | "kline5m";
@@ -143,11 +145,13 @@ export class BreakoutScreener {
   /** One second: the state machine for every warm Universe symbol; rows of symbols that left end. */
   tick(nowMs: number, priceOf: (symbol: string) => number | null): BreakoutEvent[] {
     const events: BreakoutEvent[] = [];
+    const withRows = new Set(this.tracker.symbols());
     for (const symbol of this.universe) {
       const input = this.input(symbol, nowMs, priceOf(symbol));
-      if (input) events.push(...this.tracker.step(symbol, input, nowMs));
+      // a symbol that went cold (a gap, a failed reload) ends its rows: they must not freeze on old numbers
+      if (input || withRows.has(symbol)) events.push(...this.tracker.step(symbol, input, nowMs));
     }
-    for (const symbol of this.tracker.symbols()) {
+    for (const symbol of withRows) {
       if (!this.universe.has(symbol)) events.push(...this.tracker.step(symbol, null, nowMs));
     }
     return events;
@@ -200,27 +204,38 @@ export class BreakoutScreener {
   /** Cold symbols go to the warm-up, largest turnover first. */
   private queueWarmup(turnover: (symbol: string) => number): void {
     const cold = [...this.data.keys()]
-      .filter((symbol) => !this.data.get(symbol)!.m15.isSeeded() || !this.data.get(symbol)!.m5.isSeeded())
+      .filter((symbol) => this.data.get(symbol)!.m15.need() !== "none" || this.data.get(symbol)!.m5.need() !== "none")
       .filter((symbol) => !this.warmupQueue.has(symbol))
       .sort((a, b) => turnover(b) - turnover(a) || a.localeCompare(b));
     this.warmupQueue.add(cold.map((symbol) => this.job(symbol)));
   }
 
+  /**
+   * The REST work of one symbol: the full history of a series that has none (15m `limit=201`, 5m `limit=301`:
+   * one more than the closed candles needed, the last row is the forming one), or a short page that fills a
+   * gap after a reconnect (PRD §5 step 6). Fails (and is retried) when a series is still not usable at the end,
+   * e.g. a new gap appeared while it was loading.
+   */
   private job(symbol: string) {
-    // one candle more than the closed ones needed: the last row of the answer is the forming candle
-    const l15 = LIMITS["15m"] + 1;
-    const l5 = LIMITS["5m"] + 1;
+    const weightOf = (s: CandleSeries | undefined, full: number) =>
+      s?.need() === "repair" ? klinesWeight(REPAIR_LIMIT) : s?.need() === "none" ? 0 : klinesWeight(full);
+    const d0 = this.data.get(symbol);
     return {
       symbol,
-      weight: klinesWeight(l15) + klinesWeight(l5),
+      weight: Math.max(1, weightOf(d0?.m15, LIMITS["15m"] + 1) + weightOf(d0?.m5, LIMITS["5m"] + 1)),
       run: async () => {
         const d = this.data.get(symbol);
         if (!d) return true; // left the Universe meanwhile
-        if (!d.m15.isSeeded()) d.m15.seed(await this.opts.loadKlines(symbol, "15m", l15));
-        if (!d.m5.isSeeded()) d.m5.seed(await this.opts.loadKlines(symbol, "5m", l5));
-        return true;
+        await this.load(symbol, "15m", d.m15, LIMITS["15m"] + 1);
+        await this.load(symbol, "5m", d.m5, LIMITS["5m"] + 1);
+        return d.m15.need() === "none" && d.m5.need() === "none";
       },
     };
+  }
+
+  private async load(symbol: string, tf: TF, series: CandleSeries, fullLimit: number): Promise<void> {
+    if (series.need() === "repair" && series.repair(await this.opts.loadKlines(symbol, tf, REPAIR_LIMIT))) return;
+    if (series.need() === "full") series.seed(await this.opts.loadKlines(symbol, tf, fullLimit));
   }
 
   /** The kline streams of every tracked symbol on their two connections; the new set goes first, then the old one is let go. */
@@ -244,7 +259,7 @@ export class BreakoutScreener {
     const series = update.tf === "15m" ? d.m15 : update.tf === "5m" ? d.m5 : null;
     if (!series) return;
     if (!series.apply(update.candle) && !this.warmupQueue.has(update.symbol)) {
-      this.log.info("breakout: candle gap, loading the history again", { symbol: update.symbol, tf: update.tf });
+      this.log.info("breakout: candle gap, loading the missing candles", { symbol: update.symbol, tf: update.tf });
       this.warmupQueue.add([this.job(update.symbol)]);
     }
   }

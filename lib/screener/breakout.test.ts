@@ -97,10 +97,10 @@ describe("state machine (long; short is the mirror)", () => {
     // later seconds keep the confirming candle's RVOL, and the level
     expect(tracker.step("A", input(100.8, { lastClosed: closing, rvol: 0.9 }, after), (now += 60_000))).toEqual([]);
     expect(tracker.rows()[0]).toMatchObject({ state: "confirmed", rvol: 1.8, level: 100 });
-    // held for two 15m candles after the confirming close
-    const later = closedT + TF15_MS + 2 * TF15_MS;
-    expect(tracker.step("A", input(101, {}, after), later - 1000)).toEqual([]);
-    expect(tracker.step("A", input(101, {}, after), later)[0]).toMatchObject({ type: "expired" });
+    // held for two 15m candles after the confirming close, counted in candles (not by the wall clock)
+    const later = closedT + 3 * TF15_MS;
+    expect(tracker.step("A", input(101, {}, ctx({ t: closedT + TF15_MS })), later + 500)).toEqual([]); // that close is not in yet
+    expect(tracker.step("A", input(101, {}, ctx({ t: closedT + 2 * TF15_MS })), later + 900)[0]).toMatchObject({ type: "expired" });
   });
 
   test("«Ложный пробой»: back below H_N − 0.25·ATR within 2 candles; shown 5 minutes", () => {
@@ -122,6 +122,24 @@ describe("state machine (long; short is the mirror)", () => {
     expect(tracker.step("A", input(100.5, { lastClosed: weak }, ctx({ t: T0 + TF15_MS })), T0 + 2 * TF15_MS + 1000)).toEqual([]);
     const [end] = tracker.step("A", input(100.5, {}, ctx({ t: T0 + 2 * TF15_MS })), T0 + 3 * TF15_MS);
     expect(end.type).toBe("expired");
+  });
+
+  test("a tick between the candle boundary and the close that confirms does not end the break", () => {
+    const tracker = new BreakoutTracker();
+    const breakT = T0 + TF15_MS;
+    tracker.step("A", input(100.5, { rvol: 2 }), breakT + MIN);
+    // first candle closes without enough volume; the second is forming
+    const c1 = { candle: { ...candle(breakT, 98, 100.5), closed: true }, rvol: 1.2 };
+    const ctx1 = ctx({ t: breakT });
+    expect(tracker.step("A", input(100.6, { lastClosed: c1 }, ctx1), breakT + TF15_MS + 1000)).toEqual([]);
+    // the wall clock is past the 2-candle window, but the close of the second candle has not arrived yet
+    const windowEnd = breakT + 2 * TF15_MS;
+    const stillForming = { ...input(100.7, { lastClosed: c1 }, ctx1), forming: candle(breakT + TF15_MS, 100.5, 100.7) };
+    expect(tracker.step("A", stillForming, windowEnd + 300)).toEqual([]);
+    // now it does, above the level with RVOL 1.9: confirmed
+    const c2 = { candle: { ...candle(breakT + TF15_MS, 100.5, 100.7), closed: true }, rvol: 1.9 };
+    const [confirmed] = tracker.step("A", input(100.7, { lastClosed: c2, forming: null }, ctx({ t: breakT + TF15_MS })), windowEnd + 700);
+    expect(confirmed).toMatchObject({ type: "state", row: { state: "confirmed", rvol: 1.9 } });
   });
 
   test("short mirrors long on L_N with sells; «перегрет» when the body is above 3·ATR", () => {

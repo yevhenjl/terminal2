@@ -30,10 +30,26 @@ test("a close appends, replaces the forming candle and bumps the version", () =>
   expect(s.closed()).toHaveLength(3);
 });
 
-test("a missed candle makes the series cold, so the warm-up loads it again", () => {
+test("a missed close makes the series stale until a short page fills the hole; live candles wait and are merged", () => {
   const s = new CandleSeries(T, 10);
   s.seed([k(1), k(2), k(3, false)]);
-  expect(s.apply(k(4))).toBe(false); // candle 3 never closed here
-  expect(s.isSeeded()).toBe(false);
+  expect(s.warm(2)).toBe(true);
+  expect(s.apply(k(4, false))).toBe(false); // the close of 3 never arrived (a reconnect)
+  expect(s.need()).toBe("repair");
+  expect(s.warm(2)).toBe(false);
+  expect(s.apply(k(4, false, 77))).toBe(true); // held meanwhile
+  expect(s.repair([k(2), k(3), k(4, false)])).toBe(true);
+  expect(s.need()).toBe("none");
+  expect(s.closed().map((c) => c.t / T)).toEqual([1, 2, 3]);
+  expect(s.forming()?.c).toBe(77); // the live update wins over the page
+  expect(s.warm(3)).toBe(true);
+});
+
+test("a page that does not reach the known candles means the full history again", () => {
+  const s = new CandleSeries(T, 10);
+  s.seed([k(1), k(2), k(3, false)]);
+  s.apply(k(9));
+  expect(s.repair([k(7), k(8), k(9), k(10, false)])).toBe(false);
+  expect(s.need()).toBe("full");
   expect(s.closed()).toEqual([]);
 });
