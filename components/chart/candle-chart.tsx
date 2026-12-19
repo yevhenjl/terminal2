@@ -31,7 +31,9 @@ import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { FibPrimitive } from "@/lib/fib/fib-primitive";
-import { buildFibGrid } from "@/lib/fib/levels";
+import { buildFibGrid, roundToTick } from "@/lib/fib/levels";
+import { buildVwapModel, type VwapAnchorState } from "@/lib/chart/vwap-model";
+import { VwapOverlay } from "@/lib/chart/vwap-overlay";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { Candle, Settings, Side, TF } from "@/lib/types";
@@ -57,6 +59,28 @@ export interface CandleChartProps {
   cvdAnchor?: Settings["cvdAnchor"];
   /** The Fib grid settings (PRD §7); no grid when absent. */
   fib?: FibSettings;
+  /** Session and anchored VWAP (PRD §5); no lines when absent. */
+  vwap?: VwapSettings;
+}
+
+export interface VwapSettings {
+  /** Both lines shown («VWAP» in the header, key `V`). */
+  show: boolean;
+  /** The ±1σ / ±2σ / ±2.5σ bands of the session VWAP. */
+  bands: boolean;
+  /** The anchor of this symbol chosen with `Alt+Shift+click` (open time of a bar), or null for point A of the Swing Leg. */
+  manualT: number | null;
+  /** `Alt+Shift+click` on a candle (its open time) or on empty space (null). */
+  onAnchor: (t: number | null) => void;
+}
+
+interface VwapReadout {
+  key: string;
+  session: number | null;
+  anchored: number | null;
+  anchor: VwapAnchorState;
+  /** tickSize the values are shown with. */
+  tick: string;
 }
 
 export interface FibSettings {
@@ -72,7 +96,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -85,6 +109,12 @@ export function CandleChart({
   // tickSize of the shown symbol (decimal string), null until it is loaded
   const tickSizeRef = useRef<{ symbol: string; tickSize: string } | null>(null);
   const rebuildFibRef = useRef<() => void>(() => {});
+  const vwapRef = useRef<VwapOverlay | null>(null);
+  // 1m candles the VWAP sums run over (PRD §5), whatever the chart timeframe; null while VWAP is off
+  const oneMinuteRef = useRef<{ symbol: string; candles: Candle[]; fromListing: boolean } | null>(null);
+  const rebuildVwapRef = useRef<() => void>(() => {});
+  const onVwapAnchorRef = useRef<(t: number | null) => void>(() => {});
+  const [vwapReadout, setVwapReadout] = useState<VwapReadout | null>(null);
   // Anchor candle picked by `Alt+click` (PRD §7), tagged with the symbol and timeframe it was picked on
   const [manualAnchor, setManualAnchor] = useState<{ key: string; t: number } | null>(null);
   // the tag hides an anchor of the previous symbol at once; the effect below then forgets it, so A → B → A starts on auto
@@ -137,6 +167,7 @@ export function CandleChart({
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData };
     clockOffsetRef.current = clockOffsetMs;
+    onVwapAnchorRef.current = vwap?.onAnchor ?? (() => {});
   });
 
   // One chart instance for the lifetime of the component; attribution logo stays on (PRD §0)
@@ -162,12 +193,15 @@ export function CandleChart({
       // The native last-value line follows the kline; ours follows aggTrade and carries the countdown
       lastValueVisible: false, priceLineVisible: false,
     });
+    // added after the candles, so the lines are drawn over them
+    vwapRef.current = new VwapOverlay(chart);
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
     return () => {
       chart.remove();
       fibRef.current = null;
+      vwapRef.current = null;
       chartRef.current = null;
       panesRef.current = null;
       seriesRef.current = null;
@@ -402,6 +436,115 @@ export function CandleChart({
     return () => chart.unsubscribeClick(onClick);
   }, [symbol, tf]);
 
+  // VWAP 1m candles (PRD §5): their own kline_1m stream on the shared socket and up to 1500 candles of history, loaded
+  // only while VWAP is shown; the chart timeframe does not matter
+  const vwapShow = vwap?.show ?? false;
+  useEffect(() => {
+    if (!vwapShow) {
+      oneMinuteRef.current = null;
+      rebuildVwapRef.current();
+      return;
+    }
+    const controller = new AbortController();
+    const limit = DEFAULTS.vwap.oneMinuteBars;
+    let fromListing = false;
+    oneMinuteRef.current = { symbol, candles: [], fromListing };
+    const store = (candles: Candle[] | null) => {
+      if (candles) oneMinuteRef.current = { symbol, candles, fromListing };
+    };
+    const feed = new CandleFeed({
+      symbol, tf: "1m", historyLimit: limit,
+      stream: browserWsManager(),
+      fetchHistory: (n, endTime) => fetchKlines(symbol, "1m", n, controller.signal, endTime),
+      onSnapshot: (candles) => {
+        // a short first page is the whole history: the symbol was listed after its first candle
+        fromListing = candles.length < limit;
+        store(candles);
+        rebuildVwapRef.current();
+      },
+      onRepair: (candles) => { store(candles); rebuildVwapRef.current(); },
+      onOlder: () => {},
+      onUpdate: () => store(feed.candles()),
+      onStatus: () => {},
+    });
+    feed.start();
+    return () => {
+      controller.abort();
+      feed.stop();
+      oneMinuteRef.current = null;
+    };
+  }, [symbol, vwapShow]);
+
+  // VWAP lines (PRD §5): rebuilt when either series changes and every 500 ms, which also catches the live 1m candle
+  const vwapBands = vwap?.bands ?? false;
+  const vwapManualT = vwap?.manualT ?? null;
+  useEffect(() => {
+    const overlay = vwapRef.current;
+    const container = containerRef.current;
+    if (!overlay || !container) return;
+    const key = `${symbol}|${tf}`;
+    container.dataset.vwap = vwapShow ? "on" : "off";
+    const rebuild = () => {
+      const oneMinute = oneMinuteRef.current?.symbol === symbol ? oneMinuteRef.current : null;
+      if (!vwapShow || !oneMinute) {
+        overlay.clear();
+        container.dataset.vwapSession = "";
+        container.dataset.vwapAnchored = "";
+        container.dataset.vwapAnchorT = "";
+        container.dataset.vwapAnchor = "";
+        container.dataset.vwapBands = "";
+        setVwapReadout(null);
+        return;
+      }
+      const bars = container.dataset.key === key ? shownRef.current : [];
+      const model = buildVwapModel({
+        oneMinute: oneMinute.candles, oneMinuteFromListing: oneMinute.fromListing, bars, tfMs: tfMs(tf),
+        nowMs: Date.now() + clockOffsetRef.current, manualT: vwapManualT, zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
+      });
+      overlay.set(model.session, model.anchored, vwapBands);
+      const session = model.session.at(-1)?.point ?? null;
+      const anchored = model.anchored.at(-1)?.point.vwap ?? null;
+      // Read by the e2e tests: the lines themselves are drawn on the canvas
+      container.dataset.vwapSession = session ? String(session.vwap) : "";
+      container.dataset.vwapSessionT = session ? String(session.t) : "";
+      container.dataset.vwapBands = vwapBands && session
+        ? [session.lower25, session.lower2, session.lower1, session.upper1, session.upper2, session.upper25].join(" ") : "";
+      container.dataset.vwapAnchored = anchored === null ? "" : String(anchored);
+      container.dataset.vwapAnchorT = model.anchorT === null ? "" : String(model.anchorT);
+      container.dataset.vwapAnchor = model.anchor;
+      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
+      const next: VwapReadout = { key, session: session?.vwap ?? null, anchored, anchor: model.anchor, tick };
+      setVwapReadout((prev) => (prev && prev.key === next.key && prev.session === next.session && prev.anchored === next.anchored
+        && prev.anchor === next.anchor && prev.tick === next.tick ? prev : next));
+    };
+    rebuildVwapRef.current = rebuild;
+    rebuild();
+    const timer = setInterval(rebuild, PANES_TICK_MS);
+    return () => {
+      clearInterval(timer);
+      rebuildVwapRef.current = () => {};
+    };
+  }, [symbol, tf, vwapShow, vwapBands, vwapManualT]);
+
+  // `Alt+Shift+click` on a candle anchors the VWAP there, on empty space returns it to point A of the Swing Leg (PRD §4)
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series) return;
+    const onClick = (param: MouseEventParams<Time>) => {
+      if (!param.sourceEvent?.altKey || !param.sourceEvent.shiftKey || param.paneIndex !== 0 || !param.point) return;
+      const index = param.logical === undefined ? -1 : Math.round(param.logical);
+      const candle = shownRef.current[index];
+      const yHigh = candle ? series.priceToCoordinate(candle.h) : null;
+      const yLow = candle ? series.priceToCoordinate(candle.l) : null;
+      const onCandle = yHigh !== null && yLow !== null
+        && param.point.y >= yHigh - DEFAULTS.fib.clickSlackPx && param.point.y <= yLow + DEFAULTS.fib.clickSlackPx;
+      onVwapAnchorRef.current(onCandle && candle ? candle.t : null);
+    };
+    chart.subscribeClick(onClick);
+    return () => chart.unsubscribeClick(onClick);
+  }, []);
+
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
   const levelSide = levelLine?.side ?? null;
@@ -430,6 +573,7 @@ export function CandleChart({
         seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
         tickSizeRef.current = { symbol, tickSize };
         rebuildFibRef.current();
+        rebuildVwapRef.current();
       })
       .catch((error: unknown) => {
         // Without a tickSize the axis keeps lightweight-charts' default precision
@@ -456,6 +600,7 @@ export function CandleChart({
       drawVolumeRef.current(true);
       renderOiRef.current();
       rebuildFibRef.current();
+      rebuildVwapRef.current();
     };
     const setForming = (candle: Candle | undefined) => {
       formingRef.current = candle ?? null;
@@ -476,6 +621,7 @@ export function CandleChart({
       drawVolumeRef.current(true);
       renderOiRef.current();
       rebuildFibRef.current();
+      rebuildVwapRef.current();
       container.dataset.bars = "0";
       container.dataset.key = "";
       setForming(undefined);
@@ -534,6 +680,7 @@ export function CandleChart({
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
+      {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
         value={volumeReadout.mode === volumeMode ? volumeReadout.value : null}
@@ -544,6 +691,24 @@ export function CandleChart({
         top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
         candleMs={tfMs(tf)} stepMs={oiStepMs}
       />
+    </div>
+  );
+}
+
+const ANCHOR_TEXT: Record<VwapAnchorState, string> = {
+  manual: "от свечи", leg: "от колена", noLeg: "колено не найдено", tooOld: "якорь старше 25 ч", loading: "загрузка",
+};
+
+// Values of the two VWAP lines, top left of the main pane, in their line colours
+function VwapLegend({ readout }: { readout: VwapReadout | null }) {
+  const fmt = (v: number | null) => (v === null || !readout ? "—" : String(roundToTick(v, readout.tick)));
+  const anchorShown = readout?.anchor === "manual" || readout?.anchor === "leg";
+  return (
+    <div className="pointer-events-none absolute left-2 top-1 z-10 flex gap-3 text-xs" data-testid="vwap-legend">
+      <span style={{ color: DEFAULTS.vwap.style.session }}>VWAP сессии {fmt(readout?.session ?? null)}</span>
+      <span style={{ color: DEFAULTS.vwap.style.anchored }}>
+        AVWAP {readout ? (anchorShown ? `${ANCHOR_TEXT[readout.anchor]} ${fmt(readout.anchored)}` : ANCHOR_TEXT[readout.anchor]) : "—"}
+      </span>
     </div>
   );
 }

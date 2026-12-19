@@ -62,7 +62,7 @@ export function defaultSettings(): Settings {
     },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,
-    vwap: { session: false, bands: false, anchors: [] },
+    vwap: { session: false, bands: true, anchors: [] }, // bands only show with the lines (`V`), so on by default
     riskUsdt: DEFAULTS.risk.usdt,
     bookSource: DEFAULTS.book.source,
     rpi: false,

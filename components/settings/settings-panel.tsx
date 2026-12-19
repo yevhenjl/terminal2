@@ -71,6 +71,10 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         options={[["firstVisible", "Первая видимая свеча"], ["utcDay", "00:00 UTC"]]}
         onChange={(cvdAnchor) => onChange({ cvdAnchor })}
       />
+      <CheckboxField
+        label="VWAP сессии: полосы ±1σ, ±2σ, ±2,5σ" checked={settings.vwap.bands}
+        onChange={(bands) => onChange({ vwap: { ...settings.vwap, bands } })}
+      />
 
       <NotifySettings notify={settings.notify} onChange={(notify) => onChange({ notify })} onTestSound={onTestSound} />
 

@@ -22,6 +22,7 @@ import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Settings, Side, Signal, TF } from "@/lib/types";
+import { DEFAULTS } from "@/config/defaults";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
@@ -146,6 +147,34 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFibAnchor]);
+  // `V` and the top-bar «VWAP» button show both VWAP lines (PRD §5), saved like `F`
+  const vwapRef = useRef(settings.vwap);
+  useEffect(() => { vwapRef.current = settings.vwap; }, [settings.vwap]);
+  const toggleVwap = useCallback(() => {
+    vwapRef.current = { ...vwapRef.current, session: !vwapRef.current.session };
+    update({ vwap: vwapRef.current });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyV" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleVwap();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleVwap]);
+  // `Alt+Shift+click`: the anchor of this symbol, kept in settings (one per symbol, newest last); null forgets it
+  const setVwapAnchor = useCallback((t: number | null) => {
+    const others = vwapRef.current.anchors.filter((a) => a.symbol !== symbol);
+    const anchors = t === null ? others : [...others, { symbol, t }].slice(-DEFAULTS.vwap.maxAnchors);
+    if (t === null && others.length === vwapRef.current.anchors.length) return;
+    vwapRef.current = { ...vwapRef.current, anchors };
+    update({ vwap: vwapRef.current });
+  }, [symbol, update]);
+  const vwapManualT = settings.vwap.anchors.find((a) => a.symbol === symbol)?.t ?? null;
+  const vwap = useMemo(() => ({
+    show: settings.vwap.session, bands: settings.vwap.bands, manualT: vwapManualT, onAnchor: setVwapAnchor,
+  }), [settings.vwap.session, settings.vwap.bands, vwapManualT, setVwapAnchor]);
   const fib = useMemo(() => ({
     show: settings.fibShow, orientation: settings.fibOrientation, anchor: settings.fibAnchor, forming: settings.fibForming,
     levels: settings.fibLevels,
@@ -199,6 +228,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
         soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
+        vwapOn={settings.vwap.session} onToggleVwap={toggleVwap}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -210,7 +240,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
-            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib}
+            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

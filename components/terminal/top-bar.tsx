@@ -37,9 +37,12 @@ export interface TopBarProps {
   /** Fib anchor is the Swing Leg (PRD §7); the button and `Z` switch candle / Swing Leg. */
   fibLegOn?: boolean;
   onToggleFibAnchor?: () => void;
+  /** Session and anchored VWAP shown (PRD §5); the button and `V` switch them. */
+  vwapOn?: boolean;
+  onToggleVwap?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -68,6 +71,15 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           data-testid="fib-anchor-toggle"
         >
           Колено
+        </button>
+      )}
+      {onToggleVwap && (
+        <button
+          type="button" onClick={onToggleVwap} aria-pressed={!!vwapOn} title="VWAP сессии и привязанный (V; якорь — Alt+Shift+клик)"
+          className={`rounded-md border px-2 py-0.5 text-xs ${vwapOn ? "border-[#4da3ff] text-[#4da3ff]" : "border-input text-muted-foreground hover:text-foreground"}`}
+          data-testid="vwap-toggle"
+        >
+          VWAP
         </button>
       )}
       {clockWarningMs !== null && (

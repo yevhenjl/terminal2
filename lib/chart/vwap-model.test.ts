@@ -1,0 +1,83 @@
+import { describe, expect, test } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
+import { lastSwingLeg } from "@/lib/fib/zigzag";
+import { vwapFrom } from "@/lib/indicators/vwap";
+import type { Candle } from "@/lib/types";
+import { buildVwapModel, swingLegAnchorT } from "./vwap-model";
+
+const MIN = 60_000;
+const now = Date.UTC(2026, 11, 19, 6, 30, 20);
+const day = Date.UTC(2026, 11, 19);
+
+/** 1m candles ending with the one forming at `now`, swinging enough for a ZigZag on 5m. */
+function minutes(count: number): Candle[] {
+  const last = Math.floor(now / MIN) * MIN;
+  return Array.from({ length: count }, (_, i) => {
+    const t = last - (count - 1 - i) * MIN;
+    const p = 1000 + Math.sin(t / MIN / 40) * 30;
+    return { t, o: p, h: p + 2, l: p - 2, c: p + 1, v: 1 + ((t / MIN) % 5), qv: 0, takerBuyQv: 0, trades: 1, closed: i < count - 1 };
+  });
+}
+
+/** Chart bars of `tfMs` built from the 1m candles. */
+function aggregate(oneMinute: Candle[], tfMs: number): Candle[] {
+  const out = new Map<number, Candle>();
+  for (const k of oneMinute) {
+    const t = Math.floor(k.t / tfMs) * tfMs;
+    const b = out.get(t);
+    if (!b) out.set(t, { ...k, t });
+    else out.set(t, { ...b, h: Math.max(b.h, k.h), l: Math.min(b.l, k.l), c: k.c, v: b.v + k.v, closed: k.closed });
+  }
+  return [...out.values()];
+}
+
+const oneMinute = minutes(1500);
+const input = (tfMs: number, manualT: number | null = null) => ({
+  oneMinute, oneMinuteFromListing: false, bars: aggregate(oneMinute, tfMs), tfMs, nowMs: now, manualT,
+  zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
+});
+
+describe("VWAP model (PRD §5)", () => {
+  test("session line starts at 00:00 UTC and ends at the latest 1m value on every timeframe", () => {
+    const last = vwapFrom(oneMinute, day, DEFAULTS.vwap.bands).at(-1)!;
+    for (const tf of [MIN, 5 * MIN, 15 * MIN, 60 * MIN]) {
+      const model = buildVwapModel(input(tf));
+      expect(model.sessionFrom).toBe(day);
+      expect(model.session[0].t).toBe(day);
+      expect(model.session.at(-1)!.point).toEqual(last);
+    }
+  });
+
+  test("a manual anchor gives the same value on every timeframe", () => {
+    const anchor = day - 3 * 60 * MIN; // 21:00 UTC the day before, a bar start on every TF
+    const values = [MIN, 5 * MIN, 15 * MIN, 60 * MIN].map((tf) => buildVwapModel(input(tf, anchor)));
+    for (const m of values) {
+      expect(m.anchor).toBe("manual");
+      expect(m.anchorT).toBe(anchor);
+      expect(m.anchored[0].t).toBe(anchor);
+      expect(m.anchored.at(-1)!.point.vwap).toBe(values[0].anchored.at(-1)!.point.vwap);
+    }
+  });
+
+  test("without a manual anchor it starts at point A of the Swing Leg of the closed chart candles", () => {
+    const bars = aggregate(oneMinute, 5 * MIN);
+    const leg = lastSwingLeg(bars.slice(0, -1), DEFAULTS.fib.zigzag)!;
+    expect(leg).not.toBeNull();
+    const model = buildVwapModel(input(5 * MIN));
+    expect(model.anchor).toBe("leg");
+    expect(model.anchorT).toBe(bars[leg.a.index].t);
+    expect(swingLegAnchorT(bars, 5 * MIN, now, DEFAULTS.fib.zigzag)).toBe(bars[leg.a.index].t);
+    expect(model.anchored[0].t).toBe(bars[leg.a.index].t);
+  });
+
+  test("an anchor older than the loaded 1m candles is not drawn, unless the history starts at the listing", () => {
+    const old = oneMinute[0].t - 60 * MIN;
+    expect(buildVwapModel(input(60 * MIN, old))).toMatchObject({ anchor: "tooOld", anchored: [] });
+    expect(buildVwapModel({ ...input(60 * MIN, old), oneMinuteFromListing: true }).anchored.length).toBeGreaterThan(0);
+  });
+
+  test("no 1m candles yet: nothing drawn, the anchor is loading", () => {
+    const model = buildVwapModel({ ...input(5 * MIN, day), oneMinute: [] });
+    expect(model).toMatchObject({ session: [], anchored: [], anchor: "loading" });
+  });
+});

@@ -440,7 +440,17 @@ export const DEFAULTS = {
 
   vwap: {
     // Band offsets in σ: ±1σ, ±2σ, ±2.5σ
-    bands: [1, 2, 2.5],
+    bands: [1, 2, 2.5] as readonly [number, number, number],
+    // §5: sums always over 1m candles, loaded back to the anchor but at most this many (1500 = 25 h, one klines request)
+    oneMinuteBars: 1500,
+    // Manual anchors (Alt+Shift+click) kept in settings, one per symbol; the oldest is dropped beyond this
+    maxAnchors: 50,
+    style: {
+      session: "#4da3ff",
+      anchored: "#c77dff",
+      // opacity of the ±1σ, ±2σ, ±2.5σ band lines
+      bandOpacity: [0.55, 0.4, 0.3] as readonly [number, number, number],
+    },
   },
 
   // Fixture recording and replay (PRD §0 step 3, T05)

@@ -1204,7 +1204,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
-  vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
+  vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] }; // 5: V — обе линии; полосы σ; якоря Alt+Shift+клик, один на символ
   riskUsdt: number; bookSource: BookSource; rpi: boolean;
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
   impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
