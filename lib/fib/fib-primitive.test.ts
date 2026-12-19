@@ -5,7 +5,7 @@ import { FibPrimitive, anchorMarker, levelLabel, type FibGrid } from "./fib-prim
 import { fibLevels } from "./levels";
 
 const grid = (low = 100, high = 102): FibGrid => ({
-  time: 1, high, anchor: "auto",
+  time: 1, index: 50, high, anchor: "auto",
   levels: fibLevels({ low, high, up: true }, "extension", DEFAULTS.fib.levels, "0.01"),
 });
 
@@ -26,11 +26,15 @@ afterEach(() => vi.useRealTimers());
 describe("FibPrimitive", () => {
   it("autoscales to every level up to 1.618 while shown, and not at all when hidden", () => {
     const { primitive } = attach(() => 0);
-    expect(primitive.autoscaleInfo()).toBeNull();
+    expect(primitive.autoscaleInfo(0, 60)).toBeNull();
     primitive.setGrid(grid());
-    expect(primitive.autoscaleInfo()).toEqual({ priceRange: { minValue: 100, maxValue: 103.24 } });
+    expect(primitive.autoscaleInfo(0, 60)).toEqual({ priceRange: { minValue: 100, maxValue: 103.24 } });
+    // an anchor left of the view still crosses it with its lines
+    expect(primitive.autoscaleInfo(55, 70)).toEqual({ priceRange: { minValue: 100, maxValue: 103.24 } });
+    // an anchor right of the view (scrolled back into history) does not stretch the scale
+    expect(primitive.autoscaleInfo(0, 40)).toBeNull();
     primitive.setShown(false);
-    expect(primitive.autoscaleInfo()).toBeNull();
+    expect(primitive.autoscaleInfo(0, 60)).toBeNull();
   });
 
   it("puts 1.414 and 1.618 on the price axis in the accent colour", () => {

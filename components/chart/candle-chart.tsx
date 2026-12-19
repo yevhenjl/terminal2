@@ -39,8 +39,6 @@ import type { Candle, Settings, Side, TF } from "@/lib/types";
 const COUNTDOWN_TICK_MS = 250;
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
 const PANES_TICK_MS = 500;
-// How far above the High or below the Low an `Alt+click` still counts as a click on the candle
-const CLICK_SLACK_PX = 4;
 
 export interface CandleChartProps {
   symbol: string;
@@ -87,7 +85,12 @@ export function CandleChart({
   const rebuildFibRef = useRef<() => void>(() => {});
   // Anchor candle picked by `Alt+click` (PRD §7), tagged with the symbol and timeframe it was picked on
   const [manualAnchor, setManualAnchor] = useState<{ key: string; t: number } | null>(null);
+  // the tag hides an anchor of the previous symbol at once; the effect below then forgets it, so A → B → A starts on auto
   const manualT = manualAnchor?.key === `${symbol}|${tf}` ? manualAnchor.t : null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on a symbol or timeframe switch
+    setManualAnchor((prev) => (prev && prev.key !== `${symbol}|${tf}` ? null : prev));
+  }, [symbol, tf]);
   // The candles the chart shows now; the volume and OI panes are drawn from them
   const shownRef = useRef<Candle[]>([]);
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>("usdt");
@@ -338,7 +341,7 @@ export function CandleChart({
         nowMs: Date.now() + clockOffsetRef.current, ks: DEFAULTS.fib.levels, doji: DEFAULTS.fib.doji,
       });
       primitive.setGrid(grid && {
-        time: grid.candle.t / 1000, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels,
+        time: grid.candle.t / 1000, index: grid.index, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels,
       });
       // Read by the e2e tests: the grid itself is drawn on the canvas
       container.dataset.fibAnchorT = grid ? String(grid.candle.t) : "";
@@ -348,6 +351,7 @@ export function CandleChart({
       const x = grid ? chartRef.current?.timeScale().timeToCoordinate((grid.candle.t / 1000) as Time) : null;
       const y = grid ? seriesRef.current?.priceToCoordinate((grid.candle.h + grid.candle.l) / 2) : null;
       container.dataset.fibAnchorXy = x != null && y != null ? `${Math.round(x)},${Math.round(y)}` : "";
+      container.dataset.barSpacing = String(chartRef.current?.timeScale().options().barSpacing ?? "");
     };
     rebuildFibRef.current = rebuild;
     rebuild();
@@ -382,7 +386,7 @@ export function CandleChart({
       const yHigh = candle ? series.priceToCoordinate(candle.h) : null;
       const yLow = candle ? series.priceToCoordinate(candle.l) : null;
       const onCandle = yHigh !== null && yLow !== null
-        && param.point.y >= yHigh - CLICK_SLACK_PX && param.point.y <= yLow + CLICK_SLACK_PX;
+        && param.point.y >= yHigh - DEFAULTS.fib.clickSlackPx && param.point.y <= yLow + DEFAULTS.fib.clickSlackPx;
       setManualAnchor(onCandle && candle ? { key, t: candle.t } : null);
     };
     chart.subscribeClick(onClick);
@@ -437,12 +441,12 @@ export function CandleChart({
     const show = (candles: Candle[], source: "cache" | "network") => {
       series.setData(candles.map(toBar));
       shownRef.current = candles;
-      drawVolumeRef.current(true);
-      renderOiRef.current();
-      rebuildFibRef.current();
       container.dataset.bars = String(candles.length);
       container.dataset.key = `${symbol}|${tf}`;
       container.dataset.source = source;
+      drawVolumeRef.current(true);
+      renderOiRef.current();
+      rebuildFibRef.current();
     };
     const setForming = (candle: Candle | undefined) => {
       formingRef.current = candle ?? null;

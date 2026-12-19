@@ -71,21 +71,29 @@ test("Alt+click on a candle anchors the grid there; Alt+click on empty space ret
   const backend = await mockBackend(page);
   await page.goto("/");
   await expect.poll(() => backend.messages.some((m) => m.params.includes("btcusdt@kline_5m"))).toBe(true);
-  const closed = makeCandles("5m", 2)[0];
-  await expect(chart(page)).toHaveAttribute("data-fib-anchor-xy", /^\d+,\d+$/);
-  const [x, y] = ((await chart(page).getAttribute("data-fib-anchor-xy")) ?? "").split(",").map(Number);
+  const [older] = makeCandles("5m", 3);
+  // the coordinates are refreshed every 500 ms: wait until the first zoom has settled
+  let xy = "";
+  await expect.poll(async () => {
+    const prev = xy;
+    xy = (await chart(page).getAttribute("data-fib-anchor-xy")) ?? "";
+    return /^\d+,\d+$/.test(xy) && xy === prev;
+  }, { intervals: [600] }).toBe(true);
+  const [x, y] = xy.split(",").map(Number);
+  const spacing = Number(await chart(page).getAttribute("data-bar-spacing"));
   const box = (await chart(page).boundingBox())!;
 
+  // the candle before the auto anchor: synthetic neighbours differ by < 30 in their middle, half their range
   await page.keyboard.down("Alt");
-  await page.mouse.click(box.x + x, box.y + y);
+  await page.mouse.click(box.x + x - spacing, box.y + y);
   await page.keyboard.up("Alt");
   await expect(chart(page)).toHaveAttribute("data-fib-anchor", "manual");
-  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed.t));
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(older.t));
 
   // the close of the next candle does not move a manual anchor
   closeForming(backend, 46_000, 45_900);
   await page.waitForTimeout(700);
-  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(closed.t));
+  await expect(chart(page)).toHaveAttribute("data-fib-anchor-t", String(older.t));
 
   await page.keyboard.down("Alt");
   await page.mouse.click(box.x + 20, box.y + 8);

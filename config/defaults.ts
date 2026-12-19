@@ -135,8 +135,13 @@ export const DEFAULTS = {
     // §7 «Крайние случаи»: a candle with R < 0.15·ATR(14) or R < 3 ticks is a doji; the grid takes the nearest
     // adequate candle before it, looking back at most maxLookback candles
     doji: { atrFrac: 0.15, atrPeriod: 14, minTicks: 3, maxLookback: 50 },
-    // How long the 1.414–1.618 fill glows after the price entered the zone
+    // How long the 1.414–1.618 fill blinks after the price entered the zone, and the blink period
     flashMs: 1500,
+    blinkMs: 250,
+    // §7 opacities: zone fill ~15% (brighter while blinking), emphasized levels (1, 2, 2.618) and the rest
+    alpha: { zone: 0.15, zoneFlash: 0.4, emphasized: 0.6, level: 0.4 },
+    // An `Alt+click` this far above the High or below the Low still counts as a click on the candle
+    clickSlackPx: 4,
     // §4 colors: 1.414 / 1.618 accent, the rest muted grey
     colors: { accent: "#f5c518", level: "#9aa0a6" },
   },
