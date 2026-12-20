@@ -19,7 +19,10 @@ async function alignClockWithCandles(page: Page) {
   let lastT: (t: number) => void = () => {};
   const last = new Promise<number>((resolve) => { lastT = resolve; });
   await page.route("**/api/klines?*", async (route) => {
-    const response = await route.fetch();
+    // a request still in flight when the test ends (the HTF levels' daily candles are slow to fail on fixtures)
+    // rejects here; that is not the test's failure
+    const response = await route.fetch().catch(() => null);
+    if (!response) return;
     const body = (await response.json()) as { candles: { t: number }[] };
     if (new URL(route.request().url()).searchParams.get("tf") === "5m" && body.candles.length > 0) lastT(body.candles.at(-1)!.t);
     await route.fulfill({ response, json: body });
