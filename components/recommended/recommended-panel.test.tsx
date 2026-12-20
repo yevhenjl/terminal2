@@ -137,11 +137,11 @@ const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> =
   penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, calibrated: false, ...over,
 });
 const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }, gaps: RatingEvent["gaps"] = []): RatingEvent => ({
-  ts: 1, rows, scores: Object.fromEntries(rows.map((r) => [r.symbol, r.sr])), betas: {}, warmup, calibrated: false, gaps,
+  ts: 1, rows, scores: Object.fromEntries(rows.map((r) => [r.symbol, { sr: r.sr, side: r.side }])), betas: {}, warmup, calibrated: false, gaps,
 });
 
 test("Breakout tabs sort by the symbol's SR and show it; a row without SR goes last with «—»", () => {
-  const scores = { SOLUSDT: 81.4, ETHUSDT: 55 };
+  const scores = { SOLUSDT: { sr: 81.4, side: "long" as const }, ETHUSDT: { sr: 55, side: "long" as const }, DOGEUSDT: { sr: 99, side: "short" as const } };
   render(
     <RecommendedPanel
       impulses={[]}
@@ -160,7 +160,7 @@ test("the Impulse tab shows the SR column, the order stays by signal time", () =
   render(
     <RecommendedPanel
       impulses={[row("SOLUSDT", { since: now - 5000 }), row("PEPEUSDT", { since: now - 1000 })]}
-      rating={{ ...rating([]), scores: { SOLUSDT: 90.2 } }}
+      rating={{ ...rating([]), scores: { SOLUSDT: { sr: 90.2, side: "long" } } }}
       initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
     />,
   );

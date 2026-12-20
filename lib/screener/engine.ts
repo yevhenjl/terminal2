@@ -6,7 +6,8 @@ import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
-import type { Candle } from "@/lib/types";
+import type { RatingSignal } from "@/lib/rating/score";
+import type { Candle, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
@@ -273,15 +274,16 @@ export class ScreenerEngine {
   }
 
   /**
-   * Each Signal with the SR of its symbol at this second, the new Signal counted in (PRD §13.1: the notification
-   * filter); a symbol the rating does not rate keeps none.
+   * Each Signal with the SR of its symbol at this second, scored for that Signal's own side and setup (PRD §13.1: the
+   * notification filter), even when another Signal of the symbol would win the rating's direction; a symbol the rating
+   * does not rate keeps none.
    */
   private withSr(ts: number, signals: SignalEvent[]): SignalEvent[] {
     if (signals.length === 0) return signals;
     const ctx = this.ratingContext(ts);
     if (!ctx) return signals;
     return signals.map((e) => {
-      const sr = this.opts.rating!.instantSr(e.signal.symbol, ctx);
+      const sr = this.opts.rating!.instantSr(e.signal.symbol, ctx, ratingSignalOf(e.signal));
       return sr === null ? e : { ...e, signal: { ...e.signal, sr } };
     });
   }
@@ -352,6 +354,13 @@ export class ScreenerEngine {
       // and its confirmation. «Готовится» and «Ложный пробой» are journaled and shown, but do not pulse
       if (event.type !== "expired" && (row.state === "breaking" || row.state === "confirmed")) signals.push({ ts, signal: event.signal });
     }
+    // SR of each published Signal goes into its journal line too: the journal is what signal quality is checked on
+    const published = this.withSr(ts, signals);
+    const srById = new Map(published.flatMap((e) => (e.signal.sr === undefined ? [] : [[e.signal.id, e.signal.sr] as const])));
+    for (const entry of journal) {
+      const sr = srById.get(entry.signalId);
+      if (sr !== undefined) entry.payload = { ...(entry.payload as object), sr };
+    }
     if (journal.length > 0 && this.opts.journal) {
       try {
         this.opts.journal(journal);
@@ -398,7 +407,7 @@ export class ScreenerEngine {
         data: { ts, impulses: upserts, removed, breakouts, removedBreakouts, ...(warmupChanged && { warmup }) },
       });
     }
-    for (const signal of this.withSr(ts, signals)) this.publish({ type: "signal", data: signal });
+    for (const signal of published) this.publish({ type: "signal", data: signal });
   }
 
   /** The tracker's rows with the OI and RVOL columns filled in. */
@@ -515,4 +524,12 @@ export class ScreenerEngine {
     }
     state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
   }
+}
+
+/** The rating's view of a published Signal (only a break or a confirmation of a Breakout is published). */
+function ratingSignalOf(signal: Signal): RatingSignal | null {
+  if (signal.kind === "impulse5m") return { kind: "impulse5m", side: signal.side };
+  const state = signal.state;
+  if (state !== "preparing" && state !== "breaking" && state !== "confirmed") return null;
+  return { kind: "breakout15m", side: signal.side, state, strength: signal.strength ?? 0 };
 }

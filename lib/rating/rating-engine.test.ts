@@ -168,7 +168,7 @@ describe("RatingEngine", () => {
     const { engine } = setup();
     const event = engine.tick(ctx())!;
     expect(Object.keys(event.scores).sort()).toEqual(event.rows.map((r) => r.symbol).sort());
-    for (const r of event.rows) expect(event.scores[r.symbol]).toBe(r.sr);
+    for (const r of event.rows) expect(event.scores[r.symbol]).toEqual({ sr: r.sr, side: r.side });
     expect(event.betas.BTCUSDT).toBe(1);
     expect(event.betas.LOWUSDT).toEqual(expect.any(Number)); // under 20M: no SR, but β for the context strip
     expect(event.betas.ETHUSDT).toBe(event.rows.find((r) => r.symbol === "ETHUSDT")!.features.beta);
@@ -182,6 +182,12 @@ describe("RatingEngine", () => {
     const sr = engine.instantSr("ETHUSDT", ctx({ breakouts: [conf] }))!;
     expect(sr).toBeGreaterThan(plain.srRaw);
     expect(engine.latest()!.rows.find((r) => r.symbol === "ETHUSDT")!.srRaw).toBe(plain.srRaw); // the rating is untouched
+    // the Signal being notified is scored for its own side, even when another Signal of the symbol wins d
+    const shortImpulse = { symbol: "ETHUSDT", side: "short", state: "active" } as ImpulseRow;
+    const longBreak = { kind: "breakout15m", side: "long", state: "breaking", strength: 60 } as const;
+    const own = engine.instantSr("ETHUSDT", ctx({ impulses: [shortImpulse] }), longBreak)!;
+    expect(own).toBe(engine.instantSr("ETHUSDT", ctx(), longBreak));
+    expect(own).not.toBe(engine.instantSr("ETHUSDT", ctx({ impulses: [shortImpulse] })));
     expect(engine.instantSr("LOWUSDT", ctx())).toBeNull(); // filtered out
     expect(engine.instantSr("NOPEUSDT", ctx())).toBeNull(); // not in the Universe
   });

@@ -42,3 +42,17 @@ test("one row set per minute: the first recalculation of a minute is written, th
   expect(payload).toMatchObject({ components: { eff: 0.5 }, points: { eff: 10 }, penalties: [{ code: "chop", points: 10 }], reasons: ["ER 0.50"] });
   expect(payload.features.beta).toBe(1.1);
 });
+
+test("a restart within a minute writes no second row set; rows past the retention are deleted once an hour", () => {
+  const db = new Database(":memory:");
+  migrate(db);
+  const rows = [row(1, "ETHUSDT")];
+  const count = () => (db.prepare("SELECT COUNT(*) AS n FROM rating_snapshots").get() as { n: number }).n;
+  expect(new RatingSnapshots(db, 1).record(event(T0 + 5_000, rows))).toBe(true);
+  const restarted = new RatingSnapshots(db, 1);
+  expect(restarted.record(event(T0 + 30_000, rows))).toBe(false);
+  expect(count()).toBe(1);
+  // a day and a minute later: the first write of the restarted writer prunes the old minute
+  expect(restarted.record(event(T0 + 86_400_000 + MIN, rows))).toBe(true);
+  expect((db.prepare("SELECT ts FROM rating_snapshots").all() as { ts: number }[]).map((r) => r.ts)).toEqual([T0 + 86_400_000 + MIN]);
+});

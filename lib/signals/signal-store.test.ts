@@ -64,8 +64,12 @@ test("Breakout tabs sort by SR, rows without SR after them by strength", () => {
     breakout("A", { strength: 90 }), breakout("B", { strength: 40 }), breakout("C", { strength: 60 }),
     breakout("D", { strength: 95 }), breakout("E", { strength: 50 }),
   ];
-  const scores = { A: 55, B: 72, C: 72, E: 10 };
+  const long = (sr: number) => ({ sr, side: "long" as const });
+  const scores = { A: long(55), B: long(72), C: long(72), E: long(10) };
   expect(sortBreakouts(rows, "long", scores).map((r) => r.symbol)).toEqual(["C", "B", "A", "E", "D"]);
+  // an SR scored for the other side does not order the long tab
+  expect(sortBreakouts(rows, "long", { ...scores, D: long(99), A: { sr: 99, side: "short" } }).map((r) => r.symbol))
+    .toEqual(["D", "C", "B", "E", "A"]);
 });
 
 test("Breakout tabs without a rating sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {

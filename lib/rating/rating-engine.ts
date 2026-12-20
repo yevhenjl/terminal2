@@ -135,15 +135,17 @@ export class RatingEngine {
   /**
    * SR of one symbol right now, before the smoothing (step 5): what a notification of a Signal raised this second
    * is filtered by (PRD §13.1), since the smoothed SR only takes the new Signal's s_setup in over the next
-   * recalculations. Null when the symbol has no rating (warming up, outside the Universe, excluded at step 1).
+   * recalculations. `signal` is the Signal being notified: its side and setup are scored even when another Signal of
+   * the symbol would give the rating's d; without it the symbol's strongest Signal is used, as in a recalculation.
+   * Null when the symbol has no rating (warming up, outside the Universe, excluded at step 1).
    */
-  instantSr(symbol: string, ctx: RatingContext): number | null {
+  instantSr(symbol: string, ctx: RatingContext, signal?: RatingSignal | null): number | null {
     if (!ctx.universe.has(symbol)) return null;
     const candles = ctx.candles5m(symbol);
     if (!candles) return null;
     try {
-      const signal = pickSignals(ctx.impulses, ctx.breakouts).get(symbol) ?? null;
-      const row = this.evaluate(symbol, candles, ctx, this.benchIndex(ctx), signal, this.opts.weights(), this.opts.directionMode());
+      const s = signal ?? pickSignals(ctx.impulses, ctx.breakouts).get(symbol) ?? null;
+      const row = this.evaluate(symbol, candles, ctx, this.benchIndex(ctx), s, this.opts.weights(), this.opts.directionMode());
       return row ? row.row.srRaw : null;
     } catch (error) {
       this.log.warn("rating: instant SR failed", { symbol, error: String(error) });
@@ -248,8 +250,8 @@ export class RatingEngine {
     const ranked = this.ranker.update(scored.map((s) => ({
       symbol: s.row.symbol, srRaw: s.row.srRaw, eff: s.eff, turnover: s.row.features.quoteVol24h,
     })));
-    const scores: Record<string, number> = {};
-    for (const r of ranked) scores[r.symbol] = round(r.sr, 1)!;
+    const scores: RatingEvent["scores"] = {};
+    for (const r of ranked) scores[r.symbol] = { sr: round(r.sr, 1)!, side: byRaw.get(r.symbol)!.side };
     const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => ({
       ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)!,
     }));

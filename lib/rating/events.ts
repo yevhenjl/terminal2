@@ -55,10 +55,11 @@ export interface RatingEvent {
   ts: number;
   rows: ScalpRatingRow[];
   /**
-   * Smoothed SR of every rated symbol, not only the first `showTop`: the Breakout tabs sort by it and the Impulse tab
-   * shows it (PRD §10.2, §10.3). A symbol with no entry has no SR (warming up or excluded at step 1).
+   * Smoothed SR of every rated symbol, not only the first `showTop`, with the side d it was scored for: the Breakout
+   * tabs sort by it and the Impulse tab shows it (PRD §10.2, §10.3), each only where the side is the row's. A symbol
+   * with no entry has no SR (warming up or excluded at step 1).
    */
-  scores: Record<string, number>;
+  scores: Record<string, { sr: number; side: Side }>;
   /** β to BTC over 24 h (288 5m candles) of every warm Universe symbol, for the context strip (PRD §4). */
   betas: Record<string, number>;
   /** Universe symbols with their 5m history vs all of them; the rest have no SR yet («прогрев»). */
@@ -107,7 +108,7 @@ export const ratingEvent = z.object({
   ts: z.number(),
   rows: z.array(scalpRatingRow),
   // a server from before ticket 28 sends neither
-  scores: z.record(z.string(), z.number()).default({}),
+  scores: z.record(z.string(), z.object({ sr: z.number(), side: z.enum(["long", "short"]) })).default({}),
   betas: z.record(z.string(), z.number()).default({}),
   warmup: z.object({ ready: z.number(), total: z.number() }),
   calibrated: z.boolean(),

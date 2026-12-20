@@ -33,7 +33,7 @@ export function ContextStrip({ symbol, onOpen }: { symbol: string; onOpen: (symb
       <span
         className="font-mono tabular-nums text-muted-foreground"
         title={beta === undefined
-          ? `β ${symbol} к BTC неизвестна: считается только для монет вселенной скринера (оборот ≥ 20M USDT) после прогрева`
+          ? `β ${symbol} к BTC неизвестна: считается только для монет вселенной скринера (оборот ≥ 20M USDT, листинг ≥ 3 дней, без стейблкоинов и TradFi) после прогрева`
           : `β ${symbol} к BTC за 24 ч (288 свечей 5m): на 1% движения BTC монета в среднем проходит ${beta.toFixed(2)}%`}
         data-testid="context-beta"
       >

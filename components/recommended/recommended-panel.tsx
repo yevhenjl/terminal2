@@ -6,7 +6,7 @@ import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
-import { minutesAgo, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
+import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
 import { TopTable } from "./top-table";
 
@@ -35,7 +35,9 @@ const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_60px_60px_48px_72px_
 // symbol · status · level · distance (% and ATR) · RVOL · ΔOI 45 min · strength · SR · time (PRD §10.3; sorted by SR)
 const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px_36px_32px_44px] items-center gap-2 px-4";
 
-const SR_TITLE = "Скальп-рейтинг монеты 0–100 (сглаженный); «—» — монета без рейтинга (прогрев или отсеяна фильтрами)";
+const SR_TITLE = "Скальп-рейтинг монеты 0–100 (сглаженный); «—» — без рейтинга в эту сторону (прогрев, отсеяна фильтрами или оценена в другую сторону)";
+
+type Scores = RatingEvent["scores"];
 
 /** SR cell of a signal row: the symbol's smoothed SR, or «—». */
 function SrCell({ sr }: { sr: number | undefined }) {
@@ -148,7 +150,7 @@ export function RecommendedPanel({
 }
 
 function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
-  rows: ImpulseRow[]; scores: Readonly<Record<string, number>>; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
+  rows: ImpulseRow[]; scores: Scores; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
 }) {
   return (
     <>
@@ -186,7 +188,7 @@ function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
               <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`} data-testid="impulse-oi">
                 {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
               </span>
-              <SrCell sr={scores[row.symbol]} />
+              <SrCell sr={rowSr(scores, row.symbol, row.side)} />
               <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>
                 {tail ? `сигнал ${minutesAgo(row.since, now || row.since)} мин назад` : timeOf(row.since)}
               </span>
@@ -204,7 +206,7 @@ function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
 }
 
 function BreakoutTable({ side, rows, warmup, scores, activeSymbol, onOpen }: {
-  side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; scores: Readonly<Record<string, number>>; activeSymbol: string;
+  side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; scores: Scores; activeSymbol: string;
   onOpen: (row: BreakoutRow, tf: TF) => void;
 }) {
   const warming = warmup !== undefined && warmup.ready < warmup.total;
@@ -256,7 +258,7 @@ function BreakoutTable({ side, rows, warmup, scores, activeSymbol, onOpen }: {
               {row.oiChg3Pct === null ? "—" : formatPct(row.oiChg3Pct)}
             </span>
             <span className="text-right font-mono tabular-nums" data-testid="breakout-strength">{row.strength}</span>
-            <SrCell sr={scores[row.symbol]} />
+            <SrCell sr={rowSr(scores, row.symbol, row.side)} />
             <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>{shortTime(row.stateSince)}</span>
           </div>
         ))}

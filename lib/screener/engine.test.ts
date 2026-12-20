@@ -458,9 +458,10 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
         return symbol === "SOLUSDT" ? 74.2 : null;
       },
     } as unknown as RatingEngine;
+    const journal: JournalEntry[] = [];
     const engine = new ScreenerEngine({
       ws, loadListed: async () => [info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [], now: () => Date.now(),
-      log: quietLog, breakout, rating,
+      log: quietLog, breakout, rating, journal: (entries) => journal.push(...entries),
     });
     const events: EngineEvent[] = [];
     engine.onEvent((e) => events.push(e));
@@ -475,6 +476,9 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
     expect(signals.find((x) => x.symbol === "DOGEUSDT")).not.toHaveProperty("sr");
     // the rating saw the new Impulses: the Signal's own s_setup is in its SR
     expect(asked.every((a) => a.impulses === 2)).toBe(true);
+    // and the journal line of the raised Signal keeps it
+    expect(journal.find((j) => j.symbol === "SOLUSDT" && j.event === "raised")?.payload).toMatchObject({ sr: 74.2 });
+    expect(journal.find((j) => j.symbol === "DOGEUSDT")?.payload).not.toHaveProperty("sr");
     engine.stop();
   });
 });
