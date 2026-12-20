@@ -51,8 +51,17 @@ export class OrderBook {
   private symbol = "";
   private options: BookOptions = { source: DEFAULTS.book.source, rpi: false };
   private readonly walls = new WallTracker();
+  /** The exchanges whose books fed the last frame: when that set changes the Walls start over (no false «снята»). */
+  private wallInputs = "";
+  /** Newest book time seen and the clock when it moved: on a quiet book the Walls' time still runs. */
+  private lastTs = { ts: 0, at: 0 };
 
-  constructor(private readonly bybit: BybitBookEngine, private readonly binance: BinanceBookEngine) {}
+  constructor(
+    private readonly bybit: BybitBookEngine,
+    private readonly binance: BinanceBookEngine,
+    /** Wall clock, ms (tests pin it). */
+    private readonly clock: () => number = Date.now,
+  ) {}
 
   open(symbol: string, options: BookOptions = this.options): void {
     if (symbol !== this.symbol) {
@@ -118,11 +127,13 @@ export class OrderBook {
     const coverage: BookFrame["coverage"] = [];
     let ts = 0;
     let rpi = false;
+    const fed: BookExchange[] = [];
     for (const { exchange } of exchanges) {
       if (exchange === "bybit") {
         const live = this.bybit.liveBook();
         if (!live) continue;
         inputs.push({ sides: live.book, priceDiv: live.priceDiv });
+        fed.push(exchange);
         const cov = live.book.coverageBounds();
         coverage.push({ exchange, bid: cov.bid === null ? null : cov.bid / live.priceDiv, ask: cov.ask === null ? null : cov.ask / live.priceDiv });
         ts = Math.max(ts, live.book.ts());
@@ -132,6 +143,7 @@ export class OrderBook {
         const cov = book.coverageBounds();
         const rpiBook = this.options.rpi ? this.binance.book("rpi") : null;
         rpi ||= rpiBook !== null;
+        fed.push(exchange);
         // the diff stream also moves levels past the 1000 of the snapshot: alone they would read as a sparse book there
         inputs.push({ sides: book, priceDiv: 1, clip: cov, ...(rpiBook && { rpi: { sides: rpiBook, clip: rpiBook.coverageBounds() } }) });
         coverage.push({ exchange, bid: cov.bid, ask: cov.ask });
@@ -155,22 +167,37 @@ export class OrderBook {
     const maxUsdt = bins.reduce((m, b) => Math.max(m, b.bidUsdt, b.askUsdt), 0);
     let walls: Wall[] = [];
     let pulled: PulledWall[] = [];
+    // a book of «Сумма» that resyncs, or the fall-back to Binance, changes what the bins hold: a Wall that was mostly
+    // the other book's would read as pulled
+    const inputsKey = `${source}|${fed.join(",")}`;
+    if (inputsKey !== this.wallInputs) {
+      this.wallInputs = inputsKey;
+      this.walls.reset();
+    }
+    if (ts !== this.lastTs.ts) this.lastTs = { ts, at: this.clock() };
+    // book time, run on by the clock while no book moves (a quiet symbol still confirms its Walls and clears «снята»)
+    const now = ts + Math.max(0, this.clock() - this.lastTs.at);
     if (mid === null || inputs.length === 0) {
       this.walls.reset();
     } else {
-      // the window of rule 1 stops where no book of the source knows anything more
-      const widest = (side: "bid" | "ask") => {
+      // the window of rule 1 stops where no book of the source knows anything more; the stats keep to where all do
+      const edge = (side: "bid" | "ask", widest: boolean) => {
         let bound: number | null = null;
         for (const c of coverage) {
           const v = c[side];
-          if (v === null) return null;
-          bound = bound === null ? v : side === "bid" ? Math.min(bound, v) : Math.max(bound, v);
+          if (v === null) continue;
+          const farther = side === "bid" ? v < (bound ?? Infinity) : v > (bound ?? -Infinity);
+          if (bound === null || farther === widest) bound = v;
         }
         return bound;
       };
-      const candidates = findWalls({ bins: all.bins, mid, coverage: { bid: widest("bid"), ask: widest("ask") } });
+      const candidates = findWalls({
+        bins: all.bins, mid,
+        coverage: { bid: edge("bid", true), ask: edge("ask", true) },
+        common: coverage.length > 1 ? { bid: edge("bid", false), ask: edge("ask", false) } : undefined,
+      });
       ({ walls, pulled } = this.walls.update(candidates, {
-        now: ts, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from, to),
+        now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from, to),
       }));
       for (const bin of bins) {
         const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);

@@ -39,7 +39,8 @@ import { BookStripPrimitive } from "@/lib/book/book-primitive";
 import { formatUsdt, type BookScale } from "@/lib/book/bins";
 import { setImbalance } from "@/lib/book/imbalance-store";
 import type { BookFrame } from "@/lib/book/order-book";
-import { formatAbsorb, wallMarketContext, type Wall } from "@/lib/book/walls";
+import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
+import { formatAbsorb, wallMarketContext } from "@/lib/book/walls";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { BookSource, Candle, Settings, Side, TF } from "@/lib/types";
@@ -167,7 +168,7 @@ export function CandleChart({
   const tfRef = useRef(tf);
   // the last book frame, for the hover tooltip of the strip
   const bookFrameRef = useRef<BookFrame | null>(null);
-  const [bookHover, setBookHover] = useState<BookHover | null>(null);
+  const [stripHover] = useState(() => new StripHoverStore());
   const refreshPriceLineRef = useRef<() => void>(() => {});
   const callbacks = useRef({ onStatus, onLastCandle, onData });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
@@ -661,6 +662,7 @@ export function CandleChart({
       if (frame.symbol !== symbol) return;
       primitive.setFrame(frame);
       bookFrameRef.current = frame;
+      stripHover.frame(frame);
       setImbalance({ symbol, bands: frame.imbalance });
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
       // Read by the e2e tests: the strip itself is drawn on the canvas
@@ -717,7 +719,7 @@ export function CandleChart({
       bookClient.onStatus(() => {});
       setImbalance(null);
     };
-  }, [symbol, bookShow, bookClient]);
+  }, [symbol, bookShow, bookClient, stripHover]);
 
   // Hover tooltip of the strip (PRD §6 «Отрисовка»): price range, USDT and coins of the bin; for a Wall its age,
   // distance and absorb time
@@ -729,28 +731,19 @@ export function CandleChart({
       const frame = bookFrameRef.current;
       const point = param.point;
       const paneWidth = chart.timeScale().width();
-      if (!frame || !point || point.x < paneWidth - DEFAULTS.book.strip.widthPx || point.x > paneWidth) {
-        setBookHover((prev) => (prev === null ? prev : null));
+      const price = point ? series.coordinateToPrice(point.y) : null;
+      if (!frame || !point || price === null || point.x < paneWidth - DEFAULTS.book.strip.widthPx || point.x > paneWidth) {
+        stripHover.set(null);
         return;
       }
-      const price = series.coordinateToPrice(point.y);
-      const bin = price === null ? undefined : frame.bins.find((b) => price >= b.from && price < b.to);
-      if (!bin) {
-        setBookHover((prev) => (prev === null ? prev : null));
-        return;
-      }
-      const walls = frame.walls.filter((w) => w.from === bin.from);
-      setBookHover((prev) => (prev && prev.from === bin.from && prev.y === point.y && prev.frameTs === frame.ts ? prev : {
-        x: point.x, y: point.y, frameTs: frame.ts, from: bin.from, to: bin.to, bidUsdt: bin.bidUsdt, askUsdt: bin.askUsdt, walls,
-        base: symbol.replace(/USDT$|USDC$/, ""),
-      }));
+      stripHover.set({ x: point.x, y: point.y, price, frame });
     };
     chart.subscribeCrosshairMove(onMove);
     return () => {
       chart.unsubscribeCrosshairMove(onMove);
-      setBookHover(null);
+      stripHover.set(null);
     };
-  }, [bookShow, symbol]);
+  }, [bookShow, stripHover]);
 
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
@@ -893,7 +886,7 @@ export function CandleChart({
           onChange={book?.onSourceChange}
         />
       )}
-      {bookShow && bookHover && <BookTooltip hover={bookHover} />}
+      {bookShow && <BookTooltip store={stripHover} symbol={symbol} />}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
@@ -909,30 +902,23 @@ export function CandleChart({
   );
 }
 
-interface BookHover {
-  x: number;
-  y: number;
-  frameTs: number;
-  from: number;
-  to: number;
-  bidUsdt: number;
-  askUsdt: number;
-  walls: Wall[];
-  /** Base asset of the symbol, for the size in coins. */
-  base: string;
-}
-
 const coins = (usdt: number, price: number) => {
   const q = usdt / price;
   return q >= 100 ? Math.round(q).toLocaleString("ru-RU") : Number(q.toPrecision(3)).toLocaleString("ru-RU");
 };
 
-// Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time
-function BookTooltip({ hover }: { hover: BookHover }) {
-  const mid = (hover.from + hover.to) / 2;
+// Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time.
+// It follows the pointer and each new frame on its own, so neither re-renders the chart
+function BookTooltip({ store, symbol }: { store: StripHoverStore; symbol: string }) {
+  const hover = useStripHover(store);
+  const bin = hover?.frame.symbol === symbol ? hover.frame.bins.find((b) => hover.price >= b.from && hover.price < b.to) : undefined;
+  if (!hover || !bin) return null;
+  const base = symbol.replace(/USDT$|USDC$/, "");
+  const mid = (bin.from + bin.to) / 2;
+  const walls = hover.frame.walls.filter((w) => w.from === bin.from);
   const sides = [
-    { side: "bid" as const, label: "Покупки", usdt: hover.bidUsdt, color: "text-[#26a69a]" },
-    { side: "ask" as const, label: "Продажи", usdt: hover.askUsdt, color: "text-[#ef5350]" },
+    { side: "bid" as const, label: "Покупки", usdt: bin.bidUsdt, color: "text-[#26a69a]" },
+    { side: "ask" as const, label: "Продажи", usdt: bin.askUsdt, color: "text-[#ef5350]" },
   ].filter((s) => s.usdt > 0);
   return (
     <div
@@ -940,12 +926,12 @@ function BookTooltip({ hover }: { hover: BookHover }) {
       style={{ right: `calc(100% - ${hover.x - 8}px)`, top: Math.max(0, hover.y - 12) }}
       data-testid="book-tooltip"
     >
-      <div className="text-muted-foreground">{hover.from} – {hover.to}</div>
+      <div className="text-muted-foreground">{bin.from} – {bin.to}</div>
       {sides.map((s) => {
-        const wall = hover.walls.find((w) => w.side === s.side);
+        const wall = walls.find((w) => w.side === s.side);
         return (
           <div key={s.side}>
-            <span className={s.color}>{s.label}</span> {formatUsdt(s.usdt)} USDT · {coins(s.usdt, mid)} {hover.base}
+            <span className={s.color}>{s.label}</span> {formatUsdt(s.usdt)} USDT · {coins(s.usdt, mid)} {base}
             {wall && (
               <div data-testid="book-tooltip-wall">
                 {wall.confirmed ? "Плотность" : "Плотность (новая)"}, живёт {Math.round(wall.ageSec)} с · {wall.distPct.toFixed(2)}%

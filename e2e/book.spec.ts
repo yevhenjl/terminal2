@@ -49,10 +49,11 @@ test("the strip shows the replayed Bybit book in bins of the visible range, bids
   const shown = await bins(page);
   // whole bins of Δ: every edge is a multiple of the step
   for (const [from] of shown) expect(Math.abs(from / step - Math.round(from / step))).toBeLessThan(1e-6);
-  // bids sit at or below the asks
+  // bids sit below the asks; in «Сумма» the two exchanges' quotes differ by a few dollars (the recording has Bybit's
+  // ask under Binance's bid at moments), so the summed book may cross by one bin
   const topBid = Math.max(...shown.filter(([, bid]) => bid > 0).map(([from]) => from));
   const lowAsk = Math.min(...shown.filter(([, , ask]) => ask > 0).map(([from]) => from));
-  expect(topBid).toBeLessThanOrEqual(lowAsk);
+  expect(topBid).toBeLessThanOrEqual(lowAsk + step + 1e-9);
   // the replay keeps moving the book: a later frame differs
   const first = await chart(page).getAttribute("data-book-bins");
   await expect.poll(() => chart(page).getAttribute("data-book-bins"), { timeout: 20_000 }).not.toBe(first);
@@ -246,13 +247,21 @@ test("Walls are found on the replayed books, the top bar shows the imbalance, an
   const scaleWidth = 70;
   const x = box.x + box.width - scaleWidth - 6;
   let shown = false;
-  for (let y = box.y + 60; y < box.y + box.height * 0.55 && !shown; y += 6) {
+  let wallLine = "";
+  // walk down the strip: every bar has a tooltip; a Wall's says how long it has stood, how far it is and its absorb time
+  for (let y = box.y + 60; y < box.y + box.height * 0.55 && !wallLine; y += 2) {
     await page.mouse.move(x, y);
-    shown = await page.getByTestId("book-tooltip").isVisible();
+    if (!(await page.getByTestId("book-tooltip").isVisible())) continue;
+    if (!shown) {
+      shown = true;
+      await expect(page.getByTestId("book-tooltip")).toContainText("USDT");
+      await expect(page.getByTestId("book-tooltip")).toContainText("BTC");
+    }
+    const wall = page.getByTestId("book-tooltip-wall");
+    if (await wall.count()) wallLine = (await wall.first().textContent()) ?? "";
   }
   expect(shown).toBe(true);
-  await expect(page.getByTestId("book-tooltip")).toContainText("USDT");
-  await expect(page.getByTestId("book-tooltip")).toContainText("BTC");
+  expect(wallLine).toMatch(/Плотность.*живёт \d+ с · \d+\.\d\d%.* ATR · поглощение ≈/);
   // B hides the strip and the readout with it
   await page.mouse.move(box.x + 50, box.y + 50);
   await page.keyboard.press("b");

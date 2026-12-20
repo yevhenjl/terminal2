@@ -139,13 +139,14 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           }
           // a Wall is bright; until it has held 30 s («новая») it is outlined dashed instead
           const wallColor = side === "bid" ? WALL.colors.bid : WALL.colors.ask;
-          ctx.globalAlpha = 1;
           if (wall.confirmed) {
+            ctx.globalAlpha = 1;
             ctx.fillStyle = wallColor;
             ctx.fillRect(right - w, top, w, height);
           } else {
             ctx.fillStyle = color;
             ctx.fillRect(right - w, top, w, height);
+            ctx.globalAlpha = 1;
             ctx.strokeStyle = wallColor;
             ctx.lineWidth = 1;
             ctx.setLineDash([3, 2]);

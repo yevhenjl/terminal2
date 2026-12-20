@@ -165,6 +165,15 @@ describe("WallTracker: 30 s persistence, zoom, «снята»", () => {
     expect(run({ mid: 100, left: 0, heldMs: 10_000 })).toEqual([]);
   });
 
+  it("no «снята» for a Wall the price reached and then left within the grace", () => {
+    const t = new WallTracker();
+    t.update([cand(98, 98.1)], ctx(0));
+    t.update([cand(98, 98.1)], ctx(31_000));
+    // the price comes down to it and eats it, then bounces 2% away before the grace is over
+    t.update([], ctx(31_500, 98.06));
+    expect(t.update([], ctx(31_000 + CFG.graceSec * 1000 + 1, 100)).pulled).toEqual([]);
+  });
+
   it("distance in % and ATR, absorb time from the 1m turnover", () => {
     const t = new WallTracker();
     const w = t.update([cand(98, 98.1, 300_000)], { ...ctx(0), atr: 0.5, qvPerMin: 100_000 }).walls[0];
@@ -180,10 +189,11 @@ describe("WallTracker: 30 s persistence, zoom, «снята»", () => {
 });
 
 /** Engines that hand out fixed books. */
-function orderBook(bybitBook: BybitBook | null, binanceBook: BinanceBook | null) {
+function orderBook(bybitBook: BybitBook | BinanceBook | null, binanceBook: BinanceBook | null, opts: { priceDiv?: number; clock?: () => number; bybitLive?: () => boolean } = {}) {
+  const live = () => bybitBook !== null && (opts.bybitLive?.() ?? true);
   const bybit = {
-    status: () => (bybitBook ? "live" : "absent"),
-    liveBook: () => (bybitBook ? { book: bybitBook, priceDiv: 1 } : null),
+    status: () => (bybitBook ? (live() ? "live" : "resyncing") : "absent"),
+    liveBook: () => (live() ? { book: bybitBook, priceDiv: opts.priceDiv ?? 1 } : null),
     open: () => {}, close: () => {}, rebuild: () => {},
   } as unknown as BybitBookEngine;
   const binance = {
@@ -191,7 +201,15 @@ function orderBook(bybitBook: BybitBook | null, binanceBook: BinanceBook | null)
     book: (kind: BinanceBookKind) => (kind === "depth" ? binanceBook : null),
     setRpi: () => {}, open: () => {}, close: () => {}, rebuild: () => {},
   } as unknown as BinanceBookEngine;
-  return new OrderBook(bybit, binance);
+  return new OrderBook(bybit, binance, opts.clock ?? (() => 0));
+}
+
+/** A live Binance-algorithm book laid from one snapshot (price, qty as text). */
+function bookOf(bids: [string, string][], asks: [string, string][]): BinanceBook {
+  const book = new BinanceBook();
+  book.onEvent({ U: 1, u: 2, pu: 0, ts: 1, b: [], a: [] });
+  book.onSnapshot({ lastUpdateId: 1, ts: 1, bids, asks });
+  return book;
 }
 
 describe("imbalance (PRD §6 «Дисбаланс стакана»)", () => {
@@ -223,6 +241,62 @@ describe("imbalance (PRD §6 «Дисбаланс стакана»)", () => {
     expect(frame.imbalance[1].value).toBeCloseTo((b1 - a1) / (b1 + a1), 12);
     // the snapshot reaches 98 and 102: both bands are covered
     expect(frame.imbalance.map((i) => i.partial)).toEqual([false, false]);
+  });
+});
+
+describe("OrderBook: Walls over the source's books", () => {
+  // mid ≈ 100: 30 bid levels of ≈ 10 000 USDT from 97.0 to 99.9 and a Wall of ≈ 294 000 at 98.0
+  // best first, as the exchange sends them (the last level is the coverage edge)
+  const bids: [string, string][] = Array.from({ length: 30 }, (_, i): [string, string] => [(97 + i / 10).toFixed(1), i === 10 ? "3000" : "100"]).reverse();
+  const view = { from: 99, to: 101, heightPx: 80, tickSize: "0.1" };
+
+  it("a book of «Сумма» dropping out starts the Walls over instead of calling them pulled", () => {
+    let now = 0;
+    let bybitLive = true;
+    const ob = orderBook(bookOf(bids, [["100.1", "1"]]), bookOf(bids, [["100.1", "1"]]), { clock: () => now, bybitLive: () => bybitLive });
+    ob.open("X", { source: "sum", rpi: false });
+    expect(ob.frame(view).walls.map((w) => [w.side, w.from])).toEqual([["bid", 98]]);
+    now = 40_000;
+    expect(ob.frame(view).walls[0].confirmed).toBe(true);
+    // Bybit resyncs: the bins now hold Binance alone; the Wall is new again and nothing reads as pulled
+    bybitLive = false;
+    const frame = ob.frame(view);
+    expect(frame.pulled).toEqual([]);
+    expect(frame.walls[0]).toMatchObject({ confirmed: false, ageSec: 0 });
+    now = 50_000;
+    expect(ob.frame(view).pulled).toEqual([]);
+  });
+
+  it("the Walls' time runs on while the book is quiet", () => {
+    let now = 1000;
+    const ob = orderBook(null, bookOf(bids, [["100.1", "1"]]), { clock: () => now });
+    ob.open("X", { source: "binance", rpi: false });
+    expect(ob.frame(view).walls[0].ageSec).toBe(0);
+    now = 31_000;
+    expect(ob.frame(view).walls[0]).toMatchObject({ ageSec: 30, confirmed: true });
+  });
+
+  it("imbalance on the chart's price scale (priceDiv) and only inside a book's coverage; «≈» when none covers the band", () => {
+    // a Bybit-side book quoted ×2 (as SHIB vs 1000SHIB): 200 there is 100 on the chart
+    const bybitBook = bookOf([["199.6", "10"], ["198", "50"]], [["200.4", "5"], ["202", "40"]]);
+    const ob = orderBook(bybitBook, null, { priceDiv: 2 });
+    ob.open("X", { source: "bybit", rpi: false });
+    const f = ob.frame(view);
+    expect(f.mid).toBeCloseTo(100, 9);
+    // ±0.5% of 100: chart 99.8 and 100.2 are in, 99 and 101 only in ±1%
+    expect(f.imbalance[0].value).toBeCloseTo((199.6 * 10 - 200.4 * 5) / (199.6 * 10 + 200.4 * 5), 12);
+    expect(f.imbalance[1].value).toBeCloseTo((199.6 * 10 + 198 * 50 - 200.4 * 5 - 202 * 40) / (199.6 * 10 + 198 * 50 + 200.4 * 5 + 202 * 40), 12);
+    expect(f.imbalance.map((i) => i.partial)).toEqual([false, false]);
+    // Binance alone, its snapshot ending at 99.4 / 100.6: ±1% reaches past it; levels the stream added beyond are not counted
+    const binance = bookOf([["99.9", "10"], ["99.4", "1"]], [["100.1", "10"], ["100.6", "1"]]);
+    binance.onEvent({ U: 3, u: 3, pu: 2, ts: 2, b: [["99.2", "1000"]], a: [] });
+    const ob2 = orderBook(null, binance);
+    ob2.open("X", { source: "binance", rpi: false });
+    const g = ob2.frame(view);
+    expect(g.imbalance.map((i) => i.partial)).toEqual([false, true]);
+    const b = 99.9 * 10 + 99.4;
+    const a = 100.1 * 10 + 100.6;
+    expect(g.imbalance[1].value).toBeCloseTo((b - a) / (b + a), 12);
   });
 });
 
@@ -286,10 +360,16 @@ describe("Walls on the recorded BTCUSDT books (fixtures/{bybit,binance}/book-BTC
       const usdt = (b: BookBin) => (side === "bid" ? b.bidUsdt : b.askUsdt);
       const inWindow = wide.bins.filter((b) => usdt(b) > 0 && Math.abs((b.from + b.to) / 2 / mid - 1) <= 0.03);
       expect(inWindow.length).toBeGreaterThanOrEqual(20);
-      const values = inWindow.map(usdt);
+      // «Сумма»: the stats come from where both books have levels (Binance's coverage), here ≥ 20 bins
+      const common = frame.coverage.find((c) => c.exchange === "binance")!;
+      const edge = side === "bid" ? common.bid! : common.ask!;
+      const stats = inWindow.filter((b) => (side === "bid" ? (b.from + b.to) / 2 >= edge : (b.from + b.to) / 2 <= edge));
+      expect(stats.length).toBeGreaterThanOrEqual(20);
+      expect(stats.length).toBeLessThan(inWindow.length);
+      const values = stats.map(usdt);
       const med = median(values);
       const mad = median(values.map((v) => Math.abs(v - med)));
-      const near = inWindow.filter((b) => Math.abs((b.from + b.to) / 2 / mid - 1) <= 0.01).map(usdt);
+      const near = stats.filter((b) => Math.abs((b.from + b.to) / 2 / mid - 1) <= 0.01).map(usdt);
       const floor = Math.max(25_000, 5 * median(near));
       const want = inWindow.filter((b) => usdt(b) >= floor && (usdt(b) - med) / (1.4826 * mad) >= 4).map((b) => b.from);
       const got = frame.walls.filter((w) => w.side === side).map((w) => w.from);

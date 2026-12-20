@@ -66,6 +66,12 @@ export interface FindWallsInput {
    * past them (null: no bound).
    */
   coverage?: { bid: number | null; ask: number | null };
+  /**
+   * «Сумма»: where every book of the source still has levels (the nearest coverage edges). Inside it a bin holds both
+   * books, past it only Bybit's, so the median, the MAD and the depth floor are taken there while it holds at least
+   * 20 non-zero bins of the side; otherwise over the whole window.
+   */
+  common?: { bid: number | null; ask: number | null };
 }
 
 /**
@@ -75,7 +81,7 @@ export interface FindWallsInput {
  * 2. N_b ≥ max(25 000 USDT, 5 × median non-zero bin of the side within ±1%).
  * Rule 3 (30 s) is the `WallTracker`'s.
  */
-export function findWalls({ bins, mid, coverage }: FindWallsInput): WallCandidate[] {
+export function findWalls({ bins, mid, coverage, common }: FindWallsInput): WallCandidate[] {
   if (!(mid > 0)) return [];
   const out: WallCandidate[] = [];
   for (const side of ["bid", "ask"] as const) {
@@ -98,10 +104,14 @@ export function findWalls({ bins, mid, coverage }: FindWallsInput): WallCandidat
       if (price >= near.lo && price <= near.hi) nearValues.push(usdt);
     }
     if (window.length < DEFAULTS.book.minNonzeroBins) continue;
-    const values = window.map((w) => w.usdt);
+    const edge = side === "bid" ? common?.bid ?? null : common?.ask ?? null;
+    const homogeneous = edge === null ? window : window.filter((w) => (side === "bid" ? w.price >= edge : w.price <= edge));
+    const statsSet = homogeneous.length >= DEFAULTS.book.minNonzeroBins ? homogeneous : window;
+    const values = statsSet.map((w) => w.usdt);
     const med = median(values);
     const mad = median(values.map((v) => Math.abs(v - med)));
-    const floor = Math.max(CFG.minUsdt, CFG.medianMult * median(nearValues));
+    const nearStats = statsSet === window ? nearValues : statsSet.filter((w) => w.price >= near.lo && w.price <= near.hi).map((w) => w.usdt);
+    const floor = Math.max(CFG.minUsdt, CFG.medianMult * median(nearStats));
     for (const { bin, usdt, price } of window) {
       if (usdt < floor) continue;
       const z = robustZ(usdt, med, mad);
@@ -115,6 +125,11 @@ export function findWalls({ bins, mid, coverage }: FindWallsInput): WallCandidat
 interface Tracked extends WallCandidate {
   firstSeen: number;
   lastSeen: number;
+  /**
+   * Closest mid came to the Wall from its last sighting through the grace, % of mid: «исчезла, когда цена была
+   * дальше 0,1%» is judged over that span, so a Wall the price ate and then left is not «снята».
+   */
+  nearestPct: number;
 }
 
 export interface TrackContext {
@@ -155,17 +170,18 @@ export class WallTracker {
         matched.add(t);
         firstSeen = Math.min(firstSeen, t.firstSeen);
       }
-      next.push({ ...c, firstSeen, lastSeen: now });
+      next.push({ ...c, firstSeen, lastSeen: now, nearestPct: (Math.abs(c.price - mid) / mid) * 100 });
     }
     for (const t of this.tracked) {
       if (matched.has(t)) continue;
+      const nearestPct = Math.min(t.nearestPct, (Math.abs(t.price - mid) / mid) * 100);
       if (now - t.lastSeen <= CFG.graceSec * 1000) {
         // not shown, but a return within the grace keeps its age
-        next.push(t);
+        next.push({ ...t, nearestPct });
         continue;
       }
       const wasConfirmed = t.lastSeen - t.firstSeen >= CFG.persistSec * 1000;
-      const far = Math.abs(t.price - mid) / mid > CFG.pulledFarPct / 100;
+      const far = nearestPct > CFG.pulledFarPct;
       if (wasConfirmed && far && ctx.sideUsdt(t.side, t.from, t.to) < CFG.pulledFrac * t.usdt) {
         this.pulledList.push({ side: t.side, price: t.price, usdt: t.usdt, at: now });
       }
