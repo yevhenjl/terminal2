@@ -4,7 +4,7 @@ import { parseMiniTickerFrame, type Ticker24h } from "@/lib/exchange/binance/tic
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
-import type { RatingEngine } from "@/lib/rating/rating-engine";
+import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { Candle } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
@@ -169,8 +169,9 @@ export class ScreenerEngine {
 
   /**
    * Candidates (PRD §10.1, GLOSSARY): Universe symbols with an active Signal in any state, i.e. a row in the
-   * «Импульс» or «Пробой» tables (an Impulse in its grey tail and a «Ложный пробой» still on show count). A symbol
-   * drops out with its last row. Top-30 by SR joins in ticket 28. Sorted for a stable `/api/health`.
+   * «Импульс» or «Пробой» tables (an Impulse in its grey tail and a «Ложный пробой» still on show count), and the first
+   * `candidates.topSr` of the last Scalp Rating. A symbol drops out with its last row or its place in the top. Sorted
+   * for a stable `/api/health`.
    */
   candidates(): string[] {
     const universe = this.opts.breakout?.members();
@@ -178,6 +179,8 @@ export class ScreenerEngine {
     const out = new Set<string>();
     for (const row of this.impulses.rows()) if (universe.has(row.symbol)) out.add(row.symbol);
     for (const row of this.breakoutRows()) if (universe.has(row.symbol)) out.add(row.symbol);
+    const top = this.opts.rating?.latest()?.rows ?? [];
+    for (const row of top.slice(0, DEFAULTS.candidates.topSr)) if (universe.has(row.symbol)) out.add(row.symbol);
     return [...out].sort();
   }
 
@@ -249,9 +252,16 @@ export class ScreenerEngine {
 
   /** The Scalp Rating every `rating.recalcSec` (PRD §10.6), published as `rating`. */
   private ratingStep(ts: number): void {
+    const ctx = this.ratingContext(ts);
+    const event = ctx && this.opts.rating!.tick(ctx);
+    if (event) this.publish({ type: "rating", data: event });
+  }
+
+  /** What the rating reads from the screener at this second; null without a rating, a Breakout or the list. */
+  private ratingContext(ts: number): RatingContext | null {
     const { rating, breakout } = this.opts;
-    if (!rating || !breakout || !this.listed) return;
-    const event = rating.tick({
+    if (!rating || !breakout || !this.listed) return null;
+    return {
       ts,
       universe: breakout.members(),
       candles5m: (symbol) => breakout.closed5m(symbol),
@@ -259,8 +269,21 @@ export class ScreenerEngine {
       lastTickAt: (symbol) => this.states.get(symbol)?.tickAt ?? null,
       impulses: this.impulses.rows(),
       breakouts: this.breakoutRows(),
+    };
+  }
+
+  /**
+   * Each Signal with the SR of its symbol at this second, the new Signal counted in (PRD §13.1: the notification
+   * filter); a symbol the rating does not rate keeps none.
+   */
+  private withSr(ts: number, signals: SignalEvent[]): SignalEvent[] {
+    if (signals.length === 0) return signals;
+    const ctx = this.ratingContext(ts);
+    if (!ctx) return signals;
+    return signals.map((e) => {
+      const sr = this.opts.rating!.instantSr(e.signal.symbol, ctx);
+      return sr === null ? e : { ...e, signal: { ...e.signal, sr } };
     });
-    if (event) this.publish({ type: "rating", data: event });
   }
 
   /** The Impulse of one symbol at this second (PRD §10.2): only symbols at or above the turnover floor are scanned. */
@@ -375,7 +398,7 @@ export class ScreenerEngine {
         data: { ts, impulses: upserts, removed, breakouts, removedBreakouts, ...(warmupChanged && { warmup }) },
       });
     }
-    for (const signal of signals) this.publish({ type: "signal", data: signal });
+    for (const signal of this.withSr(ts, signals)) this.publish({ type: "signal", data: signal });
   }
 
   /** The tracker's rows with the OI and RVOL columns filled in. */

@@ -60,6 +60,7 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         options={[["auto", "Авто"], ["momentum", "Импульс"], ["meanReversion", "Возврат к среднему"]]}
         onChange={(directionMode) => onChange({ directionMode })}
       />
+      <SrWeightsField weights={settings.srWeights} onChange={(srWeights) => onChange({ srWeights })} />
       <SelectField
         label="Импульс ≥5%/5m: считать" value={settings.impulseMode}
         options={[["move", "Движение от экстремума"], ["volatility", "Волатильность (размах)"]]}
@@ -182,7 +183,7 @@ function NotifySettings({ notify, onChange, onTestSound }: {
         )}
       </div>
       <CheckboxField label="Только избранное" checked={notify.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
-      <NumberField label="Пробой: сила не ниже (0–100)" value={notify.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
+      <NumberField label="Пробой: SR не ниже (0–100)" value={notify.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
       <CheckboxField label="Звук (M — вкл/выкл)" checked={notify.sound} onChange={(sound) => set({ sound })} />
       <VolumeField
         value={notify.volume} disabled={!notify.sound} draft={volumeDraft} onDraft={setVolumeDraft}
@@ -201,6 +202,44 @@ function NotifySettings({ notify, onChange, onTestSound }: {
           ))}
         </div>
       )}
+    </fieldset>
+  );
+}
+
+const WEIGHT_LABELS: [keyof Settings["srWeights"], string][] = [
+  ["eff", "Направленность (ER)"], ["cost", "Стоимость входа"], ["act", "Активность (RVOL)"], ["setup", "Сигнал"],
+  ["liq", "Ликвидность"], ["vol", "Волатильность"], ["flow", "Поток (OI, CVD)"], ["ind", "Своё движение (RS)"],
+];
+
+/**
+ * Weights of the Scalp Rating (PRD §10.6 step 3). The server reads them at every recalculation (5 s), so a change
+ * shows on the next one, no restart. Only the proportions matter: the weights of the known components are scaled to
+ * 100. A change that would leave every weight at 0 is not taken.
+ */
+function SrWeightsField({ weights, onChange }: { weights: Settings["srWeights"]; onChange: (weights: Settings["srWeights"]) => void }) {
+  const sum = Object.values(weights).reduce((a, b) => a + b, 0);
+  const isDefault = WEIGHT_LABELS.every(([k]) => weights[k] === DEFAULTS.rating.weights[k]);
+  const set = (key: keyof Settings["srWeights"], value: number) => {
+    const next = { ...weights, [key]: value };
+    if (Object.values(next).some((x) => x > 0)) onChange(next);
+  };
+  return (
+    <fieldset className="flex flex-col gap-2 border-t border-border pt-3" data-testid="sr-weights">
+      <legend className="text-xs font-semibold">Скальп-рейтинг: веса</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {WEIGHT_LABELS.map(([key, label]) => (
+          <NumberField key={key} label={label} value={weights[key]} min={0} onCommit={(value) => set(key, value)} />
+        ))}
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span data-testid="sr-weights-sum">Сумма {Number(sum.toFixed(2))}, приводится к 100</span>
+        <button
+          type="button" disabled={isDefault} onClick={() => onChange({ ...DEFAULTS.rating.weights })}
+          className="rounded-md border border-input px-2 py-1 text-foreground disabled:opacity-50"
+        >
+          По умолчанию
+        </button>
+      </div>
     </fieldset>
   );
 }

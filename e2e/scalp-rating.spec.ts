@@ -15,7 +15,9 @@ const row = (symbol: string, rank: number, sr: number, over: Record<string, unkn
   components: { eff: 1, liq: 0.8 }, points: { eff: 40, liq: 16 }, penalties: [], features,
   reasons: ["ER 0.62", "оборот 500M"], expectancyR: null, calibrated: false, ...over,
 });
-const rating = (rows: unknown[]) => ({ ts: Date.now(), rows, warmup: { ready: 2, total: 2 }, calibrated: false, gaps: [] });
+const rating = (rows: unknown[]) => ({
+  ts: Date.now(), rows, scores: {}, betas: { BTCUSDT: 1, ETHUSDT: 1.37 }, warmup: { ready: 2, total: 2 }, calibrated: false, gaps: [],
+});
 
 test("«Топ для скальпа» opens by default, follows `rating` events, opens a symbol and shows the SR breakdown", async ({ page }) => {
   await mockBackend(page, { assets: true });
@@ -34,6 +36,7 @@ test("«Топ для скальпа» opens by default, follows `rating` events
   });
   await page.goto("/");
   await expect(page.getByTestId("symbol")).toHaveText("BTCUSDT");
+  await expect(page.getByTestId("context-beta")).toHaveText("β 1.00"); // the context strip: β of the active symbol
   await page.locator("body").press("r");
   const panel = page.getByTestId("recommended-panel");
   await expect(panel.getByTestId("recommended-tab-top")).toHaveAttribute("aria-selected", "true");
@@ -53,5 +56,6 @@ test("«Топ для скальпа» opens by default, follows `rating` events
 
   await rows.first().click();
   await expect(page.getByTestId("symbol")).toHaveText("ETHUSDT");
+  await expect(page.getByTestId("context-beta")).toHaveText("β 1.37");
   await expect(panel).toBeVisible();
 });

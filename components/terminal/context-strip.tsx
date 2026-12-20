@@ -3,13 +3,18 @@
 import { DASH } from "@/lib/chart/header-format";
 import { baseAsset } from "@/lib/context/context-strip";
 import { useContextStrip } from "@/lib/context/use-context-strip";
+import { useRating } from "@/lib/stream/use-server-stream";
 
 const tone = (value: number | null) => (value === null || value === 0 ? "text-muted-foreground" : value > 0 ? "text-emerald-500" : "text-red-500");
 const pct = (value: number | null) => (value === null ? DASH : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`);
 
-/** «Полоса контекста» in the header (PRD §4): BTC and ETH price with the 5m and 1h change; a click opens the symbol. */
-export function ContextStrip({ onOpen }: { onOpen: (symbol: string) => void }) {
+/**
+ * «Полоса контекста» in the header (PRD §4): BTC and ETH price with the 5m and 1h change (a click opens the symbol),
+ * then β of the active symbol to BTC over 24 h, from the server's last Scalp Rating recalculation.
+ */
+export function ContextStrip({ symbol, onOpen }: { symbol: string; onOpen: (symbol: string) => void }) {
   const rows = useContextStrip();
+  const beta = useRating().betas[symbol];
   return (
     <div className="flex items-center gap-3 text-xs" data-testid="context-strip">
       {rows.map((r) => (
@@ -25,6 +30,15 @@ export function ContextStrip({ onOpen }: { onOpen: (symbol: string) => void }) {
           <span className={tone(r.change1hPct)} data-testid="context-1h">{pct(r.change1hPct)}</span>
         </button>
       ))}
+      <span
+        className="font-mono tabular-nums text-muted-foreground"
+        title={beta === undefined
+          ? `β ${symbol} к BTC неизвестна: считается только для монет вселенной скринера (оборот ≥ 20M USDT) после прогрева`
+          : `β ${symbol} к BTC за 24 ч (288 свечей 5m): на 1% движения BTC монета в среднем проходит ${beta.toFixed(2)}%`}
+        data-testid="context-beta"
+      >
+        <span className="font-sans">β</span> {beta === undefined ? DASH : beta.toFixed(2)}
+      </span>
     </div>
   );
 }

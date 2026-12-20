@@ -23,7 +23,7 @@ export const settingsSchema = {
   srWeights: z.object({
     eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
     liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
-  }),
+  }).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0"),
   notify: z.object({
     browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
     sound: z.boolean(), volume: finite.min(0).max(1),

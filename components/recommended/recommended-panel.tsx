@@ -12,7 +12,7 @@ import { TopTable } from "./top-table";
 
 export type RecommendedTab = "top" | "impulse" | "breakoutLong" | "breakoutShort";
 
-const NO_RATING: RatingEvent = { ts: 0, rows: [], warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
+const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];
@@ -29,11 +29,22 @@ export interface RecommendedPanelProps {
   initialTab?: RecommendedTab;
 }
 
-// One entry per grid column: symbol · direction · M₅ · R₅ · RVOL · ΔOI 15 min · signal time (PRD §10.2; SR and
-// reversal are added by later tickets)
-const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_60px_60px_48px_72px_112px] items-center gap-2 px-4";
-// symbol · status · level · distance (% and ATR) · RVOL · ΔOI 45 min · strength · time (PRD §10.3)
-const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px_36px_44px] items-center gap-2 px-4";
+// One entry per grid column: symbol · direction · M₅ · R₅ · RVOL · ΔOI 15 min · SR · signal time (PRD §10.2; the
+// reversal column comes with ticket 38)
+const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_60px_60px_48px_72px_32px_112px] items-center gap-2 px-4";
+// symbol · status · level · distance (% and ATR) · RVOL · ΔOI 45 min · strength · SR · time (PRD §10.3; sorted by SR)
+const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px_36px_32px_44px] items-center gap-2 px-4";
+
+const SR_TITLE = "Скальп-рейтинг монеты 0–100 (сглаженный); «—» — монета без рейтинга (прогрев или отсеяна фильтрами)";
+
+/** SR cell of a signal row: the symbol's smoothed SR, or «—». */
+function SrCell({ sr }: { sr: number | undefined }) {
+  return (
+    <span className="text-right font-mono font-semibold tabular-nums" data-testid="signal-sr" title={SR_TITLE}>
+      {sr === undefined ? "—" : Math.round(sr)}
+    </span>
+  );
+}
 
 const oiTone = (pct: number | null) =>
   pct === null ? "text-muted-foreground" : pct > 0 ? "text-emerald-400" : pct < 0 ? "text-red-400" : "";
@@ -79,8 +90,9 @@ export function RecommendedPanel({
   }, [onClose]);
   const [tab, setTab] = useState<RecommendedTab>(initialTab);
   const impulseRows = useMemo(() => sortImpulses(impulses), [impulses]);
-  const longRows = useMemo(() => sortBreakouts(breakouts, "long"), [breakouts]);
-  const shortRows = useMemo(() => sortBreakouts(breakouts, "short"), [breakouts]);
+  const scores = rating.scores;
+  const longRows = useMemo(() => sortBreakouts(breakouts, "long", scores), [breakouts, scores]);
+  const shortRows = useMemo(() => sortBreakouts(breakouts, "short", scores), [breakouts, scores]);
   const now = useNow(); // «сигнал X мин назад»
 
   const tabs: { id: RecommendedTab; label: string; count: number }[] = [
@@ -120,12 +132,13 @@ export function RecommendedPanel({
       {tab === "top" ? (
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "impulse" ? (
-        <ImpulseTable rows={impulseRows} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
+        <ImpulseTable rows={impulseRows} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : (
         <BreakoutTable
           side={tab === "breakoutLong" ? "long" : "short"}
           rows={tab === "breakoutLong" ? longRows : shortRows}
           warmup={warmup}
+          scores={scores}
           activeSymbol={activeSymbol}
           onOpen={(row, tf) => (onOpenBreakout ? onOpenBreakout(row, tf) : onSelect(row.symbol))}
         />
@@ -134,8 +147,8 @@ export function RecommendedPanel({
   );
 }
 
-function ImpulseTable({ rows, now, activeSymbol, onSelect }: {
-  rows: ImpulseRow[]; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
+function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
+  rows: ImpulseRow[]; scores: Readonly<Record<string, number>>; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
 }) {
   return (
     <>
@@ -146,6 +159,7 @@ function ImpulseTable({ rows, now, activeSymbol, onSelect }: {
         <span className="text-right">R₅</span>
         <span className="text-right" title="Объём текущей 5m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут">ΔOI 15м</span>
+        <span className="text-right" title={SR_TITLE}>SR</span>
         <span className="text-right">Время сигнала</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label="Импульс ≥5%/5m">
@@ -172,6 +186,7 @@ function ImpulseTable({ rows, now, activeSymbol, onSelect }: {
               <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`} data-testid="impulse-oi">
                 {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
               </span>
+              <SrCell sr={scores[row.symbol]} />
               <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>
                 {tail ? `сигнал ${minutesAgo(row.since, now || row.since)} мин назад` : timeOf(row.since)}
               </span>
@@ -188,8 +203,9 @@ function ImpulseTable({ rows, now, activeSymbol, onSelect }: {
   );
 }
 
-function BreakoutTable({ side, rows, warmup, activeSymbol, onOpen }: {
-  side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; activeSymbol: string; onOpen: (row: BreakoutRow, tf: TF) => void;
+function BreakoutTable({ side, rows, warmup, scores, activeSymbol, onOpen }: {
+  side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; scores: Readonly<Record<string, number>>; activeSymbol: string;
+  onOpen: (row: BreakoutRow, tf: TF) => void;
 }) {
   const warming = warmup !== undefined && warmup.ready < warmup.total;
   return (
@@ -207,6 +223,7 @@ function BreakoutTable({ side, rows, warmup, activeSymbol, onOpen }: {
         <span className="text-right" title="Объём текущей 15m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 45 минут (3 свечи 15m)">ΔOI 45м</span>
         <span className="text-right" title="Сила пробоя 0–100">Сила</span>
+        <span className="text-right" title={`${SR_TITLE}. Вкладка отсортирована по SR`}>SR ▾</span>
         <span className="text-right">Время</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label={side === "long" ? "Пробой ЛОНГ" : "Пробой ШОРТ"}>
@@ -238,7 +255,8 @@ function BreakoutTable({ side, rows, warmup, activeSymbol, onOpen }: {
             <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg3Pct)}`}>
               {row.oiChg3Pct === null ? "—" : formatPct(row.oiChg3Pct)}
             </span>
-            <span className="text-right font-mono font-semibold tabular-nums" data-testid="breakout-strength">{row.strength}</span>
+            <span className="text-right font-mono tabular-nums" data-testid="breakout-strength">{row.strength}</span>
+            <SrCell sr={scores[row.symbol]} />
             <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>{shortTime(row.stateSince)}</span>
           </div>
         ))}

@@ -59,7 +59,16 @@ test("Breakout rows: snapshot, diff by SYMBOL:side, warm-up status", () => {
   expect(store.getWarmup()).toEqual({ ready: 10, total: 10 });
 });
 
-test("Breakout tabs sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {
+test("Breakout tabs sort by SR, rows without SR after them by strength", () => {
+  const rows = [
+    breakout("A", { strength: 90 }), breakout("B", { strength: 40 }), breakout("C", { strength: 60 }),
+    breakout("D", { strength: 95 }), breakout("E", { strength: 50 }),
+  ];
+  const scores = { A: 55, B: 72, C: 72, E: 10 };
+  expect(sortBreakouts(rows, "long", scores).map((r) => r.symbol)).toEqual(["C", "B", "A", "E", "D"]);
+});
+
+test("Breakout tabs without a rating sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {
   const rows = [breakout("A", { strength: 40 }), breakout("B", { strength: 80 }), breakout("C", { side: "short", strength: 90 })];
   expect(sortBreakouts(rows, "long").map((r) => r.symbol)).toEqual(["B", "A"]);
   expect(sortBreakouts(rows, "short").map((r) => r.symbol)).toEqual(["C"]);

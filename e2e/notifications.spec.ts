@@ -44,8 +44,9 @@ let seq = 0;
 const impulse = (symbol: string, side: Signal["side"] = "long"): Signal => ({
   id: `impulse5m-${symbol}-${side}-${++seq}`, ts: Date.now(), symbol, kind: "impulse5m", side, movePct: side === "long" ? 5.5 : -5.5,
 });
-const breakout = (symbol: string, side: Signal["side"], strength: number): Signal => ({
+const breakout = (symbol: string, side: Signal["side"], strength: number, sr?: number): Signal => ({
   id: `breakout15m-${symbol}-${side}-${++seq}`, ts: Date.now(), symbol, kind: "breakout15m", side, state: "breaking", level: 100, strength,
+  ...(sr !== undefined && { sr }),
 });
 
 const LONG = [660, 990];
@@ -74,10 +75,11 @@ test("notification only when unfocused, sound only after the first click, M mute
   await expect.poll(() => notifications(page)).toEqual(["SOLUSDT ▲"]);
   expect(await tones(page)).toEqual([]);
 
-  // 2. After a click: a weak Breakout (60 < 70) and a strong one of a non-favorite stay silent; a strong one of a
-  //    favorite is notified with the short sound. The click focuses nothing (focus is the recorder's flag).
+  // 2. After a click: a Breakout with SR 60 < 70 stays silent however strong it is, so does one of a non-favorite;
+  //    SR 80 of a favorite is notified with the short sound, however weak the Breakout. The click focuses nothing
+  //    (focus is the recorder's flag).
   await page.getByTestId("main-chart").click({ position: { x: 5, y: 5 } });
-  stream.release([breakout("ETHUSDT", "short", 60), breakout("BTCUSDT", "long", 95), breakout("ETHUSDT", "short", 80)]);
+  stream.release([breakout("ETHUSDT", "short", 95, 60), breakout("BTCUSDT", "long", 95, 95), breakout("ETHUSDT", "short", 40, 80)]);
   await expect.poll(() => notifications(page)).toEqual(["SOLUSDT ▲", "ETHUSDT ▼"]);
   await expect.poll(() => tones(page)).toEqual(SHORT);
 

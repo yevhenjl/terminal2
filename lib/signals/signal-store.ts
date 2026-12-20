@@ -100,11 +100,17 @@ export function activeCount(rows: readonly ImpulseRow[], breakouts: readonly Bre
 }
 
 /**
- * The Breakout tab of one side (PRD §10.3): by Breakout Strength until the scalp rating exists (M1), then the
- * symbol, so the order is stable.
+ * The Breakout tab of one side (PRD §10.3, §10.6): by the symbol's smoothed SR (`scores` of the last rating); rows
+ * without SR (warming up, filtered out by the rating) after the rated ones. Ties, and the rows without SR, by Breakout
+ * Strength, then the symbol, so the order is stable.
  */
-export function sortBreakouts(rows: readonly BreakoutRow[], side: Side): BreakoutRow[] {
-  return rows.filter((r) => r.side === side).sort((a, b) => b.strength - a.strength || a.symbol.localeCompare(b.symbol));
+export function sortBreakouts(
+  rows: readonly BreakoutRow[], side: Side, scores: Readonly<Record<string, number>> = {},
+): BreakoutRow[] {
+  const sr = (r: BreakoutRow) => scores[r.symbol] ?? -Infinity;
+  return rows
+    .filter((r) => r.side === side)
+    .sort((a, b) => sr(b) - sr(a) || b.strength - a.strength || a.symbol.localeCompare(b.symbol));
 }
 
 /**

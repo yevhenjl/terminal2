@@ -80,6 +80,8 @@ export class RatingEngine {
   private fundingInfoLoading = false;
   private readonly tod = new Map<string, TodProfile>();
   private readonly todRetryAt = new Map<string, number>();
+  /** β of each Universe symbol, recomputed only when its newest 5m close or the benchmark's moves on. */
+  private readonly betas = new Map<string, { t: number; benchT: number; beta: number | null }>();
   private readonly ranker = new RatingRanker(CFG.emaAlpha, CFG.rankHysteresis, Math.round(CFG.smoothingGraceSec / CFG.recalcSec));
   private lastAt = -Infinity;
   private latestEvent: RatingEvent | null = null;
@@ -128,6 +130,30 @@ export class RatingEngine {
   /** Spread median of a symbol now (bps), for tests and the health page. */
   spreadMedian(symbol: string, now: number): number | null {
     return this.spreads.median(symbol, now);
+  }
+
+  /**
+   * SR of one symbol right now, before the smoothing (step 5): what a notification of a Signal raised this second
+   * is filtered by (PRD §13.1), since the smoothed SR only takes the new Signal's s_setup in over the next
+   * recalculations. Null when the symbol has no rating (warming up, outside the Universe, excluded at step 1).
+   */
+  instantSr(symbol: string, ctx: RatingContext): number | null {
+    if (!ctx.universe.has(symbol)) return null;
+    const candles = ctx.candles5m(symbol);
+    if (!candles) return null;
+    try {
+      const signal = pickSignals(ctx.impulses, ctx.breakouts).get(symbol) ?? null;
+      const row = this.evaluate(symbol, candles, ctx, this.benchIndex(ctx), signal, this.opts.weights(), this.opts.directionMode());
+      return row ? row.row.srRaw : null;
+    } catch (error) {
+      this.log.warn("rating: instant SR failed", { symbol, error: String(error) });
+      return null;
+    }
+  }
+
+  private benchIndex(ctx: RatingContext): Map<number, number> | null {
+    const bench = ctx.candles5m(CFG.benchmark);
+    return bench ? new Map(bench.map((k) => [k.t, k.c])) : null;
   }
 
   private onBookTicker(message: unknown): void {
@@ -201,17 +227,20 @@ export class RatingEngine {
     const weights = this.opts.weights();
     const mode = this.opts.directionMode();
     const bench = ctx.candles5m(CFG.benchmark);
-    const benchByT = bench ? new Map(bench.map((k) => [k.t, k.c])) : null;
+    const benchByT = this.benchIndex(ctx);
     const signals = pickSignals(ctx.impulses, ctx.breakouts);
     const scored: { row: Omit<ScalpRatingRow, "rank" | "sr">; eff: number }[] = [];
     let ready = 0;
-    for (const map of [this.tod, this.todRetryAt]) {
+    for (const map of [this.tod, this.todRetryAt, this.betas]) {
       for (const symbol of [...map.keys()]) if (!ctx.universe.has(symbol)) map.delete(symbol);
     }
+    const betas: Record<string, number> = {};
     for (const symbol of ctx.universe) {
       const candles = ctx.candles5m(symbol);
       if (!candles) continue;
       ready++;
+      const b = this.betaOf(symbol, candles, bench, benchByT);
+      if (b !== null) betas[symbol] = b;
       const row = this.evaluate(symbol, candles, ctx, benchByT, signals.get(symbol) ?? null, weights, mode);
       if (row) scored.push(row);
     }
@@ -219,6 +248,8 @@ export class RatingEngine {
     const ranked = this.ranker.update(scored.map((s) => ({
       symbol: s.row.symbol, srRaw: s.row.srRaw, eff: s.eff, turnover: s.row.features.quoteVol24h,
     })));
+    const scores: Record<string, number> = {};
+    for (const r of ranked) scores[r.symbol] = round(r.sr, 1)!;
     const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => ({
       ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)!,
     }));
@@ -226,7 +257,7 @@ export class RatingEngine {
     const gaps: RatingEvent["gaps"] = [];
     if (scored.length > 0 && scored.every((s) => s.row.features.spreadBps === null)) gaps.push("spread");
     if (scored.length > 0 && scored.every((s) => s.row.features.funding8h === null)) gaps.push("funding");
-    return { ts: ctx.ts, rows, warmup: { ready, total: ctx.universe.size }, calibrated: false, gaps };
+    return { ts: ctx.ts, rows, scores, betas, warmup: { ready, total: ctx.universe.size }, calibrated: false, gaps };
   }
 
   /** One symbol: the exclusion filters (step 1), then d, the components and the penalties; null when excluded. */
@@ -290,6 +321,22 @@ export class RatingEngine {
         features, reasons: reasons(s, features, signal), expectancyR: null, calibrated: false,
       },
     };
+  }
+
+  /**
+   * β of a Universe symbol to the benchmark over 24 h, for the context strip (PRD §4), whether or not the symbol passes
+   * the rating's filters; computed again only when a new 5m candle closed for it or for the benchmark.
+   */
+  private betaOf(
+    symbol: string, candles: readonly Candle[], bench: readonly Candle[] | null, benchByT: Map<number, number> | null,
+  ): number | null {
+    const t = candles.at(-1)?.t ?? 0;
+    const benchT = bench?.at(-1)?.t ?? 0;
+    const have = this.betas.get(symbol);
+    if (have && have.t === t && have.benchT === benchT) return have.beta;
+    const beta = round(this.relative(symbol, candles, benchByT, null).betaValue, 2);
+    this.betas.set(symbol, { t, benchT, beta });
+    return beta;
   }
 
   /** β over 288 5m returns against the benchmark (joined by candle time) and RS₁ₕ in percent. */

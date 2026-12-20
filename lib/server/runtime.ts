@@ -21,6 +21,8 @@ import type { WsHealth } from "./health";
 import { OiFallback } from "./oi-fallback";
 import { loadFundingInfo } from "./funding-info";
 import { RatingEngine } from "@/lib/rating/rating-engine";
+import { RatingSnapshots } from "@/lib/rating/snapshots";
+import { consoleLogger } from "@/lib/log";
 import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
 import { settingsDb, settingsStore } from "./settings-store";
@@ -102,7 +104,8 @@ export function screenerEngine(): ScreenerEngine {
       schedule: (job) => breakout.schedule(job),
       loadFundingInfo,
       oiChangePct: (symbol, minutes) => bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes),
-      weights: () => settings().srWeights,
+      // read straight from SQLite at every recalculation (every 5 s): a weight changed in the gear applies at the next one
+      weights: () => settingsStore().get().srWeights,
       directionMode: () => settings().directionMode,
       remoteLoads: !fixturesEnabled(),
     });
@@ -135,6 +138,15 @@ export function screenerEngine(): ScreenerEngine {
       oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
       breakout,
       rating,
+    });
+    let snapshots: RatingSnapshots | null = null;
+    rt.screener.onEvent((event) => {
+      if (event.type !== "rating") return;
+      try {
+        (snapshots ??= new RatingSnapshots(settingsDb())).record(event.data);
+      } catch (error) {
+        consoleLogger.warn("rating: snapshot write failed", { error: String(error) });
+      }
     });
   }
   return rt.screener;

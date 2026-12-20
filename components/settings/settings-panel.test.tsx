@@ -72,7 +72,7 @@ test("notifications: toggles and threshold save the whole `notify`, permission i
     fireEvent.click(screen.getByLabelText("Звук (M — вкл/выкл)"));
     expect(onChange).toHaveBeenLastCalledWith({ notify: { ...base, sound: false } });
 
-    const threshold = screen.getByLabelText("Пробой: сила не ниже (0–100)");
+    const threshold = screen.getByLabelText("Пробой: SR не ниже (0–100)");
     fireEvent.change(threshold, { target: { value: "120" } });
     fireEvent.blur(threshold);
     expect(onChange).toHaveBeenCalledTimes(2); // out of range: not saved
@@ -95,4 +95,25 @@ test("notifications: toggles and threshold save the whole `notify`, permission i
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("SR weights: a changed weight saves the whole `srWeights`; all zero is not taken; «По умолчанию» restores", () => {
+  const base = defaultSettings().srWeights;
+  const { onChange } = setup();
+  expect(screen.getByTestId("sr-weights-sum").textContent).toContain("Сумма 100");
+  expect((screen.getByRole("button", { name: "По умолчанию" }) as HTMLButtonElement).disabled).toBe(true);
+  const eff = screen.getByLabelText("Направленность (ER)");
+  fireEvent.change(eff, { target: { value: "40" } });
+  fireEvent.blur(eff);
+  expect(onChange).toHaveBeenLastCalledWith({ srWeights: { ...base, eff: 40 } });
+  cleanup();
+
+  const zero = { eff: 0, cost: 0, act: 0, setup: 0, liq: 0, vol: 0, flow: 0, ind: 5 };
+  const second = setup({ settings: { ...defaultSettings(), srWeights: zero } });
+  const ind = screen.getByLabelText("Своё движение (RS)");
+  fireEvent.change(ind, { target: { value: "0" } });
+  fireEvent.blur(ind);
+  expect(second.onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "По умолчанию" }));
+  expect(second.onChange).toHaveBeenLastCalledWith({ srWeights: base });
 });
