@@ -520,7 +520,7 @@ export const DEFAULTS = {
       poc: "#b388ff",
       pocTouchedAlpha: 0.3,
       // the Fib labels move left by this much while the levels are shown, so the two never overlap (§5 «Отрисовка»)
-      labelColumnPx: 64,
+      labelColumnPx: 96,
     },
     pivotK: { "4h": 5, "1d": 3, "1w": 2 } satisfies Record<HtfTF, number>,
     mergeAtr: 0.5,

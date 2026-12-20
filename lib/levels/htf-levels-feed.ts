@@ -4,7 +4,13 @@ import { tfMs } from "@/lib/chart/countdown";
 import { roundToTick } from "@/lib/fib/levels";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { Candle, HtfTF, TF } from "@/lib/types";
-import { approximatePoc, HTF_MS, levelLines, periodLevels, pocSourceTf, type PeriodLevel, type PeriodLevels } from "./period";
+import {
+  approximatePoc, HTF_MS, levelLines, periodLevels, periodStart, pocSourceTf, type PeriodLevel, type PeriodLevels,
+} from "./period";
+
+// The POC waits this long past the period open: the closing kline of the previous period and its last lower-TF candle
+// have arrived by then, so its ATR and volumes are final (it is cached for the whole period)
+const POC_DELAY_MS = 5000;
 
 export interface HtfLevelsModel {
   symbol: string;
@@ -68,13 +74,20 @@ export class HtfLevelsFeed {
   private pocFailures = 0;
   private pocRetryAt = 0;
   private stopped = false;
+  // REST answered for this feed: until then the cache may draw, but no POC is computed from it
+  private fresh = false;
   private readonly log: Logger;
 
   constructor(private readonly opts: HtfLevelsFeedOptions) {
     const { symbol, htf, stream } = opts;
     this.log = opts.log ?? consoleLogger;
-    this.candles = opts.cache.getCandles(symbol, htf) ?? null;
+    // cached candles draw at once only while their newest one is still the current period: older ones would show a
+    // partial candle as the previous period until REST answers
+    const cached = opts.cache.getCandles(symbol, htf);
+    const last = cached?.at(-1);
+    this.candles = cached && last && last.t >= periodStart(htf, opts.now()) ? cached : null;
     const store = (candles: Candle[]) => {
+      this.fresh = true;
       this.candles = candles;
       opts.cache.putCandles(symbol, htf, candles);
       this.emit();
@@ -118,7 +131,7 @@ export class HtfLevelsFeed {
     }
     const pocKey = `${symbol}|${htf}|${levels.prevT}`;
     let poc = this.opts.cache.getPoc(pocKey);
-    if (poc === undefined) this.loadPoc(pocKey, levels);
+    if (poc === undefined && this.fresh && this.opts.now() >= levels.curT + POC_DELAY_MS) this.loadPoc(pocKey, levels);
     const tick = this.opts.tickSize();
     poc ??= null;
     if (poc !== null && tick) poc = roundToTick(poc, tick);

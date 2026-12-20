@@ -19,6 +19,8 @@ const LINE: Record<PeriodLevelKind, { width: number; dash: number[] }> = {
 };
 const TF_LABEL: Record<HtfTF, string> = { "4h": "4ч", "1d": "1д", "1w": "1н" };
 const LABEL_PX = 12;
+// two labels side by side fit in the column the Fib labels keep free (`levels.style.labelColumnPx`)
+const MAX_LABEL_SPAN_PX = DEFAULTS.levels.style.labelColumnPx - 6;
 
 /** Text beside a line: «1д PH». */
 export const periodLabel = (htf: HtfTF, kind: PeriodLevelKind): string => `${TF_LABEL[htf]} ${kind}`;
@@ -106,10 +108,13 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
         ctx.lineTo(right, yy);
         ctx.stroke();
         ctx.restore();
-        // a label that would overlap one already placed on about the same height moves one slot left
+        // a label off the pane takes no slot; one that would overlap a label already placed on about the same height
+        // moves one slot left, a third one is left out (it would run into the Fib labels left of this column)
+        if (y < 0 || y > mediaSize.height) continue;
         const text = periodLabel(frame.htf, line.kind);
         const width = ctx.measureText(text).width;
-        let labelRight = right - this.labelInset - 6;
+        const edge = right - this.labelInset - 6;
+        let labelRight = edge;
         for (let moved = true; moved;) {
           moved = false;
           for (const p of placed) {
@@ -119,6 +124,7 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
             }
           }
         }
+        if (edge - (labelRight - width) > MAX_LABEL_SPAN_PX) continue;
         placed.push({ y, left: labelRight - width, right: labelRight });
         ctx.globalAlpha = alpha;
         ctx.fillStyle = color;

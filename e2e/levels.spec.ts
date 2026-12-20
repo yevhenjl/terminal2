@@ -15,9 +15,17 @@ async function levels(page: Page): Promise<Record<string, string[]>> {
   }));
 }
 
-/** A live `@kline_1d` event for the current day with the given High / Low. */
-function pushDay(backend: Backend, h: number, l: number) {
-  const t = Math.floor(Date.now() / DAY) * DAY;
+/** Open times of the previous and the current period the page drew (not our clock: a boundary may pass meanwhile). */
+async function period(page: Page): Promise<[number, number]> {
+  const [prev, cur] = ((await chart(page).getAttribute("data-htf-period")) ?? "").split(":").map(Number);
+  return [prev, cur];
+}
+
+/** The served candle of `htf` that opens at `t` (the mock's candles depend only on their open time). */
+const servedAt = (htf: "4h" | "1d" | "1w", t: number) => makeCandles(htf, 1, t)[0];
+
+/** A live `@kline_1d` event for the day opening at `t` with the given High / Low. */
+function pushDay(backend: Backend, t: number, h: number, l: number) {
   backend.push({
     e: "kline", E: Date.now(), s: "BTCUSDT",
     k: {
@@ -58,15 +66,16 @@ test("1d levels equal the previous REST day, POC comes from its 5m candles and f
   await expect(page.getByTestId("htf-levels-1d")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => (await levels(page)).POC).toBeTruthy();
 
-  const days = makeCandles("1d", 365);
-  const [prev, cur] = days.slice(-2);
+  const [prevT, curT] = await period(page);
+  expect(curT - prevT).toBe(DAY);
+  const prev = servedAt("1d", prevT);
+  const cur = servedAt("1d", curT);
   const got = await levels(page);
   expect(Number(got.PH[0])).toBe(prev.h);
   expect(Number(got.PL[0])).toBe(prev.l);
   expect(Number(got.PM[0])).toBe((prev.h + prev.l) / 2);
   expect(Number(got.O[0])).toBe(cur.o);
   expect(got.PC).toBeUndefined(); // off by default
-  expect(await chart(page).getAttribute("data-htf-period")).toBe(`${prev.t}:${cur.t}`);
 
   // REST: 365 daily candles, then the 288 5m candles of the previous day; the live daily kline on the shared socket
   expect(backend.klinesRequests).toContainEqual({ tf: "1d", limit: 365 });
@@ -78,9 +87,9 @@ test("1d levels equal the previous REST day, POC comes from its 5m candles and f
   const fiveMinute = makeCandles("5m", 288, cur.t - 1);
   expect(poc).toBeGreaterThanOrEqual(Math.min(...fiveMinute.map((k) => k.l)));
   expect(poc).toBeLessThanOrEqual(Math.max(...fiveMinute.map((k) => k.h)));
-  pushDay(backend, poc + 600, poc + 500);
+  pushDay(backend, cur.t, poc + 600, poc + 500);
   await expect.poll(async () => (await levels(page)).POC?.[1]).toBe("naked");
-  pushDay(backend, poc + 600, poc - 1);
+  pushDay(backend, cur.t, poc + 600, poc - 1);
   await expect.poll(async () => (await levels(page)).POC?.[1]).toBe("touched");
   // the live candle moves the open of the current period
   expect(Number((await levels(page)).O[0])).toBe(poc);
@@ -97,10 +106,10 @@ test("switching 4h / 1d / 1w redraws within 300 ms without reloading the chart, 
   // the first look at 4h and 1w loads them; 1d comes back from the cache
   expect(await timedSwitch(page, "htf-levels-4h", 14_400_000)).toBeLessThan(300);
   await expect.poll(() => backend.settingsPuts.at(-1)?.htfLevels).toBe("4h");
-  const h4 = makeCandles("4h", 500).at(-2)!;
+  const h4 = servedAt("4h", (await period(page))[0]);
   expect(Number((await levels(page)).PH[0])).toBe(h4.h);
   expect(await timedSwitch(page, "htf-levels-1w", 7 * DAY)).toBeLessThan(300);
-  const week = makeCandles("1w", 104).at(-2)!;
+  const week = servedAt("1w", (await period(page))[0]);
   expect(new Date(week.t).getUTCDay()).toBe(1);
   expect(Number((await levels(page)).PL[0])).toBe(week.l);
   await expect.poll(() => backend.klinesRequests).toContainEqual({ tf: "1h", limit: 168, endTime: week.t + 7 * DAY - 1 });

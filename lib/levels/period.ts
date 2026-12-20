@@ -78,18 +78,19 @@ const MAX_BINS = 2000;
 /**
  * Approximate POC of a period (PRD §5): the volume of every lower-TF candle opening in [from; to) is spread evenly over
  * its range into bins of `binWidth` starting at the period Low; the POC is the middle of the fullest bin (the lowest
- * one on a tie). A candle with High = Low puts all its volume into one bin. Null without candles or volume.
+ * one on a tie). A candle with High = Low puts all its volume into one bin. A zero `binWidth` (flat history, ATR 0)
+ * falls back to the finest bins allowed. Null without candles or volume.
  */
 export function approximatePoc(lower: readonly Candle[], from: number, to: number, binWidth: number): number | null {
   const inPeriod = lower.filter((k) => k.t >= from && k.t < to);
-  if (inPeriod.length === 0 || !(binWidth > 0)) return null;
+  if (inPeriod.length === 0) return null;
   let lo = Infinity;
   let hi = -Infinity;
   for (const k of inPeriod) {
     lo = Math.min(lo, k.l);
     hi = Math.max(hi, k.h);
   }
-  const width = Math.max(binWidth, (hi - lo) / MAX_BINS);
+  const width = Math.max(binWidth > 0 ? binWidth : 0, (hi - lo) / MAX_BINS) || 1;
   const count = Math.max(1, Math.floor((hi - lo) / width) + 1);
   const bins = new Float64Array(count);
   const binOf = (price: number) => Math.min(count - 1, Math.max(0, Math.floor((price - lo) / width)));
@@ -109,7 +110,8 @@ export function approximatePoc(lower: readonly Candle[], from: number, to: numbe
   }
   let best = -1;
   for (let i = 0; i < count; i++) if (bins[i] > 0 && (best < 0 || bins[i] > bins[best])) best = i;
-  return best < 0 ? null : lo + (best + 0.5) * width;
+  // the top bin may reach past the High (and a flat period has one bin of width 1): its middle is kept inside the range
+  return best < 0 ? null : Math.min(hi, lo + (best + 0.5) * width);
 }
 
 /** A POC is naked until the price trades through it after its period: the current period's range covers it. */

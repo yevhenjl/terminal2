@@ -103,10 +103,14 @@ describe("approximatePoc", () => {
     expect(approximatePoc(ks, 0, DAY, 1)).toBe(101.5);
   });
 
-  it("is null without candles, without volume or with a zero bin", () => {
+  it("is null without candles or without volume", () => {
     expect(approximatePoc([], 0, DAY, 1)).toBeNull();
     expect(approximatePoc([candle(0, 1, 2, 0, 1, 0)], 0, DAY, 1)).toBeNull();
-    expect(approximatePoc([candle(0, 1, 2, 0, 1)], 0, DAY, 0)).toBeNull();
+  });
+
+  it("still finds a POC with a zero bin width (ATR 0), also on a flat period", () => {
+    expect(approximatePoc([candle(0, 1, 2, 0, 1), candle(300_000, 1.5, 1.5, 1.5, 1.5, 5)], 0, DAY, 0)).toBeCloseTo(1.5, 2);
+    expect(approximatePoc([candle(0, 5, 5, 5, 5), candle(300_000, 5, 5, 5, 5)], 0, DAY, 0)).toBe(5);
   });
 
   it("caps the bin count on a tiny bin width", () => {
