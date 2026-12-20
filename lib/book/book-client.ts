@@ -5,7 +5,8 @@ import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import type { BookStatus, BookView } from "./book-engine";
 import type { BookFrame, BookOptions } from "./order-book";
 import type { BookSource } from "@/lib/types";
-import { createBookHost, type BookReply, type BookRequest } from "./book-host";
+import { createBookHost, type BookReply, type BookRequest, type HeatmapRequest } from "./book-host";
+import type { HeatmapFrame } from "./heatmap";
 
 const STUCK_MS = 2000;
 
@@ -20,13 +21,20 @@ export class BookClient {
   private nextId = 1;
   private waiting = 0;
   private waitingSince = 0;
+  private heatWaiting = 0;
+  private heatWaitingSince = 0;
   private frameListener: (frame: BookFrame) => void = () => {};
+  private heatmapListener: (frame: HeatmapFrame) => void = () => {};
   private statusListener: (symbol: string, status: BookStatus, source: BookSource) => void = () => {};
 
   constructor() {
     const receive = (reply: BookReply) => {
       if (reply.type === "status") this.statusListener(reply.symbol, reply.status, reply.source);
-      else if (reply.id === this.waiting) {
+      else if (reply.type === "heatmap") {
+        if (reply.id !== this.heatWaiting) return;
+        this.heatWaiting = 0;
+        this.heatmapListener(reply.frame);
+      } else if (reply.id === this.waiting) {
         this.waiting = 0;
         this.frameListener(reply.frame);
       }
@@ -58,12 +66,17 @@ export class BookClient {
     this.frameListener = fn;
   }
 
+  onHeatmap(fn: (frame: HeatmapFrame) => void): void {
+    this.heatmapListener = fn;
+  }
+
   onStatus(fn: (symbol: string, status: BookStatus, source: BookSource) => void): void {
     this.statusListener = fn;
   }
 
   open(symbol: string, options: BookOptions): void {
     this.waiting = 0;
+    this.heatWaiting = 0;
     this.send({ type: "open", symbol, options });
   }
 
@@ -80,6 +93,7 @@ export class BookClient {
 
   close(): void {
     this.waiting = 0;
+    this.heatWaiting = 0;
     this.send({ type: "close" });
   }
 
@@ -90,6 +104,15 @@ export class BookClient {
     this.waiting = this.nextId++;
     this.waitingSince = Date.now();
     this.send({ type: "frame", id: this.waiting, view });
+    return true;
+  }
+
+  /** Asks for the heatmap's candles (PRD §6); false when the previous request is still out. */
+  heatmap(request: HeatmapRequest): boolean {
+    if (this.heatWaiting && Date.now() - this.heatWaitingSince < STUCK_MS) return false;
+    this.heatWaiting = this.nextId++;
+    this.heatWaitingSince = Date.now();
+    this.send({ type: "heatmap", id: this.heatWaiting, request });
     return true;
   }
 

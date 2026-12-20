@@ -36,6 +36,7 @@ import { buildVwapModel, hasMinuteGap, type VwapAnchorState } from "@/lib/chart/
 import { VwapOverlay } from "@/lib/chart/vwap-overlay";
 import { BookClient } from "@/lib/book/book-client";
 import { BookStripPrimitive } from "@/lib/book/book-primitive";
+import { HeatmapPrimitive } from "@/lib/book/heatmap-primitive";
 import { formatUsdt, type BookScale } from "@/lib/book/bins";
 import { setImbalance } from "@/lib/book/imbalance-store";
 import type { BookFrame } from "@/lib/book/order-book";
@@ -70,6 +71,8 @@ export interface CandleChartProps {
   vwap?: VwapSettings;
   /** The order book strip (PRD §6, key `B`); no strip when absent. */
   book?: BookSettings;
+  /** The order book heatmap under the candles (PRD §6, key `T`), from the same Book Source as the strip. */
+  heatmap?: boolean;
 }
 
 export interface BookSettings {
@@ -115,7 +118,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -126,6 +129,7 @@ export function CandleChart({
   const panesRef = useRef<ChartPanes | null>(null);
   const fibRef = useRef<FibPrimitive | null>(null);
   const bookRef = useRef<BookStripPrimitive | null>(null);
+  const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   // Room the default zoom keeps free right of the last candle for the book strip, while it is shown (PRD §6)
   const reserveRef = useRef<() => { reservePx: number; paneWidthPx: number } | undefined>(() => undefined);
   // tickSize of the shown symbol (decimal string), null until it is loaded
@@ -223,6 +227,10 @@ export function CandleChart({
     });
     // added after the candles, so the lines are drawn over them
     vwapRef.current = new VwapOverlay(chart);
+    // the heatmap goes under everything of the main pane (PRD §6 «Отрисовка»: `zOrder: 'bottom'`)
+    const heatmapPrimitive = new HeatmapPrimitive(chart, seriesRef.current);
+    chart.panes()[0].attachPrimitive(heatmapPrimitive);
+    heatmapRef.current = heatmapPrimitive;
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
@@ -233,6 +241,7 @@ export function CandleChart({
       chart.remove();
       fibRef.current = null;
       bookRef.current = null;
+      heatmapRef.current = null;
       vwapRef.current = null;
       chartRef.current = null;
       panesRef.current = null;
@@ -595,6 +604,8 @@ export function CandleChart({
   // Order book strip (PRD §6): the Bybit and Binance books live in a Web Worker, which is asked for the bins of the
   // visible price range at most every `book.strip.redrawMs`; the sockets are closed while the strip is hidden
   const bookShow = book?.show ?? false;
+  // the books are open while the strip or the heatmap needs them
+  const bookActive = bookShow || heatmap;
   const bookScale = book?.scale ?? DEFAULTS.book.strip.scale;
   const bookSource = book?.source ?? DEFAULTS.book.source;
   const bookRpi = book?.rpi ?? false;
@@ -616,8 +627,8 @@ export function CandleChart({
     const options = { source: bookSource, rpi: bookRpi };
     const changed = options.source !== bookOptionsRef.current.source || options.rpi !== bookOptionsRef.current.rpi;
     bookOptionsRef.current = options;
-    if (changed && bookShow) bookClient?.configure(options);
-  }, [bookSource, bookRpi, bookShow, bookClient]);
+    if (changed && bookActive) bookClient?.configure(options);
+  }, [bookSource, bookRpi, bookActive, bookClient]);
   useEffect(() => {
     reserveRef.current = () => {
       const chart = chartRef.current;
@@ -647,8 +658,15 @@ export function CandleChart({
     }
     bookFrameRef.current = null;
     setImbalance(null);
-    if (!bookShow) {
+    if (!bookActive) {
       bookClient.close();
+      return;
+    }
+    if (!bookShow) {
+      // the heatmap alone: the books stay open for it, the strip asks for nothing
+      bookClient.onStatus(() => {});
+      bookClient.onFrame(() => {});
+      bookClient.open(symbol, bookOptionsRef.current);
       return;
     }
     bookClient.onStatus((s, status, source) => {
@@ -719,7 +737,47 @@ export function CandleChart({
       bookClient.onStatus(() => {});
       setImbalance(null);
     };
-  }, [symbol, bookShow, bookClient, stripHover]);
+  }, [symbol, bookShow, bookActive, bookClient, stripHover]);
+
+  // Order book heatmap (PRD §6 «Тепловая карта стакана во времени»): the worker keeps a column a second; once a second
+  // the page asks it for the averages of the candles from the left edge of the view on and redraws the primitive
+  useEffect(() => {
+    const primitive = heatmapRef.current;
+    const chart = chartRef.current;
+    const container = containerRef.current;
+    if (!primitive || !chart || !container || !bookClient) return;
+    primitive.setShown(heatmap);
+    primitive.setFrame(null);
+    container.dataset.heatmap = heatmap ? "on" : "off";
+    for (const key of ["heatmapStep", "heatmapColumns", "heatmapSince", "heatmapCandles", "heatmapDrawn"] as const) container.dataset[key] = "";
+    if (!heatmap) return;
+    const candleMs = tfMs(tf);
+    bookClient.onHeatmap((frame) => {
+      if (frame.symbol !== symbol) return;
+      primitive.setFrame(frame);
+      // Read by the e2e tests: the heatmap itself is drawn on the canvas
+      container.dataset.heatmapStep = String(frame.step);
+      container.dataset.heatmapColumns = String(frame.columns);
+      container.dataset.heatmapSince = frame.since === null ? "" : String(frame.since);
+      container.dataset.heatmapCandles = frame.candles.map((c) => `${c.t}:${c.samples}`).join(" ");
+    });
+    const request = () => {
+      if (document.hidden) return;
+      container.dataset.heatmapDrawn = `${primitive.drawn.cells}:${primitive.drawn.label ? "label" : ""}`;
+      const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null;
+      // Δ_hm is fixed at the first column in ticks of the symbol: nothing is asked before the tickSize is known
+      if (tick === null) return;
+      const range = chart.timeScale().getVisibleRange();
+      const fromT = range ? Number(range.from) * 1000 : -Infinity;
+      bookClient.heatmap({ tfMs: candleMs, offsetMs: clockOffsetRef.current, fromT, tickSize: tick });
+    };
+    request();
+    const timer = setInterval(request, DEFAULTS.book.heatmap.redrawMs);
+    return () => {
+      clearInterval(timer);
+      bookClient.onHeatmap(() => {});
+    };
+  }, [symbol, tf, heatmap, bookActive, bookClient]);
 
   // Hover tooltip of the strip (PRD §6 «Отрисовка»): price range, USDT and coins of the bin; for a Wall its age,
   // distance and absorb time

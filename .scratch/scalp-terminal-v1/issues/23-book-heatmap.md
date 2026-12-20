@@ -6,8 +6,8 @@ PRD: §6 «Тепловая карта стакана во времени». Ori
 
 **Blocked by:** 21 Binance local book, Sum and RPI
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Ring buffer memory stays ~1.7 MB
-- [ ] Per-candle averaging unit-tested
-- [ ] ≥ 50 FPS with heatmap and strip on
+- [x] Ring buffer memory stays ~1.7 MB
+- [x] Per-candle averaging unit-tested
+- [x] ≥ 50 FPS with heatmap and strip on

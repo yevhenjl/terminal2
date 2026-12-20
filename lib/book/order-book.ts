@@ -3,6 +3,7 @@ import type { BookSource } from "@/lib/types";
 import { aggregateBooks, binIndex, binStep, type Aggregated, type BookInput } from "./bins";
 import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
+import { HeatmapRecorder, type HeatmapFrame } from "./heatmap";
 import { findWalls, imbalance, WallTracker, type PulledWall, type Wall, type WallSide } from "./walls";
 
 export type BookExchange = "bybit" | "binance";
@@ -55,6 +56,10 @@ export class OrderBook {
   private wallInputs = "";
   /** Newest book time seen and the clock when it moved: on a quiet book the Walls' time still runs. */
   private lastTs = { ts: 0, at: 0 };
+  /** The heatmap of this symbol and source (PRD §6); its history starts over with either. */
+  private readonly heat = new HeatmapRecorder();
+  private heatKey = "";
+  private tickSize: string | null = null;
 
   constructor(
     private readonly bybit: BybitBookEngine,
@@ -66,6 +71,8 @@ export class OrderBook {
   open(symbol: string, options: BookOptions = this.options): void {
     if (symbol !== this.symbol) {
       this.walls.reset();
+      this.heat.reset();
+      this.tickSize = null;
       this.bybit.close();
       this.binance.close();
     }
@@ -96,6 +103,9 @@ export class OrderBook {
   close(): void {
     this.symbol = "";
     this.walls.reset();
+    this.heat.reset();
+    this.heatKey = "";
+    this.tickSize = null;
     this.bybit.close();
     this.binance.close();
   }
@@ -119,16 +129,40 @@ export class OrderBook {
     return list;
   }
 
-  frame(view: BookView): BookFrame {
-    const step = binStep(view.from, view.to, view.heightPx, DEFAULTS.book.strip.binPx, view.tickSize);
-    const source = this.effectiveSource();
-    const exchanges = this.exchanges();
+  /**
+   * One heatmap column (PRD §6), called once a second: taken only while every book of the source is live (a «Сумма»
+   * with one book resyncing would read as a sudden drop of liquidity) and once the chart's tickSize is known.
+   */
+  sampleHeatmap(now: number): void {
+    if (!this.symbol || !this.tickSize) return;
+    const key = `${this.symbol}|${this.effectiveSource()}`;
+    if (key !== this.heatKey) {
+      this.heatKey = key;
+      this.heat.reset();
+    }
+    if (this.status() !== "live") return;
+    const { inputs, coverage } = this.liveInputs();
+    const widest = (side: "bid" | "ask") => {
+      const edges = coverage.map((c) => c[side]).filter((v): v is number => v !== null);
+      return edges.length === 0 ? null : side === "bid" ? Math.min(...edges) : Math.max(...edges);
+    };
+    this.heat.sample(now, inputs, midOf(inputs), { bid: widest("bid"), ask: widest("ask") }, this.tickSize);
+  }
+
+  /** The heatmap's candle averages from `fromT` (ms) on; `tickSize` is the chart symbol's (it fixes Δ_hm at the first column). */
+  heatmap(request: { tfMs: number; offsetMs: number; fromT: number; tickSize: string }): HeatmapFrame {
+    this.tickSize = request.tickSize;
+    return this.heat.frame(this.symbol, request.tfMs, request.offsetMs, request.fromT);
+  }
+
+  /** The live books of the source as bin inputs, with their coverage edges and newest time. */
+  private liveInputs(): { inputs: BookInput[]; coverage: BookFrame["coverage"]; fed: BookExchange[]; ts: number; rpi: boolean } {
     const inputs: BookInput[] = [];
     const coverage: BookFrame["coverage"] = [];
     let ts = 0;
     let rpi = false;
     const fed: BookExchange[] = [];
-    for (const { exchange } of exchanges) {
+    for (const { exchange } of this.exchanges()) {
       if (exchange === "bybit") {
         const live = this.bybit.liveBook();
         if (!live) continue;
@@ -150,6 +184,14 @@ export class OrderBook {
         ts = Math.max(ts, book.ts());
       }
     }
+    return { inputs, coverage, fed, ts, rpi };
+  }
+
+  frame(view: BookView): BookFrame {
+    const step = binStep(view.from, view.to, view.heightPx, DEFAULTS.book.strip.binPx, view.tickSize);
+    const source = this.effectiveSource();
+    const exchanges = this.exchanges();
+    const { inputs, coverage, fed, ts, rpi } = this.liveInputs();
     const mid = midOf(inputs);
     // the Walls are looked for within ±3% of mid whatever the zoom: the bins are summed over the view and that window
     // together, with the view's step

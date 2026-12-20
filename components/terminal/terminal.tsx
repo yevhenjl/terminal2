@@ -179,6 +179,22 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleBook]);
+  // `T` and the top-bar «Карта» button show and hide the order book heatmap of the shown timeframe (PRD §4, §6)
+  const heatmapRef = useRef(settings.heatmap);
+  useEffect(() => { heatmapRef.current = settings.heatmap; }, [settings.heatmap]);
+  const toggleHeatmap = useCallback(() => {
+    heatmapRef.current = { ...heatmapRef.current, [tf]: !heatmapRef.current[tf] };
+    update({ heatmap: heatmapRef.current });
+  }, [update, tf]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyT" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      toggleHeatmap();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleHeatmap]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -251,6 +267,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
         vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
+        heatmapOn={settings.heatmap[tf]} onToggleHeatmap={toggleHeatmap}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -262,7 +279,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
-            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book}
+            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

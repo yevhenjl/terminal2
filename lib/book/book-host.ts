@@ -5,6 +5,8 @@ import { BybitFixtureSocket, BinanceFixtureSocket } from "@/lib/fixtures/bybit-f
 import { BINANCE_PROTOCOL, WsManager, type WsProtocol, type WsSocket } from "@/lib/ws/ws-manager";
 import { BinanceBookEngine } from "./binance-engine";
 import { BybitBookEngine, type BookStatus, type BookView, type BybitSymbolAnswer } from "./book-engine";
+import type { HeatmapFrame } from "./heatmap";
+import { DEFAULTS } from "@/config/defaults";
 import { OrderBook, type BookFrame, type BookOptions } from "./order-book";
 import type { BookSource } from "@/lib/types";
 
@@ -15,11 +17,21 @@ export type BookRequest =
   | { type: "configure"; options: BookOptions }
   | { type: "rebuild" }
   | { type: "close" }
-  | { type: "frame"; id: number; view: BookView };
+  | { type: "frame"; id: number; view: BookView }
+  | { type: "heatmap"; id: number; request: HeatmapRequest };
+
+/** The heatmap's candles from `fromT` on (ms, exchange clock) for a chart of `tfMs`; `offsetMs` = exchange − browser clock. */
+export interface HeatmapRequest {
+  tfMs: number;
+  offsetMs: number;
+  fromT: number;
+  tickSize: string;
+}
 
 /** Messages from the book worker. */
 export type BookReply =
   | { type: "frame"; id: number; frame: BookFrame }
+  | { type: "heatmap"; id: number; frame: HeatmapFrame }
   | { type: "status"; symbol: string; status: BookStatus; source: BookSource };
 
 /**
@@ -44,6 +56,12 @@ export function createBookHost(post: (reply: BookReply) => void): (request: Book
   let sockets: WsManager<string>[] = [];
   let currentSymbol = "";
   let lastStatus = "";
+  // a heatmap column a second (PRD §6) while a symbol is open, whatever the page draws
+  let sampler: ReturnType<typeof setInterval> | null = null;
+  const stopSampler = () => {
+    if (sampler) clearInterval(sampler);
+    sampler = null;
+  };
   // posts the status and the source of the shown book when either changed
   const report = () => {
     if (!book) return;
@@ -58,6 +76,7 @@ export function createBookHost(post: (reply: BookReply) => void): (request: Book
       const { bybitWsBase, binanceWsBase, fixtures, speed, origin } = request;
       for (const ws of sockets) ws.close();
       book?.close();
+      stopSampler();
       const bybitWs = new WsManager<string>({
         baseUrl: bybitWsBase, protocol: BYBIT_PROTOCOL,
         createSocket: (url): WsSocket => (fixtures ? new BybitFixtureSocket(speed) : new WebSocket(url)),
@@ -92,6 +111,10 @@ export function createBookHost(post: (reply: BookReply) => void): (request: Book
         lastStatus = "";
         book.open(request.symbol, request.options);
         report();
+        if (!sampler) {
+          const b = book;
+          sampler = setInterval(() => b.sampleHeatmap(Date.now()), DEFAULTS.book.heatmap.sampleMs);
+        }
         return;
       case "configure":
         lastStatus = "";
@@ -103,10 +126,14 @@ export function createBookHost(post: (reply: BookReply) => void): (request: Book
         return;
       case "close":
         currentSymbol = "";
+        stopSampler();
         book.close();
         return;
       case "frame":
         post({ type: "frame", id: request.id, frame: book.frame(request.view) });
+        return;
+      case "heatmap":
+        post({ type: "heatmap", id: request.id, frame: book.heatmap(request.request) });
     }
   };
 }
