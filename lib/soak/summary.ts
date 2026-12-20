@@ -32,8 +32,13 @@ export interface SoakTargets {
   priceLatencyMs: number;
 }
 
-/** PRD §15 and ticket 15: tab < 300 MB, server ≤ 300 MB, REST weight ≤ 50%, no 418, price latency ≤ 300 ms. */
-export const SOAK_TARGETS: SoakTargets = { tabHeapMb: 300, serverRssMb: 300, weightFrac: 0.5, priceLatencyMs: 300 };
+/**
+ * PRD §15 and ticket 15: tab < 300 MB, server ≤ 300 MB, REST weight ≤ 50%, no 418, price latency ≤ 1 s on a home
+ * network (the user's decision of 2026-12-20; ≤ 300 ms is the target on a VPS near Binance, `--latency-target 300`).
+ */
+export const SOAK_TARGETS: SoakTargets = { tabHeapMb: 300, serverRssMb: 300, weightFrac: 0.5, priceLatencyMs: 1000 };
+/** Price latency target on a VPS near Binance (PRD §15). */
+export const VPS_PRICE_LATENCY_MS = 300;
 
 /** What the run was asked for: a shorter run, a long gap (a sleeping laptop) or many misses are not a pass. */
 export interface SoakPlan {

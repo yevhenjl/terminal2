@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatSoakReport, summarizeSoak, type SoakSample } from "./summary";
+import { formatSoakReport, SOAK_TARGETS, summarizeSoak, type SoakSample } from "./summary";
 
 const HOUR = 3_600_000;
 const sample = (at: number, over: Partial<SoakSample> = {}): SoakSample => ({
@@ -30,7 +30,11 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     // one slow minute out of three does not fail the latency; a slow majority does
     const latency = (xs: number[]) => summarizeSoak(xs.map((x, i) => sample(i * HOUR, { priceLatencyP95Ms: x }))).checks[4];
     expect(latency([100, 2000, 120])).toMatchObject({ ok: true, value: "120 мс (худший замер 2000 мс)" });
-    expect(latency([100, 400, 500])).toMatchObject({ ok: false });
+    expect(latency([100, 1100, 1200])).toMatchObject({ ok: false });
+    // home target 1 s by default; 300 ms on a VPS
+    expect(latency([700, 800, 900])).toMatchObject({ ok: true, target: "≤ 1000 мс" });
+    const vps = summarizeSoak([700, 800, 900].map((x, i) => sample(i * HOUR, { priceLatencyP95Ms: x })), null, { ...SOAK_TARGETS, priceLatencyMs: 300 });
+    expect(vps.checks[4]).toMatchObject({ ok: false, target: "≤ 300 мс" });
   });
 
   test("missed samples are counted and skipped; a check with no data at all fails", () => {

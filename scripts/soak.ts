@@ -6,6 +6,7 @@
 //   bun run build && bun run start          # in one terminal: the production server on :3000
 //   bun run soak                            # in another: 24 h against http://localhost:3000
 //   bun run soak --hours 1 --url http://localhost:3000 --interval 30
+//   bun run soak --latency-target 300       # on a VPS near Binance; the default 1000 ms is for a home network
 //
 // Ctrl+C stops early and still writes the report (a run shorter than asked does not pass). A crashed tab is
 // counted (and fails the run) and opened again. On a Mac keep it awake: `caffeinate -i bun run soak`.
@@ -13,7 +14,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type CDPSession, type Page } from "@playwright/test";
-import { formatSoakReport, summarizeSoak, type SoakSample } from "../lib/soak/summary";
+import { formatSoakReport, SOAK_TARGETS, summarizeSoak, type SoakSample } from "../lib/soak/summary";
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`);
@@ -23,7 +24,7 @@ function arg(name: string, fallback: string): string {
 function positive(name: string, fallback: string): number {
   const value = Number(arg(name, fallback));
   if (!(value > 0)) {
-    console.error(`--${name} must be a positive number\nusage: bun run soak [--hours 24] [--interval 60] [--churn 10] [--url http://localhost:3000]`);
+    console.error(`--${name} must be a positive number\nusage: bun run soak [--hours 24] [--interval 60] [--churn 10] [--latency-target 1000] [--url http://localhost:3000]`);
     process.exit(64);
   }
   return value;
@@ -35,6 +36,7 @@ const intervalSec = positive("interval", "60");
 // Every this many minutes the run opens another symbol and flips the timeframe, as a trader would
 const churnMin = positive("churn", "10");
 const plan = { hours, intervalSec };
+const targets = { ...SOAK_TARGETS, priceLatencyMs: positive("latency-target", String(SOAK_TARGETS.priceLatencyMs)) };
 const MB = 1024 * 1024;
 
 const dir = join("data", "soak", new Date().toISOString().replace(/[:.]/g, "-"));
@@ -100,7 +102,7 @@ async function churn(page: Page, round: number): Promise<void> {
 
 function writeReport(): void {
   if (samples.length === 0) return;
-  const summary = summarizeSoak(samples, plan);
+  const summary = summarizeSoak(samples, plan, targets);
   writeFileSync(reportFile, formatSoakReport(summary));
   writeFileSync(join(dir, "summary.json"), JSON.stringify(summary, null, 2));
 }
@@ -190,7 +192,7 @@ async function main(): Promise<void> {
 
   writeReport();
   await browser.close().catch(() => {});
-  const summary = summarizeSoak(samples, plan);
+  const summary = summarizeSoak(samples, plan, targets);
   log(`done: ${summary.ok ? "PASSED" : "FAILED"}, report in ${reportFile}`);
   process.exitCode = summary.ok ? 0 : 1;
 }

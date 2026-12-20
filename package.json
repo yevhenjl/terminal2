@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "soak": "bun scripts/soak.ts",
+    "soak:report": "bun scripts/soak-report.ts",
     "fixtures:record": "bun scripts/fixtures-record.ts",
     "fixtures:record-oi": "bun scripts/record-oi.ts",
     "fixtures:record-bybit-oi": "bun scripts/record-bybit-oi.ts",
