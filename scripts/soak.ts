@@ -6,7 +6,7 @@
 //   bun run build && bun run start          # in one terminal: the production server on :3000
 //   bun run soak                            # in another: 24 h against http://localhost:3000
 //   bun run soak --hours 1 --url http://localhost:3000 --interval 30
-//   bun run soak --latency-target 300       # on a VPS near Binance; the default 1000 ms is for a home network
+//   bun run soak --latency-target 300       # on a VPS near Binance (PRD §15); the default 1000 ms is for a home network
 //
 // Ctrl+C stops early and still writes the report (a run shorter than asked does not pass). A crashed tab is
 // counted (and fails the run) and opened again. On a Mac keep it awake: `caffeinate -i bun run soak`.
@@ -14,7 +14,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type CDPSession, type Page } from "@playwright/test";
-import { formatSoakReport, SOAK_TARGETS, summarizeSoak, type SoakSample } from "../lib/soak/summary";
+import { formatSoakReport, SOAK_TARGETS, summarizeSoak, VPS_PRICE_LATENCY_MS, type SoakSample } from "../lib/soak/summary";
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`);
@@ -37,6 +37,7 @@ const intervalSec = positive("interval", "60");
 const churnMin = positive("churn", "10");
 const plan = { hours, intervalSec };
 const targets = { ...SOAK_TARGETS, priceLatencyMs: positive("latency-target", String(SOAK_TARGETS.priceLatencyMs)) };
+if (targets.priceLatencyMs < VPS_PRICE_LATENCY_MS) console.warn(`note: the latency target is below the VPS one (${VPS_PRICE_LATENCY_MS} ms)`);
 const MB = 1024 * 1024;
 
 const dir = join("data", "soak", new Date().toISOString().replace(/[:.]/g, "-"));
@@ -44,6 +45,8 @@ mkdirSync(dir, { recursive: true });
 const samplesFile = join(dir, "samples.jsonl");
 const reportFile = join(dir, "report.md");
 const samples: SoakSample[] = [];
+// what was asked, so `bun run soak:report` judges the run by the same plan
+writeFileSync(join(dir, "plan.json"), JSON.stringify({ plan, targets, url, churnMin }, null, 2));
 
 function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);

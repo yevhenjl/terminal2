@@ -6,7 +6,7 @@ export interface LatencySummary {
 }
 
 /**
- * Rolling price latency (PRD §15: ≤ 300 ms from the event time `E` to the chart): the last `size` samples of
+ * Rolling price latency (PRD §15: ≤ 1 s from the event time at home, ≤ 300 ms on a VPS `E` to the chart): the last `size` samples of
  * «our clock − E», in ms. The clock offset against the exchange is added when reading, so a sync that lands
  * later corrects the samples already taken.
  */

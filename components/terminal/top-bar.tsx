@@ -61,7 +61,7 @@ const HTF_OPTIONS: { value: Settings["htfLevels"]; label: string }[] = [
 
 export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
-  // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
+  // PRD §15: price latency ≤ 1 s at home, ≤ 300 ms on a VPS from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
   return (
     <header

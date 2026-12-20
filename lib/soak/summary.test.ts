@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatSoakReport, SOAK_TARGETS, summarizeSoak, type SoakSample } from "./summary";
+import { formatSoakReport, SOAK_TARGETS, summarizeSoak, VPS_PRICE_LATENCY_MS, type SoakSample } from "./summary";
 
 const HOUR = 3_600_000;
 const sample = (at: number, over: Partial<SoakSample> = {}): SoakSample => ({
@@ -33,7 +33,7 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(latency([100, 1100, 1200])).toMatchObject({ ok: false });
     // home target 1 s by default; 300 ms on a VPS
     expect(latency([700, 800, 900])).toMatchObject({ ok: true, target: "≤ 1000 мс" });
-    const vps = summarizeSoak([700, 800, 900].map((x, i) => sample(i * HOUR, { priceLatencyP95Ms: x })), null, { ...SOAK_TARGETS, priceLatencyMs: 300 });
+    const vps = summarizeSoak([700, 800, 900].map((x, i) => sample(i * HOUR, { priceLatencyP95Ms: x })), null, { ...SOAK_TARGETS, priceLatencyMs: VPS_PRICE_LATENCY_MS });
     expect(vps.checks[4]).toMatchObject({ ok: false, target: "≤ 300 мс" });
   });
 
