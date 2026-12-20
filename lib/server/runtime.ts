@@ -12,7 +12,6 @@ import { ScreenerEngine } from "@/lib/screener/engine";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
 import { restLimiter } from "@/lib/exchange/binance/rate-limiter";
 import type { HtfTF, TF } from "@/lib/types";
-import type { ImpulseMode } from "@/lib/screener/impulse";
 import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
 import { WsManager } from "@/lib/ws/ws-manager";
@@ -20,6 +19,9 @@ import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi
 import { FocusStore, evaluatedSymbols as evaluated } from "./focus";
 import type { WsHealth } from "./health";
 import { OiFallback } from "./oi-fallback";
+import { loadFundingInfo } from "./funding-info";
+import { RatingEngine } from "@/lib/rating/rating-engine";
+import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
 import { settingsDb, settingsStore } from "./settings-store";
 
@@ -87,6 +89,23 @@ export function screenerEngine(): ScreenerEngine {
     registerWsManager("screener", ws);
     const clock = serverClock();
     const breakout = createBreakoutScreener();
+    const settings = cachedSettings();
+    const rating = new RatingEngine({
+      ws,
+      loadHourly: async (symbol, limit) => {
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval: "1h", limit: String(limit) }, { weight: klinesWeight(limit) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} 1h answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
+      schedule: (job) => breakout.schedule(job),
+      loadFundingInfo,
+      oiChangePct: (symbol, minutes) => bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes),
+      weights: () => settings().srWeights,
+      directionMode: () => settings().directionMode,
+      remoteLoads: !fixturesEnabled(),
+    });
     rt.screener = new ScreenerEngine({
       ws,
       now: () => clock.exchangeNow(),
@@ -112,9 +131,10 @@ export function screenerEngine(): ScreenerEngine {
         let journal: SignalJournal | null = null;
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
-      impulseMode: cachedImpulseMode(),
+      impulseMode: () => settings().impulseMode,
       oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
       breakout,
+      rating,
     });
   }
   return rt.screener;
@@ -149,12 +169,12 @@ function createBreakoutScreener(): BreakoutScreener {
 // Settings are read from SQLite; once every few seconds is plenty for a mode the trader rarely changes
 const SETTINGS_READ_MS = 5000;
 
-function cachedImpulseMode(): () => ImpulseMode {
-  let cached: { at: number; mode: ImpulseMode } | null = null;
+function cachedSettings(): () => Settings {
+  let cached: { at: number; settings: Settings } | null = null;
   return () => {
     const now = Date.now();
-    if (!cached || now - cached.at >= SETTINGS_READ_MS) cached = { at: now, mode: settingsStore().get().impulseMode };
-    return cached.mode;
+    if (!cached || now - cached.at >= SETTINGS_READ_MS) cached = { at: now, settings: settingsStore().get() };
+    return cached.settings;
   };
 }
 

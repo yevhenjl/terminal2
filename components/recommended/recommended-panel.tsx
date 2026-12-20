@@ -4,22 +4,28 @@ import { useEffect, useMemo, useState } from "react";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
+import type { RatingEvent } from "@/lib/rating/events";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import { minutesAgo, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
+import { TopTable } from "./top-table";
 
-export type RecommendedTab = "impulse" | "breakoutLong" | "breakoutShort";
+export type RecommendedTab = "top" | "impulse" | "breakoutLong" | "breakoutShort";
+
+const NO_RATING: RatingEvent = { ts: 0, rows: [], warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];
   breakouts?: readonly BreakoutRow[];
   warmup?: WarmupStatus;
+  /** «Топ для скальпа»: the last Scalp Rating recalculation. */
+  rating?: RatingEvent;
   activeSymbol: string;
   onSelect: (symbol: string) => void;
   /** A Breakout row: click opens the symbol on 5m with the level drawn, double-click on 15m (PRD §10.4). */
   onOpenBreakout?: (row: BreakoutRow, tf: TF) => void;
   onClose: () => void;
-  /** The tab shown first (default «Импульс»). */
+  /** The tab shown first (default «Топ для скальпа», PRD §10.6). */
   initialTab?: RecommendedTab;
 }
 
@@ -59,12 +65,12 @@ const stateTone = (row: BreakoutRow) => {
 };
 
 /**
- * «Рекомендуемые» (PRD §4, §10.4): a 640 px panel sliding over the chart with the «Импульс ≥5%/5m», «Пробой
- * ЛОНГ» and «Пробой ШОРТ» tabs («Топ для скальпа» arrives with the scalp rating). A row click opens the symbol and
- * leaves the panel open; Esc or `R` close it.
+ * «Рекомендуемые» (PRD §4, §10.4, §10.6): a 640 px panel sliding over the chart with the «Топ для скальпа» (opens by
+ * default), «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
+ * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], warmup, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "impulse",
+  impulses, breakouts = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -78,9 +84,10 @@ export function RecommendedPanel({
   const now = useNow(); // «сигнал X мин назад»
 
   const tabs: { id: RecommendedTab; label: string; count: number }[] = [
-    { id: "impulse", label: "Импульс ≥5%/5m", count: impulseRows.length },
+    { id: "top", label: "Топ для скальпа", count: 0 },
     { id: "breakoutLong", label: "Пробой ЛОНГ", count: longRows.length },
     { id: "breakoutShort", label: "Пробой ШОРТ", count: shortRows.length },
+    { id: "impulse", label: "Импульс ≥5%/5m", count: impulseRows.length },
   ];
 
   return (
@@ -110,7 +117,9 @@ export function RecommendedPanel({
           </button>
         ))}
       </div>
-      {tab === "impulse" ? (
+      {tab === "top" ? (
+        <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
+      ) : tab === "impulse" ? (
         <ImpulseTable rows={impulseRows} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : (
         <BreakoutTable

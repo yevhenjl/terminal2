@@ -7,6 +7,7 @@ import type { JournalEntry } from "@/lib/signals/journal";
 import type { Candle } from "@/lib/types";
 import type { TickersEvent } from "./events";
 import type { BreakoutScreener } from "./breakout-screener";
+import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import { ScreenerEngine, type EngineEvent } from "./engine";
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
@@ -390,5 +391,42 @@ describe("ScreenerEngine: Candidates (PRD §10.1)", () => {
     const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
     const engine = new ScreenerEngine({ ws, loadListed: async () => [], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
     expect(engine.candidates()).toEqual([]);
+  });
+});
+
+describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
+  test("hands the Universe, 5m candles, turnover, tick time and Signals to the rating and publishes `rating`", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => [],
+      members: () => new Set(["SOLUSDT"]), rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+      closed5m: (s: string) => (s === "SOLUSDT" ? [] : null),
+    } as unknown as BreakoutScreener;
+    const seen: RatingContext[] = [];
+    const event = { ts: 1, rows: [], warmup: { ready: 1, total: 1 }, calibrated: false, gaps: [] };
+    const rating = {
+      start: vi.fn(), stop: vi.fn(), latest: () => event,
+      tick: (ctx: RatingContext) => { seen.push(ctx); return event; },
+    } as unknown as RatingEngine;
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("SOLUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog, breakout, rating,
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    engine.start();
+    expect(rating.start).toHaveBeenCalled();
+    await advance(100);
+    frame(mini("SOLUSDT", 100, 100, 70_000_000));
+    await advance(1000);
+    const ctx = seen.at(-1)!;
+    expect([...ctx.universe]).toEqual(["SOLUSDT"]);
+    expect(ctx.candles5m("SOLUSDT")).toEqual([]);
+    expect(ctx.turnover("SOLUSDT")).toBe(70_000_000);
+    expect(ctx.lastTickAt("SOLUSDT")).toBeGreaterThan(0);
+    expect(ctx.lastTickAt("BTCUSDT")).toBeNull();
+    expect(events.some((e) => e.type === "rating")).toBe(true);
+    expect(engine.snapshot().rating).toBe(event);
+    engine.stop();
+    expect(rating.stop).toHaveBeenCalled();
   });
 });

@@ -6,8 +6,8 @@ PRD: §10.6 steps 1–5, §2 (bookTicker, fundingInfo). Glossary: Scalp Rating, 
 
 **Blocked by:** 13 Candidates and Focus
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Unit tests with hand calculation for ER, CR, RVOL tod, β, CHOP, trapezoid, each penalty
-- [ ] Missing component → excluded and weights renormalised to 100
-- [ ] Top tab ordered by SR, stable under small changes
+- [x] Unit tests with hand calculation for ER, CR, RVOL tod, β, CHOP, trapezoid, each penalty
+- [x] Missing component → excluded and weights renormalised to 100
+- [x] Top tab ordered by SR, stable under small changes

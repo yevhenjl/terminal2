@@ -65,10 +65,11 @@ test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» an
     await expect.poll(() => notificationTitles(page), { timeout: 30_000 }).toContain("SOLUSDT ▲");
     await expect.poll(() => tonesPlayed(page).then((t) => t.slice(0, 3))).toEqual(IMPULSE_TONE);
 
-    // «Рекомендуемые»: `R` opens the Impulse tab, a row click opens its symbol
+    // «Рекомендуемые»: `R` opens the panel, on the Impulse tab a row click opens its symbol
     await page.locator("body").press("r");
     const panel = page.getByTestId("recommended-panel");
     await expect(panel).toBeVisible();
+    await panel.getByTestId("recommended-tab-impulse").click();
     const row = panel.getByTestId("impulse-row").filter({ hasText: "SOL" });
     await expect(row).toBeVisible();
     await expect(row).toContainText("▲ вверх");

@@ -1,0 +1,189 @@
+"use client";
+
+import { useState } from "react";
+import { tickerOf } from "@/lib/assets/search";
+import type { RatingEvent, ScalpRatingRow } from "@/lib/rating/events";
+import { COMPONENT_KEYS, type ComponentKey, type PenaltyCode } from "@/lib/rating/score";
+
+// # · symbol · SR (number + bar) · ▲/▼ · signal badge · «почему» chips · NATR₅ · spread bps · «ожидание» (PRD §10.6 step 5)
+const TOP_COLUMNS = "grid grid-cols-[22px_minmax(0,1fr)_76px_16px_84px_172px_40px_36px_40px] items-center gap-1.5 px-3";
+
+export const COMPONENT_LABEL: Record<ComponentKey, string> = {
+  eff: "Направленность (ER₁₂)",
+  cost: "Стоимость входа (CR)",
+  act: "Активность (RVOL)",
+  setup: "Сигнал",
+  liq: "Ликвидность (оборот)",
+  vol: "Рабочая волатильность (NATR₅)",
+  flow: "Деньги (ΔOI 1ч, CVD)",
+  ind: "Свой драйвер (RS к BTC)",
+};
+
+export const PENALTY_LABEL: Record<PenaltyCode, string> = {
+  overheat: "перегрет",
+  crowdedFunding: "толпа уже там (funding)",
+  fundingSoon: "списание funding < 3 мин",
+  chop: "пила (CHOP > 61,8)",
+};
+
+const STATE_LABEL = { preparing: "Готовится", breaking: "Пробой", confirmed: "Подтверждён" } as const;
+
+function signalLabel(signal: ScalpRatingRow["signal"]): string | null {
+  if (!signal) return null;
+  if (signal.kind === "impulse5m") return "⚡ Импульс";
+  return signal.state ? STATE_LABEL[signal.state] : "Пробой";
+}
+
+const fixed = (x: number | null, digits: number) => (x === null ? "—" : x.toFixed(digits));
+
+/** «Топ для скальпа» (PRD §10.6 step 5): the Universe by Scalp Rating; hovering SR shows its breakdown. */
+export function TopTable({ rating, activeSymbol, onSelect }: {
+  rating: RatingEvent; activeSymbol: string; onSelect: (symbol: string) => void;
+}) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const { rows, warmup, calibrated, gaps } = rating;
+  const hoveredRow = hovered === null ? null : rows.find((r) => r.symbol === hovered) ?? null;
+  const warming = warmup.ready < warmup.total;
+  return (
+    <>
+      {warming && (
+        <p className="shrink-0 border-b border-border px-4 py-1 text-[11px] text-yellow-500" data-testid="top-warmup">
+          прогрев: {warmup.ready} из {warmup.total} монет готовы, остальные без скальп-рейтинга
+        </p>
+      )}
+      {gaps.length > 0 && (
+        <p className="shrink-0 border-b border-border px-4 py-1 text-[11px] text-yellow-500" data-testid="top-gaps">
+          нет данных: {gaps.map((g) => GAP_LABEL[g]).join("; ")}
+        </p>
+      )}
+      <div className={`${TOP_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
+        <span>#</span>
+        <span>Символ</span>
+        <span title="Скальп-рейтинг 0–100: шанс предсказуемого движения на 5m при низкой стоимости входа">
+          SR
+          {!calibrated && (
+            <span className="ml-1 text-[10px] text-yellow-500" data-testid="sr-uncalibrated" title="Веса ещё не проверены бэктестом">
+              не откалиброван
+            </span>
+          )}
+        </span>
+        <span />
+        <span>Сигнал</span>
+        <span>Почему</span>
+        <span className="text-right" title="NATR(14) на 5m, %">NATR₅</span>
+        <span className="text-right" title="Медиана спреда за 5 минут, bps">Спред</span>
+        <span className="text-right" title="Средний R после издержек у этого дециля SR в последнем бэктесте">Ожид.</span>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <div className="h-full overflow-y-auto" role="table" aria-label="Топ для скальпа">
+          {rows.map((row) => {
+            const tone = row.side === "long" ? "text-emerald-400" : "text-red-400";
+            const badge = signalLabel(row.signal);
+            return (
+              <div
+                key={row.symbol}
+                role="row"
+                tabIndex={-1}
+                data-testid="top-row"
+                data-symbol={row.symbol}
+                aria-current={row.symbol === activeSymbol ? "true" : undefined}
+                onClick={() => onSelect(row.symbol)}
+                className={`${TOP_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""}`}
+              >
+                <span className="font-mono text-muted-foreground tabular-nums">{row.rank}</span>
+                <span className="truncate font-medium">{tickerOf(row.symbol)}</span>
+                <span
+                  className="flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  data-testid="top-sr"
+                  tabIndex={0}
+                  aria-label={`SR ${Math.round(row.sr)}, раскладка`}
+                  aria-describedby={hovered === row.symbol ? "sr-breakdown" : undefined}
+                  onMouseEnter={() => setHovered(row.symbol)}
+                  onMouseLeave={() => setHovered((h) => (h === row.symbol ? null : h))}
+                  onFocus={() => setHovered(row.symbol)}
+                  onBlur={() => setHovered((h) => (h === row.symbol ? null : h))}
+                >
+                  <span className="w-7 text-right font-mono font-semibold tabular-nums">{Math.round(row.sr)}</span>
+                  <span className="h-1.5 flex-1 rounded-full bg-muted" aria-hidden>
+                    <span className="block h-full rounded-full bg-sky-500" style={{ width: `${Math.min(100, Math.max(0, row.sr))}%` }} />
+                  </span>
+                </span>
+                <span className={tone} data-testid="top-side" title={row.side === "long" ? "лонг" : "шорт"}>
+                  {row.side === "long" ? "▲" : "▼"}
+                </span>
+                <span className={`truncate text-[11px] ${badge ? tone : "text-muted-foreground"}`} data-testid="top-signal">
+                  {badge ?? "—"}
+                  {row.signal?.strength !== undefined && <span className="ml-1 font-mono">{row.signal.strength}</span>}
+                </span>
+                <span className="flex min-w-0 gap-1 overflow-hidden" data-testid="top-reasons">
+                  {row.reasons.map((r) => (
+                    <span key={r} className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{r}</span>
+                  ))}
+                </span>
+                <span className="text-right font-mono tabular-nums">{fixed(row.features.natr5, 2)}</span>
+                <span className="text-right font-mono tabular-nums">{fixed(row.features.spreadBps, 1)}</span>
+                <span className="text-right font-mono text-muted-foreground tabular-nums" data-testid="top-expectancy">
+                  {row.expectancyR === null ? "—" : row.expectancyR.toFixed(2)}
+                </span>
+              </div>
+            );
+          })}
+          {rows.length === 0 && (
+            <p className="p-4 text-xs text-muted-foreground" data-testid="top-empty">
+              {warming ? "Рейтинг появится, когда монеты прогреются" : "Сейчас нет монет, прошедших фильтры рейтинга"}
+            </p>
+          )}
+        </div>
+        {hoveredRow && <Breakdown row={hoveredRow} />}
+      </div>
+    </>
+  );
+}
+
+/** The SR breakdown of one row (PRD §10.6 step 5): every component with its weight share and points, then the penalties. */
+function Breakdown({ row }: { row: ScalpRatingRow }) {
+  return (
+    <div
+      role="tooltip"
+      id="sr-breakdown"
+      data-testid="sr-breakdown"
+      className="pointer-events-none absolute inset-x-3 bottom-2 rounded-md border border-border bg-popover p-2 text-[11px] shadow-lg"
+    >
+      <div className="mb-1 flex justify-between font-medium">
+        <span>{tickerOf(row.symbol)} · {row.side === "long" ? "▲ лонг" : "▼ шорт"} · направление: {DSOURCE[row.dSource]}</span>
+        <span className="font-mono">SR {row.sr.toFixed(1)} (сейчас {row.srRaw.toFixed(1)})</span>
+      </div>
+      {COMPONENT_KEYS.map((k) => {
+        const c = row.components[k];
+        return (
+          <div key={k} className="flex justify-between" data-testid={`sr-component-${k}`}>
+            <span className={c === undefined ? "text-muted-foreground" : ""}>{COMPONENT_LABEL[k]}</span>
+            <span className="font-mono tabular-nums">
+              {c === undefined ? "нет данных, вес перераспределён" : `${c.toFixed(2)} → +${(row.points[k] ?? 0).toFixed(1)}`}
+            </span>
+          </div>
+        );
+      })}
+      {row.penalties.map((p) => (
+        <div key={p.code} className="flex justify-between text-red-400" data-testid={`sr-penalty-${p.code}`}>
+          <span>Штраф: {PENALTY_LABEL[p.code]}</span>
+          <span className="font-mono tabular-nums">−{p.points}</span>
+        </div>
+      ))}
+      <p className="mt-1 text-[10px] text-muted-foreground">
+        Баллы — текущий пересчёт («сейчас»); SR в списке сглажен (EMA α 0,3), чтобы порядок не прыгал.
+      </p>
+    </div>
+  );
+}
+
+const GAP_LABEL: Record<RatingEvent["gaps"][number], string> = {
+  spread: "спред (фильтр 10 bps и стоимость входа не учитываются)",
+  funding: "funding (штрафы за funding не применяются)",
+};
+
+const DSOURCE: Record<ScalpRatingRow["dSource"], string> = {
+  signal: "по сигналу",
+  reversalSetup: "по плану разворота",
+  hourReturn: "по движению за час",
+};

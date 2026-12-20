@@ -283,3 +283,22 @@ test("a restart takes the open Breakouts back from the journal: same id at once,
   expect(second.signals).toEqual([]);
   expect(journal.recent(100).filter((r) => r.event === "raised")).toHaveLength(1);
 });
+
+test("rating hooks: the closed 5m candles of a warm Universe symbol, and background jobs that wait behind the warm-up", async () => {
+  const server = new FakeWsServer();
+  const loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [];
+  const screener = makeScreener(server, new Set(), loads);
+  screener.start();
+  screener.refreshUniverse([info("SOLUSDT")], () => 30_000_000, NOW, true);
+  expect(screener.closed5m("SOLUSDT")).toBeNull(); // warming up
+  const ran: string[] = [];
+  expect(screener.schedule({ key: "SOLUSDT@tod", weight: 2, run: async () => { ran.push("tod"); } })).toBe(true);
+  expect(screener.schedule({ key: "SOLUSDT@tod", weight: 2, run: async () => {} })).toBe(false); // already queued
+  expect(screener.schedule({ key: "XRPUSDT@tod", weight: 2, run: async () => {} })).toBe(false); // not tracked
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(ran).toEqual(["tod"]);
+  expect(loads.map((l) => l.tf).slice(0, 2)).toEqual(["15m", "5m"]); // the warm-up went first
+  expect(screener.closed5m("SOLUSDT")).toHaveLength(300);
+  expect(screener.closed5m("XRPUSDT")).toBeNull();
+  screener.stop();
+});
