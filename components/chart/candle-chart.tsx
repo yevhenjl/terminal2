@@ -36,7 +36,11 @@ import { buildVwapModel, hasMinuteGap, type VwapAnchorState } from "@/lib/chart/
 import { VwapOverlay } from "@/lib/chart/vwap-overlay";
 import { BookClient } from "@/lib/book/book-client";
 import { BookStripPrimitive } from "@/lib/book/book-primitive";
-import type { BookScale } from "@/lib/book/bins";
+import { formatUsdt, type BookScale } from "@/lib/book/bins";
+import { setImbalance } from "@/lib/book/imbalance-store";
+import type { BookFrame } from "@/lib/book/order-book";
+import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
+import { formatAbsorb, wallMarketContext } from "@/lib/book/walls";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { BookSource, Candle, Settings, Side, TF } from "@/lib/types";
@@ -161,6 +165,10 @@ export function CandleChart({
   const drawVolumeRef = useRef<(full: boolean) => void>(() => {});
   const renderOiRef = useRef<() => void>(() => {});
   const clockOffsetRef = useRef(clockOffsetMs);
+  const tfRef = useRef(tf);
+  // the last book frame, for the hover tooltip of the strip
+  const bookFrameRef = useRef<BookFrame | null>(null);
+  const [stripHover] = useState(() => new StripHoverStore());
   const refreshPriceLineRef = useRef<() => void>(() => {});
   const callbacks = useRef({ onStatus, onLastCandle, onData });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
@@ -185,6 +193,7 @@ export function CandleChart({
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData };
     clockOffsetRef.current = clockOffsetMs;
+    tfRef.current = tf;
     // the anchor is not touched while the lines are hidden: the click would change nothing visible
     onVwapAnchorRef.current = vwap?.show ? vwap.onAnchor : () => {};
   });
@@ -630,9 +639,14 @@ export function CandleChart({
     primitive.setFrame(null);
     primitive.setStatus("loading");
     // the previous symbol's frame must not be read as this one's
-    for (const key of ["bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs", "bookSource", "bookExchanges", "bookRpi"] as const) {
+    for (const key of [
+      "bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs", "bookSource", "bookExchanges", "bookRpi", "bookWalls",
+      "bookPulled", "bookImbalance",
+    ] as const) {
       container.dataset[key] = "";
     }
+    bookFrameRef.current = null;
+    setImbalance(null);
     if (!bookShow) {
       bookClient.close();
       return;
@@ -647,6 +661,9 @@ export function CandleChart({
     bookClient.onFrame((frame) => {
       if (frame.symbol !== symbol) return;
       primitive.setFrame(frame);
+      bookFrameRef.current = frame;
+      stripHover.frame(frame);
+      setImbalance({ symbol, bands: frame.imbalance });
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
       // Read by the e2e tests: the strip itself is drawn on the canvas
       container.dataset.bookStatus = frame.status;
@@ -658,6 +675,10 @@ export function CandleChart({
         .map((b) => `${b.from}:${Math.round(b.bidUsdt)}:${Math.round(b.askUsdt)}:${Math.round(b.rpiUsdt ?? 0)}`).join(" ");
       container.dataset.bookCoverage = frame.coverage.map((c) => `${c.exchange}:${c.bid ?? ""}:${c.ask ?? ""}`).join(" ");
       container.dataset.bookTs = String(frame.ts);
+      container.dataset.bookWalls = frame.walls
+        .map((w) => `${w.side}:${w.from}:${Math.round(w.usdt)}:${w.confirmed ? "on" : "new"}:${Math.round(w.ageSec)}`).join(" ");
+      container.dataset.bookPulled = frame.pulled.map((p) => `${p.side}:${p.price}:${Math.round(p.usdt)}`).join(" ");
+      container.dataset.bookImbalance = frame.imbalance.map((b) => `${b.pct}:${b.value ?? ""}`).join(" ");
       container.dataset.bookFrameAt = String(Date.now());
     });
     bookClient.open(symbol, bookOptionsRef.current);
@@ -670,7 +691,9 @@ export function CandleChart({
       setScaleWidth(chart.priceScale("right").width());
       if (height <= 0 || top === null || bottom === null) return;
       const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK;
-      bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick });
+      // ATR and the hour's 1m turnover for each Wall's distance and absorb time (PRD §6)
+      const market = wallMarketContext(shownRef.current, tfMs(tfRef.current));
+      bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick, ...market });
     };
     // back from a hidden tab the browser may have slowed the timers and the sockets: every book starts over from a
     // fresh snapshot rather than trusting what it kept. A glance at another tab (under `rebuildAfterHiddenMs`) is not
@@ -694,8 +717,33 @@ export function CandleChart({
       document.removeEventListener("visibilitychange", onVisibility);
       bookClient.onFrame(() => {});
       bookClient.onStatus(() => {});
+      setImbalance(null);
     };
-  }, [symbol, bookShow, bookClient]);
+  }, [symbol, bookShow, bookClient, stripHover]);
+
+  // Hover tooltip of the strip (PRD §6 «Отрисовка»): price range, USDT and coins of the bin; for a Wall its age,
+  // distance and absorb time
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    if (!chart || !series || !bookShow) return;
+    const onMove = (param: MouseEventParams<Time>) => {
+      const frame = bookFrameRef.current;
+      const point = param.point;
+      const paneWidth = chart.timeScale().width();
+      const price = point ? series.coordinateToPrice(point.y) : null;
+      if (!frame || !point || price === null || point.x < paneWidth - DEFAULTS.book.strip.widthPx || point.x > paneWidth) {
+        stripHover.set(null);
+        return;
+      }
+      stripHover.set({ x: point.x, y: point.y, price, frame });
+    };
+    chart.subscribeCrosshairMove(onMove);
+    return () => {
+      chart.unsubscribeCrosshairMove(onMove);
+      stripHover.set(null);
+    };
+  }, [bookShow, stripHover]);
 
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
@@ -838,6 +886,7 @@ export function CandleChart({
           onChange={book?.onSourceChange}
         />
       )}
+      {bookShow && <BookTooltip store={stripHover} symbol={symbol} />}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
@@ -849,6 +898,50 @@ export function CandleChart({
         top={oiTop} feed={oiFeed} unit={oiUnit} onUnitChange={setOiUnit} source={oiSource} onSourceChange={setOiSource}
         candleMs={tfMs(tf)} stepMs={oiStepMs}
       />
+    </div>
+  );
+}
+
+const coins = (usdt: number, price: number) => {
+  const q = usdt / price;
+  return q >= 100 ? Math.round(q).toLocaleString("ru-RU") : Number(q.toPrecision(3)).toLocaleString("ru-RU");
+};
+
+// Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time.
+// It follows the pointer and each new frame on its own, so neither re-renders the chart
+function BookTooltip({ store, symbol }: { store: StripHoverStore; symbol: string }) {
+  const hover = useStripHover(store);
+  const bin = hover?.frame.symbol === symbol ? hover.frame.bins.find((b) => hover.price >= b.from && hover.price < b.to) : undefined;
+  if (!hover || !bin) return null;
+  const base = symbol.replace(/USDT$|USDC$/, "");
+  const mid = (bin.from + bin.to) / 2;
+  const walls = hover.frame.walls.filter((w) => w.from === bin.from);
+  const sides = [
+    { side: "bid" as const, label: "Покупки", usdt: bin.bidUsdt, color: "text-[#26a69a]" },
+    { side: "ask" as const, label: "Продажи", usdt: bin.askUsdt, color: "text-[#ef5350]" },
+  ].filter((s) => s.usdt > 0);
+  return (
+    <div
+      className="pointer-events-none absolute z-20 rounded border border-border bg-background/95 px-2 py-1 text-[11px] leading-4 shadow"
+      style={{ right: `calc(100% - ${hover.x - 8}px)`, top: Math.max(0, hover.y - 12) }}
+      data-testid="book-tooltip"
+    >
+      <div className="text-muted-foreground">{bin.from} – {bin.to}</div>
+      {sides.map((s) => {
+        const wall = walls.find((w) => w.side === s.side);
+        return (
+          <div key={s.side}>
+            <span className={s.color}>{s.label}</span> {formatUsdt(s.usdt)} USDT · {coins(s.usdt, mid)} {base}
+            {wall && (
+              <div data-testid="book-tooltip-wall">
+                {wall.confirmed ? "Плотность" : "Плотность (новая)"}, живёт {Math.round(wall.ageSec)} с · {wall.distPct.toFixed(2)}%
+                {wall.distAtr !== null && ` · ${wall.distAtr.toFixed(1)} ATR`}
+                {wall.absorbSec !== null && ` · поглощение ${formatAbsorb(wall.absorbSec)}`}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

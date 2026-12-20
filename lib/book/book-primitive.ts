@@ -1,12 +1,13 @@
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
-import { barFraction, type BookScale } from "./bins";
+import { barFraction, formatUsdt, type BookScale } from "./bins";
 import type { BookStatus } from "./book-engine";
 import type { BookExchange, BookFrame } from "./order-book";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 const STRIP = DEFAULTS.book.strip;
+const WALL = DEFAULTS.book.wall;
 
 const EXCHANGE_NAME: Record<BookExchange, string> = { bybit: "Bybit", binance: "Binance" };
 
@@ -104,6 +105,9 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
         return;
       }
       ctx.globalAlpha = STRIP.alpha;
+      const walls = new Map(frame.walls.map((w) => [`${w.side}:${w.from}`, w]));
+      // sum labels of the Walls (PRD §6: `850K`, `1.2M`), drawn after the bars, at most one per 11 px of height
+      const labels: { y: number; text: string; color: string; x: number; usdt: number }[] = [];
       for (const bin of frame.bins) {
         const yTop = this.y(bin.to);
         const yBottom = this.y(bin.from);
@@ -115,11 +119,11 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
         if (top > mediaSize.height || top + height < 0) continue;
         // the larger side first, so a bin around the price that holds both shows both; the RPI layer (Binance, PRD §2)
         // extends its side's bar in its own colour
-        const sides: [number, number, string][] = [
-          [bin.bidUsdt, bin.rpiBidUsdt ?? 0, STRIP.colors.bid], [bin.askUsdt, bin.rpiAskUsdt ?? 0, STRIP.colors.ask],
+        const sides: [number, number, string, "bid" | "ask"][] = [
+          [bin.bidUsdt, bin.rpiBidUsdt ?? 0, STRIP.colors.bid, "bid"], [bin.askUsdt, bin.rpiAskUsdt ?? 0, STRIP.colors.ask, "ask"],
         ];
         sides.sort((a, b) => b[0] + b[1] - (a[0] + a[1]));
-        for (const [usdt, rpi, color] of sides) {
+        for (const [usdt, rpi, color, side] of sides) {
           if (rpi > 0) {
             ctx.fillStyle = STRIP.colors.rpi;
             const wr = barFraction(usdt + rpi, frame.maxUsdt, this.scale) * width;
@@ -127,9 +131,68 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           }
           const w = barFraction(usdt, frame.maxUsdt, this.scale) * width;
           if (w <= 0) continue;
-          ctx.fillStyle = color;
-          ctx.fillRect(right - w, top, w, height);
+          const wall = bin.isWall ? walls.get(`${side}:${bin.from}`) : undefined;
+          if (!wall) {
+            ctx.fillStyle = color;
+            ctx.fillRect(right - w, top, w, height);
+            continue;
+          }
+          // a Wall is bright; until it has held 30 s («новая») it is outlined dashed instead
+          const wallColor = side === "bid" ? WALL.colors.bid : WALL.colors.ask;
+          if (wall.confirmed) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = wallColor;
+            ctx.fillRect(right - w, top, w, height);
+          } else {
+            ctx.fillStyle = color;
+            ctx.fillRect(right - w, top, w, height);
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = wallColor;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 2]);
+            ctx.strokeRect(right - w + 0.5, top - 0.5, w - 1, height + 1);
+            ctx.setLineDash([]);
+          }
+          ctx.globalAlpha = STRIP.alpha;
+          if (w >= WALL.labelMinPx) {
+            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая` });
+          }
         }
+      }
+      ctx.globalAlpha = 1;
+      ctx.font = "bold 10px sans-serif";
+      ctx.textBaseline = "middle";
+      const placed: number[] = [];
+      // the largest first, so a crowded zoom keeps the biggest Walls' labels
+      labels.sort((a, b) => b.usdt - a.usdt);
+      for (const label of labels) {
+        if (placed.some((y) => Math.abs(y - label.y) < 11)) continue;
+        placed.push(label.y);
+        // left of the bar when there is room, else inside it at the strip's left edge
+        const textW = ctx.measureText(label.text).width;
+        const fits = label.x - left >= textW + 4;
+        ctx.textAlign = fits ? "right" : "left";
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        const x = fits ? label.x - 3 : left + 2;
+        ctx.fillRect(fits ? x - textW - 1 : x - 1, label.y - 6, textW + 2, 12);
+        ctx.fillStyle = label.color;
+        ctx.fillText(label.text, x, label.y);
+      }
+      // «снята»: a Wall pulled while the price was away from it (PRD §6, possible spoofing)
+      ctx.font = "10px sans-serif";
+      ctx.textAlign = "left";
+      for (const p of frame.pulled) {
+        const y = this.y(p.price);
+        if (y === null || y < 0 || y > mediaSize.height) continue;
+        ctx.strokeStyle = WALL.colors.pulled;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(left, Math.round(y) + 0.5);
+        ctx.lineTo(right, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = WALL.colors.pulled;
+        ctx.fillText(`снята ${formatUsdt(p.usdt)}`, left + 2, y - 7);
       }
       // past each snapshot's farthest levels that book is unknown: the emptiness there is not «no orders». With two
       // books each bound is labelled with its exchange

@@ -118,8 +118,22 @@ export const DEFAULTS = {
       medianMult: 5,
       medianBandPct: 1,
       minUsdt: 25_000,
+      // a Wall missing from a frame keeps its age if it is back within this (the 100 ms book flickers at the thresholds)
+      graceSec: 2,
+      // «снята» (PRD §6): a confirmed Wall gone while mid was more than pulledFarPct away, with less than pulledFrac of
+      // its USDT left in its range, is labelled for pulledShowSec
+      pulledFarPct: 0.1,
+      pulledFrac: 0.5,
+      pulledShowSec: 5,
+      // sum labels only on Walls whose bar is at least this long (bins are ≈ 4 px high by design, PRD §6)
+      labelMinPx: 10,
+      colors: { bid: "#00e5b0", ask: "#ff3d5a", pulled: "#ffb74d" },
+      // ATR(n) of the chart timeframe for the distance of a Wall; average 1m turnover over this many minutes for the absorb time
+      atrPeriod: 14,
+      turnoverMin: 60,
     },
-    imbalance: { bandPct: 0.5 },
+    // «Дисбаланс стакана» (PRD §6) in the top bar, bands ±x% of mid
+    imbalance: { bandsPct: [0.5, 1] as readonly number[] },
     minNonzeroBins: 20,
     // `sum` when the symbol is on both exchanges, otherwise the one it is on
     source: "sum" as BookSource,

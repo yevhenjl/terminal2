@@ -49,10 +49,11 @@ test("the strip shows the replayed Bybit book in bins of the visible range, bids
   const shown = await bins(page);
   // whole bins of Δ: every edge is a multiple of the step
   for (const [from] of shown) expect(Math.abs(from / step - Math.round(from / step))).toBeLessThan(1e-6);
-  // bids sit at or below the asks
+  // bids sit below the asks; in «Сумма» the two exchanges' quotes differ by a few dollars (the recording has Bybit's
+  // ask under Binance's bid at moments), so the summed book may cross by one bin
   const topBid = Math.max(...shown.filter(([, bid]) => bid > 0).map(([from]) => from));
   const lowAsk = Math.min(...shown.filter(([, , ask]) => ask > 0).map(([from]) => from));
-  expect(topBid).toBeLessThanOrEqual(lowAsk);
+  expect(topBid).toBeLessThanOrEqual(lowAsk + step + 1e-9);
   // the replay keeps moving the book: a later frame differs
   const first = await chart(page).getAttribute("data-book-bins");
   await expect.poll(() => chart(page).getAttribute("data-book-bins"), { timeout: 20_000 }).not.toBe(first);
@@ -218,4 +219,51 @@ test("the chart keeps ≥ 50 FPS with the strip on while it is zoomed and scroll
   test.info().annotations.push({ type: "fps", description: measured.toFixed(1) });
   console.log(`book strip FPS: ${measured.toFixed(1)}`);
   expect(measured).toBeGreaterThanOrEqual(50);
+});
+
+test("Walls are found on the replayed books, the top bar shows the imbalance, and a bar has a tooltip", async ({ page }) => {
+  await mockSettings(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
+  await bringBookIntoView(page);
+  // PRD §6: the real BTC book has Walls within ±3% of mid, whatever the zoom; each is «новая» until it has held 30 s
+  await expect.poll(async () => (await chart(page).getAttribute("data-book-walls")) ?? "", { timeout: 20_000 }).not.toBe("");
+  const walls = ((await chart(page).getAttribute("data-book-walls")) ?? "").split(" ").map((w) => w.split(":"));
+  for (const [side, from, usdt, state] of walls) {
+    expect(["bid", "ask"]).toContain(side);
+    expect(Math.abs(Number(from) / bookMid - 1)).toBeLessThanOrEqual(0.031);
+    expect(Number(usdt)).toBeGreaterThanOrEqual(25_000);
+    expect(["on", "new"]).toContain(state);
+  }
+  // «Дисбаланс» ±0.5% and ±1% in the top bar, each within −1…+1
+  await expect(page.getByTestId("book-imbalance")).toBeVisible();
+  for (const pct of ["0.5", "1"]) {
+    const value = Number(await page.getByTestId(`book-imbalance-${pct}`).getAttribute("data-value"));
+    expect(value).toBeGreaterThanOrEqual(-1);
+    expect(value).toBeLessThanOrEqual(1);
+  }
+  // hovering the strip over a bar shows its range and size
+  const box = (await chart(page).boundingBox())!;
+  const scaleWidth = 70;
+  const x = box.x + box.width - scaleWidth - 6;
+  let shown = false;
+  let wallLine = "";
+  // walk down the strip: every bar has a tooltip; a Wall's says how long it has stood, how far it is and its absorb time
+  for (let y = box.y + 60; y < box.y + box.height * 0.55 && !wallLine; y += 2) {
+    await page.mouse.move(x, y);
+    if (!(await page.getByTestId("book-tooltip").isVisible())) continue;
+    if (!shown) {
+      shown = true;
+      await expect(page.getByTestId("book-tooltip")).toContainText("USDT");
+      await expect(page.getByTestId("book-tooltip")).toContainText("BTC");
+    }
+    const wall = page.getByTestId("book-tooltip-wall");
+    if (await wall.count()) wallLine = (await wall.first().textContent()) ?? "";
+  }
+  expect(shown).toBe(true);
+  expect(wallLine).toMatch(/Плотность.*живёт \d+ с · \d+\.\d\d%.* ATR · поглощение ≈/);
+  // B hides the strip and the readout with it
+  await page.mouse.move(box.x + 50, box.y + 50);
+  await page.keyboard.press("b");
+  await expect(page.getByTestId("book-imbalance")).toHaveCount(0);
 });
