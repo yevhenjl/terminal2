@@ -116,6 +116,28 @@ describe("walkZone (reference scenario, ATR 10, zone 100–105)", () => {
     expect([z.reactions, z.tests, z.recentReaction, z.role, z.brokenT, z.roleChanged]).toEqual([1, 0, false, "R", null, false]);
   });
 
+  it("a retest right after the break is a new touch in the new role", () => {
+    // 10 breaks above 105 and its range reaches the band; 11 dips back into it and the price rallies ≥ 1·ATR above
+    const retest: [number, number, number, number?][] = [...rows.slice(0, 11), [107, 103, 106], [117, 106, 116]];
+    const z = walkZone(seed(100, 105, pivot(0)), series(retest), 10)!;
+    expect([z.role, z.reactions, z.tests, z.roleChanged, z.recentReaction]).toEqual(["S", 2, 2, true, true]);
+  });
+
+  it("a candle that both reaches 1·ATR away and closes beyond the far edge is a break, not a reaction", () => {
+    const z = walkZone(seed(100, 105, pivot(0, "high")), series([[106, 89, 107, 101]]), 10)!;
+    expect([z.reactions, z.tests, z.role]).toEqual([0, 1, "S"]);
+  });
+
+  it("mirrors for a support: a close below flips it to resistance; a close back above flips it back", () => {
+    const s0 = seed(100, 105, pivot(0, "low"));
+    // pivot low touches, rallies to 116 (reaction); closes below 100 (break → R); a retest from below drops to 88 (reaction as R)
+    const down: [number, number, number, number?][] = [[106, 100, 104, 104], [116, 106, 115], [112, 98, 99], [103, 97, 98], [97, 88, 90]];
+    const z = walkZone(s0, series(down), 10)!;
+    expect([z.role, z.reactions, z.roleChanged, z.brokenT]).toEqual(["R", 2, true, T0 + 2 * DAY]);
+    const back = walkZone(s0, series([...down, [107, 92, 106]]), 10)!;
+    expect([back.role, back.brokenT]).toEqual(["S", T0 + 5 * DAY]);
+  });
+
   it("an unbroken zone never expires", () => {
     const far: [number, number, number][] = Array.from({ length: 60 }, () => [60, 50, 55]);
     expect(walkZone(seed(100, 105, pivot(0)), series([[105, 95, 96, 101], ...far]), 10)?.role).toBe("R");
@@ -194,8 +216,14 @@ describe("zoneBreakoutAdjustment", () => {
   it("−5 when a strong zone stands right behind the level or is not cleared yet", () => {
     expect(zoneBreakoutAdjustment({ zones: [zone(101.5, 103, 6)], side: "long", level: 100, price: 100.3, atr15 })).toBe(-5);
     expect(zoneBreakoutAdjustment({ zones: [zone(99.5, 103, 7)], side: "long", level: 100, price: 100.3, atr15 })).toBe(-5);
-    // a weak zone in the way, a strong zone farther than 1·ATR15, a support above: nothing
-    expect(zoneBreakoutAdjustment({ zones: [zone(101.5, 103, 5), zone(102.5, 104, 9), zone(101, 102, 9, "S")], side: "long", level: 100, price: 100.3, atr15 })).toBe(0);
+    // a weak zone in the way, a strong zone farther than 1·ATR15: nothing
+    expect(zoneBreakoutAdjustment({ zones: [zone(101.5, 103, 5), zone(102.5, 104, 9)], side: "long", level: 100, price: 100.3, atr15 })).toBe(0);
+    // a support the price fell through today (its role flips only on the daily close) caps a long all the same
+    expect(zoneBreakoutAdjustment({ zones: [zone(101, 102, 9, "S")], side: "long", level: 100, price: 100.3, atr15 })).toBe(-5);
+  });
+
+  it("a zone below S 3 (not drawn either) gives no bonus", () => {
+    expect(zoneBreakoutAdjustment({ zones: [zone(99.5, 101, 2)], side: "long", level: 100, price: 101.5, atr15 })).toBe(0);
   });
 
   it("both apply together, and a zone already behind the level counts for nothing", () => {
@@ -206,6 +234,39 @@ describe("zoneBreakoutAdjustment", () => {
   it("mirrors for a short: supports below the level", () => {
     expect(zoneBreakoutAdjustment({ zones: [zone(99, 100.5, 4, "S")], side: "short", level: 100, price: 98.5, atr15 })).toBe(5);
     expect(zoneBreakoutAdjustment({ zones: [zone(97, 98.5, 6, "S")], side: "short", level: 100, price: 99.7, atr15 })).toBe(-5);
+  });
+});
+
+describe("buildZones, hand-computed", () => {
+  // k = 3 (1d), 24 candles, every true range 10 (ATR exactly 10). Flat days o = c = 98, 93–103.
+  // Pivot high 5 (body top 104, High 106 → 2 wide, widened to 3 around 105: 103.5–106.5), down through 6 to 7.
+  // Pivot low 7 (Low 91, body bottom 96: 91–96). Pivot high 14 (104.5 / 106.5 → 104–107), down through 15.
+  // The two highs overlap: one zone 103.5–107 (3.5 ≤ 1·ATR wide).
+  const flat: [number, number, number, number] = [103, 93, 98, 98];
+  const rows: [number, number, number, number][] = Array.from({ length: 24 }, () => flat);
+  rows[5] = [106, 96, 104, 98];
+  rows[6] = [104, 94, 96, 104];
+  rows[7] = [101, 91, 98, 96];
+  rows[14] = [106.5, 96.5, 104.5, 98];
+  rows[15] = [105, 95, 97, 104.5];
+  const candles = series(rows);
+  const model = buildZones(candles, "1d")!;
+
+  it("finds the pivots, merges the two highs and keeps the low apart", () => {
+    expect(model.atr).toBe(10);
+    expect(findPivots(candles, 3).map((p) => `${p.index}${p.kind[0]}`)).toEqual(["5h", "7l", "14h"]);
+    const bands = model.zones.map((z) => [z.lo, z.hi, z.role, z.pivotTs.map((t) => (t - T0) / DAY).join(",")]);
+    expect(bands).toEqual([[91, 96, "S", "7"], [103.5, 107, "R", "5,14"]]);
+  });
+
+  it("counts reactions and tests per zone, scores them and shows only S ≥ 3", () => {
+    const [support, resistance] = model.zones;
+    // resistance: touch 5–6 → low 91 at 7 is ≤ 93.5 (reaction); touch 14–15 → low 93 at 16 (reaction, 9 candles ago)
+    expect(resistance).toMatchObject({ reactions: 2, tests: 0, roleChanged: false, recentReaction: true, brokenT: null });
+    // support: touch 7–13 and 15–23, never a high ≥ 106 within 5 candles: two tests
+    expect(support).toMatchObject({ reactions: 0, tests: 2, roleChanged: false, recentReaction: false, brokenT: null });
+    expect([zoneStrength(support, 0), zoneStrength(resistance, 0)]).toEqual([0, 5]);
+    expect(selectZones(model, 98)).toEqual([{ lo: 103.5, hi: 107, role: "R", strength: 5, broken: false }]);
   });
 });
 

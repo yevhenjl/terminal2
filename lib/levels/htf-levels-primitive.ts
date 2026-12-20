@@ -56,7 +56,11 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
   private axisViews: readonly ISeriesPrimitiveAxisView[] = [];
 
   constructor() {
-    this.views = [{ renderer: () => (this.frame ? { draw: (target) => this.draw(target) } : null) }];
+    // the zone fills go under the candles, the edges, lines and labels over them
+    this.views = [
+      { zOrder: () => "bottom", renderer: () => (this.frame?.zones?.length ? { draw: (target) => this.drawFills(target) } : null) },
+      { renderer: () => (this.frame ? { draw: (target) => this.draw(target) } : null) },
+    ];
   }
 
   attached(params: SeriesAttachedParameter<Time>): void {
@@ -77,10 +81,9 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
       })
       && sameZones(frame.zones ?? [], this.frame.zones ?? []));
     this.frame = frame;
-    if (same) return;
-    // a new array tells lightweight-charts the axis labels changed
+    // a new array tells lightweight-charts the axis labels changed (rebuilt even when equal: they read this frame)
     this.axisViews = this.makeAxisViews();
-    this.params?.requestUpdate();
+    if (!same) this.params?.requestUpdate();
   }
 
   priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
@@ -116,6 +119,21 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
 
   updateAllViews(): void {}
 
+  private drawFills(target: Target): void {
+    const zones = this.frame?.zones;
+    const series = this.params?.series;
+    if (!zones || !series) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      for (const z of zones) {
+        const top = series.priceToCoordinate(z.hi);
+        const bottom = series.priceToCoordinate(z.lo);
+        if (top === null || bottom === null) continue;
+        ctx.fillStyle = rgba(zoneColor(z), zoneAlpha(z.strength));
+        ctx.fillRect(0, Math.min(top, bottom), mediaSize.width, Math.max(1, Math.abs(bottom - top)));
+      }
+    });
+  }
+
   private draw(target: Target): void {
     const frame = this.frame;
     const series = this.params?.series;
@@ -129,8 +147,6 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
         const y0 = Math.min(top, bottom);
         const h = Math.max(1, Math.abs(bottom - top));
         if (y0 > mediaSize.height || y0 + h < 0) continue;
-        ctx.fillStyle = rgba(zoneColor(z), zoneAlpha(z.strength));
-        ctx.fillRect(0, y0, right, h);
         // thin edges so a pale zone still reads as a band; a broken zone (role flipped) has dashed edges
         ctx.save();
         ctx.strokeStyle = rgba(zoneColor(z), Math.min(1, zoneAlpha(z.strength) * 2));

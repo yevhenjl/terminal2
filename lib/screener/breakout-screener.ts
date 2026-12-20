@@ -92,6 +92,8 @@ export class BreakoutScreener {
   private unsubscribers: (() => void)[] = [];
   private readonly log: Logger;
   private started = false;
+  /** Exchange time of the latest tick: background loads stamp their results and retries with it. */
+  private nowMs = 0;
 
   constructor(private readonly opts: BreakoutScreenerOptions) {
     this.log = opts.log ?? consoleLogger;
@@ -184,6 +186,7 @@ export class BreakoutScreener {
 
   /** One second: the state machine for every warm Universe symbol; rows of symbols that left end. */
   tick(nowMs: number, priceOf: (symbol: string) => number | null): BreakoutEvent[] {
+    this.nowMs = nowMs;
     const events: BreakoutEvent[] = [];
     const withRows = new Set(this.tracker.symbols());
     for (const symbol of this.universe) {
@@ -242,21 +245,24 @@ export class BreakoutScreener {
   private queueZones(symbol: string, nowMs: number): void {
     const d = this.data.get(symbol);
     if (!d || !this.isWarm(symbol) || this.warmupQueue.has(zonesKey(symbol)) || this.warmupQueue.has(symbol)) return;
-    const periodT = periodStart(ZONES.htf, nowMs - ZONES.reloadDelaySec * 1000);
-    if ((d.zones && d.zones.periodT >= periodT) || nowMs < d.zonesRetryAt) return;
+    const periodOf = (t: number) => periodStart(ZONES.htf, t - ZONES.reloadDelaySec * 1000);
+    if ((d.zones && d.zones.periodT >= periodOf(nowMs)) || nowMs < d.zonesRetryAt) return;
     const limit = DEFAULTS.levels.historyBars[ZONES.htf];
     this.warmupQueue.add([{
       symbol: zonesKey(symbol),
       weight: klinesWeight(limit),
+      low: true,
       // never fails in the queue's eyes: its retry would race this check every second; a failure waits retrySec here
       run: async () => {
+        // stamped when the request goes out: the queue may have held the job for minutes, across a period boundary
+        const at = Math.max(nowMs, this.nowMs);
         try {
           const candles = await this.opts.loadKlines(symbol, ZONES.htf, limit);
           const target = this.data.get(symbol);
-          if (target) target.zones = { periodT, list: scoredZones(candles, ZONES.htf, nowMs) };
+          if (target) target.zones = { periodT: periodOf(at), list: scoredZones(candles, ZONES.htf, at) };
         } catch (error) {
           const target = this.data.get(symbol);
-          if (target) target.zonesRetryAt = nowMs + ZONES.retrySec * 1000;
+          if (target) target.zonesRetryAt = Math.max(nowMs, this.nowMs) + ZONES.retrySec * 1000;
           this.log.info("breakout: HTF zones not loaded, the Breakout Strength goes without them", { symbol, error: String(error) });
         }
         return true;

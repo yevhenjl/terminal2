@@ -162,19 +162,20 @@ export function walkZone(seed: ZoneSeed, candles: readonly Candle[], atr: number
   for (let j = start; j <= last; j++) {
     const c = candles[j];
     const touch = c.l <= hi && c.h >= lo;
-    if (touch && !touching) {
+    // a break ends the touch: a retest right after it is a new touch in the new role
+    if (touch && (!touching || roles[j] !== roles[j - 1])) {
       const r = roles[j];
       let reacted = false;
       let resolved = false;
       for (let m = j; m <= Math.min(last, j + within); m++) {
         const k = candles[m];
-        if (r === "R" ? k.l <= lo - away : k.h >= hi + away) {
-          reacted = true;
-          break;
-        }
-        // a break before any reaction ends the touch as a test
+        // a break before any reaction ends the touch as a test (in a candle that does both, its close wins)
         if (r === "R" ? k.c > hi : k.c < lo) {
           resolved = true;
+          break;
+        }
+        if (r === "R" ? k.l <= lo - away : k.h >= hi + away) {
+          reacted = true;
           break;
         }
       }
@@ -308,11 +309,13 @@ const TF_AXIS: Record<HtfTF, string> = { "4h": "4Ч", "1d": "1Д", "1w": "1Н" }
 export const zoneLabel = (htf: HtfTF, zone: Pick<ShownZone, "role" | "strength">): string => `${TF_AXIS[htf]} ${zone.role} S${zone.strength}`;
 
 /**
- * Breakout Strength adjustment from the HTF Zones (PRD §5 «Связь с подсказками и сигналами»), in points:
- * +5 when a zone that stands against the break (a resistance for a long, a support for a short) coincides with the
- * breakout level (within 0.5·ATR15 of it) and the price is already past its far edge, i.e. it breaks together with
- * the level; −5 when a strong zone (S ≥ 6) against the break is still ahead: it coincides with the level and the price
- * has not cleared it yet, or its near edge is within 1·ATR15 beyond the level. Both can apply (0 then).
+ * Breakout Strength adjustment from the HTF Zones (PRD §5 «Связь с подсказками и сигналами»), in points. A zone
+ * stands against the break when its far edge is beyond the level in the direction of the break, whatever its role:
+ * the role changes only on an HTF close, and a zone the price fell through today already caps a long. +5 when such a
+ * zone with S ≥ 3 (a weaker one is not drawn either) coincides with the breakout level (within 0.5·ATR15 of it) and the
+ * price is already past its far edge, i.e. it breaks together with the level; −5 when a strong one (S ≥ 6) is still
+ * ahead: it coincides with the level and the price has not cleared it yet, or its near edge is within 1·ATR15 beyond
+ * the level. Both can apply (0 then).
  */
 export function zoneBreakoutAdjustment(input: {
   zones: readonly ScoredZone[];
@@ -324,11 +327,9 @@ export function zoneBreakoutAdjustment(input: {
   const B = CFG.breakout;
   const { side, level, price, atr15 } = input;
   const s = side === "long" ? 1 : -1;
-  const against: ZoneRole = side === "long" ? "R" : "S";
   let bonus = false;
   let obstacle = false;
   for (const z of input.zones) {
-    if (z.role !== against) continue;
     // near and far edges as seen from the level in the direction of the break
     const near = side === "long" ? z.lo : z.hi;
     const far = side === "long" ? z.hi : z.lo;
@@ -336,7 +337,9 @@ export function zoneBreakoutAdjustment(input: {
     const gap = Math.max(0, s * (near - level));
     const coincides = gap <= B.coincideAtr15 * atr15;
     const cleared = s * (price - far) > 0;
-    if (coincides && cleared) bonus = true;
+    if (coincides && cleared) {
+      if (z.strength >= CFG.minZoneStrength) bonus = true;
+    }
     else if (z.strength >= B.strongZone && (coincides || gap <= B.obstacleAtr15 * atr15)) obstacle = true;
   }
   return (bonus ? B.points : 0) - (obstacle ? B.points : 0);

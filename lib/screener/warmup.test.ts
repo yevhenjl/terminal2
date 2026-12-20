@@ -85,3 +85,24 @@ test("adding nothing new logs nothing (the Universe refresh calls add every minu
   await vi.advanceTimersByTimeAsync(120_000);
   expect(logs.filter((l) => l.message === "warm-up: done")).toHaveLength(1);
 });
+
+test("a normal job added later goes before the waiting low jobs (a gap repair never waits behind the daily zone loads)", async () => {
+  const started: string[] = [];
+  const queue = new WarmupQueue({ weightLimit: () => 2400, usedWeight1m: () => 0, log });
+  const job = (symbol: string, low = false): WarmupJob => ({
+    symbol, weight: 300, low,
+    run: async () => {
+      started.push(symbol);
+      return true;
+    },
+  });
+  queue.add([job("A"), job("B@1d", true), job("C@1d", true), job("D@1d", true), job("E@1d", true)]);
+  queue.add([job("F")]);
+  queue.add([job("G@1d", true)]);
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  // the first add already started what the concurrency allows; F jumps every low job still waiting
+  const low = started.filter((s) => s.includes("@"));
+  expect(low).toEqual(["B@1d", "C@1d", "D@1d", "E@1d", "G@1d"]);
+  expect(started.indexOf("F")).toBeLessThan(started.indexOf("D@1d"));
+  expect(started.indexOf("F")).toBeLessThanOrEqual(DEFAULTS.warmup.concurrency);
+});

@@ -18,7 +18,7 @@ export interface HtfLevelsModel {
   htf: HtfTF;
   levels: PeriodLevels;
   lines: PeriodLevel[];
-  /** Layer 2: the HTF Zones to draw (up to 3 a side near the price, S ≥ 3); empty while the price is unknown. */
+  /** Layer 2: the HTF Zones to draw (up to 3 a side near the price, S ≥ 3). */
   zones: ShownZone[];
 }
 
@@ -60,8 +60,6 @@ export interface HtfLevelsFeedOptions {
   now: () => number;
   /** tickSize of the symbol, or null while unknown (the POC is then shown unrounded). */
   tickSize: () => string | null;
-  /** The last price, for picking the zones near it; null while unknown. */
-  price?: () => number | null;
   /** The chart's Fib 1.414–1.618 zone while the grid is shown (a confluence for the Zone Strength), else null. */
   fibZone?: () => readonly [number, number] | null;
   /** Called with the levels whenever they may have changed; null while they are unknown. */
@@ -151,8 +149,9 @@ export class HtfLevelsFeed {
   /** Layer 2 (PRD §5 «Слой 2»): zones from the closed HTF candles, scored with the period levels, naked POC and Fib zone. */
   private shownZones(lines: readonly PeriodLevel[]): ShownZone[] {
     const candles = this.candles;
-    const price = this.opts.price?.() ?? null;
-    if (!candles || candles.length === 0 || price === null) return [];
+    // the live HTF candle's close is the last price of this very symbol (the ticker may still be the previous one's)
+    const price = candles?.at(-1)?.c ?? null;
+    if (!candles || price === null) return [];
     const closed = candles.at(-1)!.closed ? candles : candles.slice(0, -1);
     const key = `${closed.length}|${closed.at(-1)?.t}|${closed.at(-1)?.c}`;
     if (this.zones?.key !== key) this.zones = { key, model: buildZones(closed, this.opts.htf, DEFAULTS.levels.atrPeriod) };

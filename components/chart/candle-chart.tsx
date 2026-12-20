@@ -878,7 +878,6 @@ export function CandleChart({
       fetchKlines: (tf, limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
       now: () => Date.now() + clockOffsetRef.current,
       tickSize: () => (tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null),
-      price: () => ticker.snapshot().lastPrice ?? formingRef.current?.c ?? null,
       fibZone: () => fibZoneRef.current,
       onChange: (model) => {
         primitive.setFrame(model && { htf: model.htf, lines: model.lines, zones: model.zones });
@@ -896,7 +895,7 @@ export function CandleChart({
       controller.abort();
       feed.stop();
     };
-  }, [symbol, htfLevels, htfCache, ticker]);
+  }, [symbol, htfLevels, htfCache]);
 
   // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
   useEffect(() => {
