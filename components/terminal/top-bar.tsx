@@ -1,4 +1,5 @@
 import { BookImbalance } from "@/components/terminal/book-imbalance";
+import { ContextStrip } from "@/components/terminal/context-strip";
 import { HeaderMarket } from "@/components/terminal/header-market";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
 import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
@@ -50,13 +51,15 @@ export interface TopBarProps {
   /** Higher-timeframe period levels (PRD §5): the switch «Уровни: 4ч · 1д · 1н · Выкл», `L` cycles it. */
   htfLevels?: Settings["htfLevels"];
   onHtfLevelsChange?: (value: Settings["htfLevels"]) => void;
+  /** «Полоса контекста» BTC / ETH (PRD §4); a click opens the symbol. No strip when absent. */
+  onOpenContext?: (symbol: string) => void;
 }
 
 const HTF_OPTIONS: { value: Settings["htfLevels"]; label: string }[] = [
   { value: "4h", label: "4ч" }, { value: "1d", label: "1д" }, { value: "1w", label: "1н" }, { value: "off", label: "Выкл" },
 ];
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -129,13 +132,14 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         </div>
       )}
       {bookOn && <BookImbalance symbol={symbol} />}
+      {onOpenContext && <div className="ml-auto"><ContextStrip onOpen={onOpenContext} /></div>}
       {clockWarningMs !== null && (
-        <span className="ml-auto text-xs text-yellow-500" data-testid="clock-warning">
+        <span className={`${onOpenContext ? "" : "ml-auto "}text-xs text-yellow-500`} data-testid="clock-warning">
           Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с
         </span>
       )}
       <span
-        className={`${clockWarningMs === null ? "ml-auto " : ""}flex items-center gap-2 text-xs text-muted-foreground`}
+        className={`${clockWarningMs === null && !onOpenContext ? "ml-auto " : ""}flex items-center gap-2 text-xs text-muted-foreground`}
         data-testid="connection"
         title={latency ? `Задержка цены: p50 ${latency.p50} мс, p95 ${latency.p95} мс (${latency.count} сделок)` : undefined}
         data-latency-p50={latency?.p50} data-latency-p95={latency?.p95}

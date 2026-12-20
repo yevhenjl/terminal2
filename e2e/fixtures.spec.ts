@@ -59,3 +59,47 @@ test("the app runs from fixtures without any external request", async ({ page, b
 test("the replay endpoint needs a stream name", async ({ request }) => {
   expect((await request.get("/api/fixtures/stream")).status()).toBe(400);
 });
+
+test("the BTC context strip follows the recorded whole-market feed once a second", async ({ page }) => {
+  await page.goto("/");
+  const price = page.getByTestId("context-BTCUSDT").getByTestId("context-price");
+  await expect(price).toHaveText(/^\d+(\.\d+)?$/);
+  // every change of the shown price over 6 s, with the time it came
+  const changes = await price.evaluate((el) => new Promise<number[]>((resolve) => {
+    const at: number[] = [];
+    new MutationObserver(() => at.push(performance.now())).observe(el, { childList: true, characterData: true, subtree: true });
+    setTimeout(() => resolve(at), 6_000);
+  }));
+  expect(changes.length).toBeGreaterThanOrEqual(3);
+  // the server publishes once a second: no two updates come much closer than that
+  const gaps = changes.slice(1).map((t, i) => t - changes[i]);
+  expect(Math.min(...gaps)).toBeGreaterThan(700);
+});
+
+test("the tape threshold follows the recorded turnover, and the tape holds every recorded print above it", async ({ page }) => {
+  // 0.1 × the average 1m turnover of the last 12 closed 5m candles of the recorded history (PRD §8)
+  const klines = recording.rest.find((r) => r.path === "/fapi/v1/klines" && r.params.interval === "5m")!.body as string[][];
+  const qvPerMin = klines.slice(-13, -1).reduce((s, k) => s + Number(k[7]), 0) / 60;
+  const threshold = Math.max(10_000, 0.1 * qvPerMin);
+  // the largest merged run of the recording, by the same rule
+  let largest = 0;
+  let run: { side: boolean; t: number; usdt: number } | null = null;
+  for (const e of recording.ws) {
+    if (e.stream !== "btcusdt@aggTrade") continue;
+    const d = e.data as { p: string; q: string; T: number; m: boolean };
+    const usdt = Number(d.p) * Number(d.q);
+    if (run && run.side === d.m && d.T >= run.t && d.T - run.t <= 100) run.usdt += usdt;
+    else run = { side: d.m, t: d.T, usdt };
+    largest = Math.max(largest, run.usdt);
+  }
+
+  await page.goto("/");
+  await expect(page.getByTestId("candle-chart")).toHaveAttribute("data-source", "network");
+  const shown = page.getByTestId("trade-tape-threshold");
+  await expect.poll(async () => Number(await shown.getAttribute("data-threshold"))).toBeGreaterThan(10_000);
+  expect(Math.abs(Number(await shown.getAttribute("data-threshold")) / threshold - 1)).toBeLessThan(0.02);
+  // BTC's hour is heavy: no print of the recording reaches its threshold, so the tape stays empty
+  expect(largest).toBeLessThan(threshold);
+  await page.waitForTimeout(3_000);
+  await expect(page.getByTestId("tape-row")).toHaveCount(0);
+});

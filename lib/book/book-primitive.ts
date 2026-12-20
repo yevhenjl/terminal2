@@ -11,6 +11,14 @@ const WALL = DEFAULTS.book.wall;
 
 const EXCHANGE_NAME: Record<BookExchange, string> = { bybit: "Bybit", binance: "Binance" };
 
+/** USDT the aggressors filled over the last minute at `[from, to)`: sells for a bid Wall, buys for an ask Wall. */
+export type WallFilled = (side: "bid" | "ask", from: number, to: number) => number;
+
+/** Suffix of a Wall label: `· исп. 120K` when its last minute ate into it (PRD §8), nothing below 1 USDT. */
+export function fillText(usdt: number): string {
+  return usdt >= 1 ? ` · исп. ${formatUsdt(usdt)}` : "";
+}
+
 /** What the strip says about one book that is not live, or null while it is. `exchange` null: the source as a whole. */
 export function statusText(status: BookStatus, exchange: BookExchange | null = null): string | null {
   const name = exchange ? `Стакан ${EXCHANGE_NAME[exchange]}` : "Стакан";
@@ -36,6 +44,9 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   private status: BookStatus = "idle";
   private shown = true;
   private scale: BookScale = STRIP.scale;
+  private filled: WallFilled | null = null;
+  /** Fills of the Walls of the shown frame: computed once per frame, not on every redraw (crosshair moves redraw). */
+  private fillCache: { frame: BookFrame; fills: Map<string, number> } | null = null;
   private readonly views: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -68,6 +79,13 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
     this.params?.requestUpdate();
   }
 
+  /** What the aggressors filled at a Wall over the last minute (PRD §8), shown after its sum; null: not shown. */
+  setFilled(filled: WallFilled | null): void {
+    this.filled = filled;
+    this.fillCache = null;
+    this.params?.requestUpdate();
+  }
+
   setScale(scale: BookScale): void {
     if (scale === this.scale) return;
     this.scale = scale;
@@ -79,6 +97,18 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   }
 
   updateAllViews(): void {}
+
+  private wallFill(frame: BookFrame, side: "bid" | "ask", from: number, to: number): number {
+    if (!this.filled) return 0;
+    if (this.fillCache?.frame !== frame) this.fillCache = { frame, fills: new Map() };
+    const key = `${side}:${from}`;
+    let usdt = this.fillCache.fills.get(key);
+    if (usdt === undefined) {
+      usdt = this.filled(side, from, to);
+      this.fillCache.fills.set(key, usdt);
+    }
+    return usdt;
+  }
 
   private y(price: number): number | null {
     return this.params?.series.priceToCoordinate(price) ?? null;
@@ -155,7 +185,8 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           }
           ctx.globalAlpha = STRIP.alpha;
           if (w >= WALL.labelMinPx) {
-            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая` });
+            const text = wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая`;
+            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.wallFill(frame, side, bin.from, bin.to)) });
           }
         }
       }

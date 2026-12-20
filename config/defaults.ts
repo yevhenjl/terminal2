@@ -448,6 +448,19 @@ export const DEFAULTS = {
     mergeMs: 100,
     keep: 200,
     chartThresholdMult: 5,
+    // Next to each Wall: what the aggressors filled at its price over the last fillWindowSec (PRD §8)
+    fillWindowSec: 60,
+    // The tape list and the chart circles are redrawn at most this often: BTC prints several times a second
+    redrawMs: 250,
+    // Circles on the chart (PRD §8 «радиус по сумме»): radius = minPx · √(usdt / chart threshold), capped at maxPx
+    bubble: { minPx: 4, maxPx: 18, labelMinPx: 9 },
+  },
+
+  // Header context strip (PRD §4 «Полоса контекста»): price and 5m / 1h change, the first symbol opens on click
+  context: {
+    symbols: ["BTCUSDT", "ETHUSDT"],
+    // The 1h change is measured against the open of the 1m candle 60 minutes back, reloaded once a minute
+    hourRefreshSec: 60,
   },
 
   alerts: { maxLatencyMs: 1500 },

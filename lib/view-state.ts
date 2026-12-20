@@ -43,3 +43,23 @@ export function writeAssetTab(tab: AssetTab): void {
     // view state is best effort
   }
 }
+
+const TAPE_COLLAPSED = "scalp.view.tapeCollapsed";
+
+/** Whether the big-trade tape at the bottom of the right column was collapsed (PRD §4). */
+export function readTapeCollapsed(): boolean {
+  try {
+    return localStorage.getItem(TAPE_COLLAPSED) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeTapeCollapsed(collapsed: boolean): void {
+  try {
+    if (collapsed) localStorage.setItem(TAPE_COLLAPSED, "1");
+    else localStorage.removeItem(TAPE_COLLAPSED);
+  } catch {
+    // view state is best effort
+  }
+}

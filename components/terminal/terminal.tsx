@@ -9,6 +9,8 @@ import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { TopBar } from "@/components/terminal/top-bar";
+import { TradeTape } from "@/components/terminal/trade-tape";
+import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { isStale } from "@/lib/chart/stale";
@@ -238,6 +240,8 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const focus = useMemo(() => [symbol], [symbol]);
   useFocusReport(focus);
   const ticker = useLiveTicker(symbol);
+  // Big-trade tape of the shown symbol (PRD §8), from the same aggTrades as the header price
+  const tape = useTapeStore(ticker, symbol);
   const health = useHealth();
   const browserClock = useBrowserClock();
 
@@ -285,7 +289,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
         vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
         heatmapOn={settings.heatmap[tf]} onToggleHeatmap={toggleHeatmap}
-        htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels}
+        htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels} onOpenContext={openSymbol}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -298,7 +302,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels}
+            htfLevels={settings.htfLevels} tape={tape}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}
@@ -318,6 +322,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
             <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} badges={badges} />
           </div>
           <RecommendedButton count={activeCount(impulses, breakouts)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
+          <TradeTape store={tape} />
         </aside>
       </div>
     </div>

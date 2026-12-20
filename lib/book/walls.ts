@@ -229,8 +229,16 @@ export function wallMarketContext(candles: readonly Candle[], candleMs: number):
   const closed = candles.slice(-Math.max(CFG.atrPeriod * 15, CFG.turnoverMin) - 1).filter((c) => c.closed);
   // Wilder's ATR settles within a few periods: the tail is enough
   const atr = atrWilder(closed.slice(-CFG.atrPeriod * 15), CFG.atrPeriod).at(-1) ?? null;
-  const n = Math.max(1, Math.round((CFG.turnoverMin * 60_000) / candleMs));
-  const last = closed.slice(-n);
-  const qvPerMin = last.length === n ? last.reduce((s, c) => s + c.qv, 0) / ((n * candleMs) / 60_000) : null;
-  return { atr, qvPerMin };
+  return { atr, qvPerMin: hourTurnoverPerMin(closed, candleMs) };
+}
+
+/**
+ * Average 1m turnover over the last `turnoverMin` minutes from the closed candles of the chart's timeframe (12 candles
+ * of 5m, 4 of 15m, 1 of 1h), USDT a minute; null where the candles do not reach. Shared by the Walls' absorb time and
+ * the big-trade tape's threshold (PRD §6, §8).
+ */
+export function hourTurnoverPerMin(candles: readonly Candle[], candleMs: number, minutes: number = CFG.turnoverMin): number | null {
+  const n = Math.max(1, Math.round((minutes * 60_000) / candleMs));
+  const last = candles.slice(-n - 2).filter((c) => c.closed).slice(-n);
+  return last.length === n ? last.reduce((s, c) => s + c.qv, 0) / ((n * candleMs) / 60_000) : null;
 }
