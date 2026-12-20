@@ -42,9 +42,11 @@ import { setImbalance } from "@/lib/book/imbalance-store";
 import type { BookFrame } from "@/lib/book/order-book";
 import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
 import { formatAbsorb, wallMarketContext } from "@/lib/book/walls";
+import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
+import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import type { BookSource, Candle, Settings, Side, TF } from "@/lib/types";
+import type { BookSource, Candle, HtfTF, Settings, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
@@ -75,6 +77,8 @@ export interface CandleChartProps {
   heatmap?: boolean;
   /** The heatmap is on for some timeframe: the books stay open and the worker keeps recording, drawn or not. */
   heatmapRecord?: boolean;
+  /** Higher-timeframe period levels (PRD §5, switch «Уровни», key `L`); none when "off" or absent. */
+  htfLevels?: "off" | HtfTF;
 }
 
 export interface BookSettings {
@@ -120,7 +124,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off",
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -132,6 +136,9 @@ export function CandleChart({
   const fibRef = useRef<FibPrimitive | null>(null);
   const bookRef = useRef<BookStripPrimitive | null>(null);
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
+  const htfRef = useRef<HtfLevelsPrimitive | null>(null);
+  // Higher-timeframe candles and POCs seen so far: switching the levels back draws them at once (PRD §5)
+  const [htfCache] = useState(() => new HtfCache());
   // Room the default zoom keeps free right of the last candle for the book strip, while it is shown (PRD §6)
   const reserveRef = useRef<() => { reservePx: number; paneWidthPx: number } | undefined>(() => undefined);
   // tickSize of the shown symbol (decimal string), null until it is loaded
@@ -233,6 +240,10 @@ export function CandleChart({
     const heatmapPrimitive = new HeatmapPrimitive(chart, seriesRef.current);
     chart.panes()[0].attachPrimitive(heatmapPrimitive);
     heatmapRef.current = heatmapPrimitive;
+    // the period levels go under the Fib grid: its zone is the one the trader acts on
+    const htfPrimitive = new HtfLevelsPrimitive();
+    seriesRef.current.attachPrimitive(htfPrimitive);
+    htfRef.current = htfPrimitive;
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
@@ -242,6 +253,7 @@ export function CandleChart({
     return () => {
       chart.remove();
       fibRef.current = null;
+      htfRef.current = null;
       bookRef.current = null;
       heatmapRef.current = null;
       vwapRef.current = null;
@@ -649,8 +661,6 @@ export function CandleChart({
     const container = containerRef.current;
     if (!primitive || !chart || !series || !container || !bookClient) return;
     primitive.setShown(bookShow);
-    // the Fib labels sit at the right edge too: they move left of the strip while it is shown
-    fibRef.current?.setLabelInset(bookShow ? DEFAULTS.book.strip.widthPx : 0);
     container.dataset.book = bookShow ? "on" : "off";
     primitive.setFrame(null);
     primitive.setStatus("loading");
@@ -835,6 +845,47 @@ export function CandleChart({
       delete container.dataset.level;
     };
   }, [levelPrice, levelSide]);
+
+  // Right-edge labels (PRD §5 «Отрисовка»): the period levels sit at the right edge of the candle area, left of the
+  // order book strip while it is shown; the Fib labels move further left while the levels are on, so they never overlap
+  const htfOn = htfLevels !== "off";
+  useEffect(() => {
+    const strip = bookShow ? DEFAULTS.book.strip.widthPx : 0;
+    htfRef.current?.setLabelInset(strip);
+    fibRef.current?.setLabelInset(strip + (htfOn ? DEFAULTS.levels.style.labelColumnPx : 0));
+  }, [bookShow, htfOn]);
+
+  // Higher-timeframe period levels (PRD §5 Layer 1): their own HTF kline stream and REST history while shown; a switch
+  // only swaps the stream and redraws from the cache when this timeframe was seen before; «Выкл» clears every line
+  useEffect(() => {
+    const primitive = htfRef.current;
+    const container = containerRef.current;
+    if (!primitive || !container) return;
+    container.dataset.htf = htfLevels;
+    container.dataset.htfLevels = "";
+    container.dataset.htfPeriod = "";
+    primitive.setFrame(null);
+    if (htfLevels === "off") return;
+    const controller = new AbortController();
+    const feed = new HtfLevelsFeed({
+      symbol, htf: htfLevels, stream: browserWsManager(), cache: htfCache,
+      fetchKlines: (tf, limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
+      now: () => Date.now() + clockOffsetRef.current,
+      tickSize: () => (tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null),
+      onChange: (model) => {
+        primitive.setFrame(model && { htf: model.htf, lines: model.lines });
+        // Read by the e2e tests: the lines themselves are drawn on the canvas
+        container.dataset.htfLevels = model
+          ? model.lines.map((l) => `${l.kind}:${l.price}${l.kind === "POC" ? (l.touched ? ":touched" : ":naked") : ""}`).join(" ") : "";
+        container.dataset.htfPeriod = model ? `${model.levels.prevT}:${model.levels.curT}` : "";
+      },
+    });
+    feed.start();
+    return () => {
+      controller.abort();
+      feed.stop();
+    };
+  }, [symbol, htfLevels, htfCache]);
 
   // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
   useEffect(() => {

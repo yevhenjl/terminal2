@@ -23,6 +23,7 @@ import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Settings, Side, Signal, TF } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
+import { nextHtfLevels } from "@/lib/levels/period";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
@@ -195,6 +196,22 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleHeatmap]);
+  // `L` cycles the higher-timeframe levels 4ч → 1д → 1н → Выкл (PRD §5); the header switch picks one; saved like `F`
+  const htfLevelsRef = useRef(settings.htfLevels);
+  useEffect(() => { htfLevelsRef.current = settings.htfLevels; }, [settings.htfLevels]);
+  const setHtfLevels = useCallback((htfLevels: Settings["htfLevels"]) => {
+    htfLevelsRef.current = htfLevels;
+    update({ htfLevels });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyL" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      setHtfLevels(nextHtfLevels(htfLevelsRef.current));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setHtfLevels]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -268,6 +285,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
         vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
         heatmapOn={settings.heatmap[tf]} onToggleHeatmap={toggleHeatmap}
+        htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -280,6 +298,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
+            htfLevels={settings.htfLevels}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

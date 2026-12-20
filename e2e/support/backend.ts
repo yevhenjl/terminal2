@@ -1,14 +1,19 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { Candle, Settings, TF } from "../../lib/types";
+import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
 import { forceRealWebSocket } from "./real-websocket";
 import { mockSettings } from "./settings";
 
-const TF_MS: Record<TF, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
+const TF_MS: Record<TF | HtfTF, number> = {
+  "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000, "1w": 604_800_000,
+};
+// Binance weeks open on Monday 00:00 UTC, 4 days after the epoch (a Thursday)
+const originOf = (tf: TF | HtfTF) => (tf === "1w" ? 4 * 86_400_000 : 0);
 
 /** `count` ascending synthetic candles of `tf` ending at the one forming now, or right before `endTime`. */
-export function makeCandles(tf: TF, count: number, endTime?: number): Candle[] {
+export function makeCandles(tf: TF | HtfTF, count: number, endTime?: number): Candle[] {
   const step = TF_MS[tf];
-  const lastOpen = endTime === undefined ? Math.floor(Date.now() / step) * step : Math.floor(endTime / step) * step;
+  const origin = originOf(tf);
+  const lastOpen = Math.floor(((endTime ?? Date.now()) - origin) / step) * step + origin;
   return Array.from({ length: count }, (_, i) => {
     const t = lastOpen - (count - 1 - i) * step;
     const base = 45_000 + Math.sin(t / step / 7) * 200;
@@ -38,7 +43,7 @@ export interface BackendOptions {
   /** Candles served for the first page (default 300, enough that the view is not at the left edge); older pages (with `endTime`) are always full. */
   initialBars?: number;
   /** Extra delay per `/api/klines` request, by timeframe. */
-  klinesDelayMs?: (tf: TF, request: number) => number;
+  klinesDelayMs?: (tf: TF | HtfTF, request: number) => number;
   /** funding interval served by `/api/funding`. */
   fundingIntervalHours?: number;
   /** Server settings the page starts with (default: the App. B defaults). */
@@ -52,7 +57,7 @@ export interface BackendOptions {
 }
 
 export interface Backend {
-  klinesRequests: { tf: TF; limit: number; endTime?: number }[];
+  klinesRequests: { tf: TF | HtfTF; limit: number; endTime?: number }[];
   /** PUT bodies the page sent to the settings stand-in. */
   settingsPuts: Partial<Settings>[];
   /** `/api/oi` requests: the timeframe, `endTime` and `source` of each. */
@@ -79,7 +84,7 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
 
   await page.route("**/api/klines*", async (route) => {
     const url = new URL(route.request().url());
-    const tf = url.searchParams.get("tf") as TF;
+    const tf = url.searchParams.get("tf") as TF | HtfTF;
     const limit = Number(url.searchParams.get("limit"));
     const endTime = url.searchParams.get("endTime");
     backend.klinesRequests.push({ tf, limit, ...(endTime && { endTime: Number(endTime) }) });
@@ -88,7 +93,8 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     const candles = endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
     await route.fulfill({ json: { candles } });
   });
-  if (!opts.realSettings) backend.settingsPuts = await mockSettings(page, opts.settings);
+  // the higher-timeframe levels (on by default) would add their own klines requests to every test: off unless asked for
+  if (!opts.realSettings) backend.settingsPuts = await mockSettings(page, { htfLevels: "off", ...opts.settings });
   await page.route("**/api/symbols*", (route) => {
     const wanted = new URL(route.request().url()).searchParams.get("symbol");
     const universe = ["BTCUSDT", "ETHUSDT"].filter((s) => !wanted || s === wanted);

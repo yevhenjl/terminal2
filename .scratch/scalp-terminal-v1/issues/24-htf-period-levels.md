@@ -6,8 +6,8 @@ PRD: §5 «Уровни старшего таймфрейма» (Слой 1, О�
 
 **Blocked by:** 05 Full chart
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Period levels equal High/Low/Close of the REST HTF candle
-- [ ] Switching 4h/1d/1w/Off redraws ≤ 300 ms without chart reload; Off clears all
-- [ ] POC approximation unit-tested
+- [x] Period levels equal High/Low/Close of the REST HTF candle
+- [x] Switching 4h/1d/1w/Off redraws ≤ 300 ms without chart reload; Off clears all
+- [x] POC approximation unit-tested

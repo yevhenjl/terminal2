@@ -5,7 +5,7 @@ import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { usePriceLatency } from "@/lib/chart/use-live-ticker";
-import type { TF } from "@/lib/types";
+import type { Settings, TF } from "@/lib/types";
 
 // Green: live. Yellow: connecting or reconnecting. Red: the connection keeps failing or data cannot be loaded.
 const STATUS: Record<FeedStatus, { label: string; dot: string }> = {
@@ -47,9 +47,16 @@ export interface TopBarProps {
   /** Order book heatmap shown on this timeframe (PRD §6); the button and `T` switch it. */
   heatmapOn?: boolean;
   onToggleHeatmap?: () => void;
+  /** Higher-timeframe period levels (PRD §5): the switch «Уровни: 4ч · 1д · 1н · Выкл», `L` cycles it. */
+  htfLevels?: Settings["htfLevels"];
+  onHtfLevelsChange?: (value: Settings["htfLevels"]) => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap }: TopBarProps) {
+const HTF_OPTIONS: { value: Settings["htfLevels"]; label: string }[] = [
+  { value: "4h", label: "4ч" }, { value: "1d", label: "1д" }, { value: "1w", label: "1н" }, { value: "off", label: "Выкл" },
+];
+
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -106,6 +113,20 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         >
           Карта
         </button>
+      )}
+      {onHtfLevelsChange && (
+        <div className="flex items-center gap-0.5 text-xs" role="group" aria-label="Уровни старшего ТФ (L)" title="Уровни старшего ТФ (L)" data-testid="htf-levels">
+          <span className="mr-1 text-muted-foreground">Уровни:</span>
+          {HTF_OPTIONS.map(({ value, label }) => (
+            <button
+              key={value} type="button" onClick={() => onHtfLevelsChange(value)} aria-pressed={htfLevels === value}
+              className={`rounded-md border px-1.5 py-0.5 ${htfLevels === value ? "border-[#9aa0a6] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+              data-testid={`htf-levels-${value}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
       {bookOn && <BookImbalance symbol={symbol} />}
       {clockWarningMs !== null && (

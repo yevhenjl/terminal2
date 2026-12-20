@@ -16,13 +16,30 @@ export type StreamOpener = (
   stream: string, speed: number, handlers: { onMessage: (data: string) => void; onError: () => void },
 ) => { close: () => void };
 
-/** The browser's opener: the server's replay of the stream over server-sent events. */
-function eventSourceOpener(Source: typeof EventSource): StreamOpener {
+/** Asks the server whether `stream` is in the recording (`check=1`). */
+async function recordedStream(stream: string): Promise<boolean> {
+  const res = await fetch(`/api/fixtures/stream?${new URLSearchParams({ stream, check: "1" })}`);
+  return ((await res.json()) as { recorded?: boolean }).recorded !== false;
+}
+
+/**
+ * The browser's opener: the server's replay of the stream over server-sent events. With `probe`, a stream that is not in
+ * the recording opens nothing: it would only stay silent, and each open EventSource holds one of the browser's six
+ * HTTP/1.1 connections to the dev server, which the REST requests of the page then wait for.
+ */
+function eventSourceOpener(Source: typeof EventSource, probe?: (stream: string) => Promise<boolean>): StreamOpener {
   return (stream, speed, { onMessage, onError }) => {
-    const source = new Source(fixtureStreamUrl(stream, speed));
-    source.onmessage = (ev) => onMessage(String(ev.data));
-    source.onerror = onError;
-    return source;
+    let source: EventSource | null = null;
+    let closed = false;
+    const open = () => {
+      if (closed) return;
+      source = new Source(fixtureStreamUrl(stream, speed));
+      source.onmessage = (ev) => onMessage(String(ev.data));
+      source.onerror = onError;
+    };
+    if (probe) probe(stream).then((recorded) => recorded && open(), open);
+    else open();
+    return { close: () => { closed = true; source?.close(); } };
   };
 }
 
@@ -47,7 +64,8 @@ export class FixtureSocket implements WsSocket {
 
   constructor(opts: { speed?: number; EventSource?: typeof EventSource; openStream?: StreamOpener } = {}) {
     this.speed = opts.speed ?? pageReplaySpeed();
-    this.openStream = opts.openStream ?? eventSourceOpener(opts.EventSource ?? EventSource);
+    this.openStream = opts.openStream
+      ?? (opts.EventSource ? eventSourceOpener(opts.EventSource) : eventSourceOpener(EventSource, recordedStream));
     // A real socket opens asynchronously: the manager assigns its handlers right after creating it
     setTimeout(() => !this.closed && this.onopen?.(new Event("open")), 0);
   }
