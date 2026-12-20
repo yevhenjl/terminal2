@@ -4,6 +4,8 @@ import { parseMiniTickerFrame, type Ticker24h } from "@/lib/exchange/binance/tic
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
+import type { RatingEngine } from "@/lib/rating/rating-engine";
+import type { RatingEvent } from "@/lib/rating/events";
 import type { Candle } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
@@ -30,6 +32,8 @@ export interface ScreenerEngineOptions {
   oiChange15m?: (symbol: string) => number | null;
   /** Breakout 15m over the Universe (PRD §10.3); without it the engine runs the Impulse only. */
   breakout?: BreakoutScreener;
+  /** Scalp Rating of the Universe (PRD §10.6); needs `breakout` for the Universe and its 5m candles. */
+  rating?: RatingEngine;
   log?: Logger;
 }
 
@@ -37,13 +41,16 @@ export interface ScreenerEngineOptions {
 export type EngineEvent =
   | { type: "tickers"; data: TickersEvent }
   | { type: "diff"; data: DiffEvent }
-  | { type: "signal"; data: SignalEvent };
+  | { type: "signal"; data: SignalEvent }
+  | { type: "rating"; data: RatingEvent };
 
 interface SymbolState {
   ring: PriceRing;
   /** Sliding-window min/max of the Impulse (PRD §10.2). */
   window: ImpulseWindow;
   last: number | null;
+  /** When the price last came from the stream (exchange ms), for the rating's freshness filter; null = never. */
+  tickAt: number | null;
   change24hPct: number;
   quoteVolume24h: number;
   /** The row last sent to listeners, to emit only what changed. */
@@ -105,6 +112,7 @@ export class ScreenerEngine {
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
+    if (this.opts.breakout) this.opts.rating?.start();
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -114,6 +122,7 @@ export class ScreenerEngine {
     this.started = false;
     this.coldStarted = false; // a later start fills the buffer again
     this.opts.breakout?.stop();
+    this.opts.rating?.stop();
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -130,7 +139,10 @@ export class ScreenerEngine {
       const row = this.rowOf(symbol, state, sec);
       if (row) tickers.push(row);
     }
-    return { ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus() };
+    return {
+      ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
+      rating: this.opts.rating?.latest() ?? null,
+    };
   }
 
   /** Every event the engine publishes (`tickers` once a second, `diff` and `signal` when there are any). */
@@ -172,7 +184,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), last: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -181,9 +193,11 @@ export class ScreenerEngine {
   private onFrame(message: unknown): void {
     const items = parseMiniTickerFrame(message);
     if (!items) return;
+    const now = this.opts.now();
     for (const t of items) {
       const state = this.state(t.symbol);
       state.last = t.last;
+      state.tickAt = now;
       state.change24hPct = t.open24h === 0 ? 0 : (t.last / t.open24h - 1) * 100;
       state.quoteVolume24h = t.quoteVolume24h;
     }
@@ -230,6 +244,23 @@ export class ScreenerEngine {
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
     this.publishSignals(ts, impulseEvents, breakoutEvents);
+    this.ratingStep(ts);
+  }
+
+  /** The Scalp Rating every `rating.recalcSec` (PRD §10.6), published as `rating`. */
+  private ratingStep(ts: number): void {
+    const { rating, breakout } = this.opts;
+    if (!rating || !breakout || !this.listed) return;
+    const event = rating.tick({
+      ts,
+      universe: breakout.members(),
+      candles5m: (symbol) => breakout.closed5m(symbol),
+      turnover: (symbol) => this.states.get(symbol)?.quoteVolume24h ?? 0,
+      lastTickAt: (symbol) => this.states.get(symbol)?.tickAt ?? null,
+      impulses: this.impulses.rows(),
+      breakouts: this.breakoutRows(),
+    });
+    if (event) this.publish({ type: "rating", data: event });
   }
 
   /** The Impulse of one symbol at this second (PRD §10.2): only symbols at or above the turnover floor are scanned. */

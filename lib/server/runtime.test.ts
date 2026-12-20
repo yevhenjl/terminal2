@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 // Next.js can load a module twice (instrumentation vs Route Handlers): two imports with a fresh module registry
-test("both module copies get the same engine, which opens one connection however often it is started", async () => {
+test("both module copies get the same engine, which opens its connections once however often it is started", async () => {
   vi.resetModules();
   const first = await import("./runtime");
   vi.resetModules();
@@ -39,7 +39,8 @@ test("both module copies get the same engine, which opens one connection however
   await vi.advanceTimersByTimeAsync(100);
 
   expect(b).toBe(a);
-  expect(sockets).toBe(1);
+  // `/market` (miniTicker, markPrice) and `/public` (the rating's `!bookTicker`)
+  expect(sockets).toBe(2);
   expect(a.stats().started).toBe(true);
   a.stop();
 });

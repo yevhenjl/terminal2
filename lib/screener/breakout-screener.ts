@@ -146,6 +146,27 @@ export class BreakoutScreener {
     return this.tracker.rows();
   }
 
+  /** Closed 5m candles of a warm Universe symbol (oldest first), for the Scalp Rating; null while it warms up. */
+  closed5m(symbol: string): readonly Candle[] | null {
+    return this.universe.has(symbol) && this.isWarm(symbol) ? this.data.get(symbol)!.m5.closed() : null;
+  }
+
+  /**
+   * Background REST work of a tracked symbol (the rating's daily 1h candles) on the warm-up queue, behind every
+   * warm-up job. The key starts with `SYMBOL@`, so the job leaves with the symbol. False when it is already queued.
+   */
+  schedule(job: { key: string; weight: number; run: () => Promise<void> }): boolean {
+    if (!this.started || !this.data.has(symbolOfKey(job.key)) || this.warmupQueue.has(job.key)) return false;
+    this.warmupQueue.add([{
+      symbol: job.key, weight: job.weight, low: true,
+      run: async () => {
+        await job.run();
+        return true;
+      },
+    }]);
+    return true;
+  }
+
   /** RVOL of the forming 5m candle (projected), for the Impulse tab; null outside the warm Universe data. */
   rvol5m(symbol: string, nowMs: number): number | null {
     const d = this.data.get(symbol);

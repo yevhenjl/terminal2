@@ -51,10 +51,12 @@ test("an Impulse shows up ≤ 3 s after its event: ⚡ in the list, counter on t
   await expect(page.getByTestId("recommended-count")).toHaveClass(/signal-pulse/);
   await expect(assetRow(page, "BTCUSDT").getByTestId("asset-badge")).toHaveCount(0);
 
-  // `R` opens the panel on the Impulse tab; a row click opens the symbol and the panel stays open
+  // `R` opens the panel on «Топ для скальпа»; on the Impulse tab a row click opens the symbol and the panel stays open
   await page.locator("body").press("r");
   const panel = page.getByTestId("recommended-panel");
   await expect(panel).toBeVisible();
+  await expect(panel.getByTestId("recommended-tab-top")).toHaveAttribute("aria-selected", "true");
+  await panel.getByTestId("recommended-tab-impulse").click();
   const impulseRow = panel.getByTestId("impulse-row");
   await expect(impulseRow).toHaveCount(1);
   await expect(impulseRow).toContainText("SOL");

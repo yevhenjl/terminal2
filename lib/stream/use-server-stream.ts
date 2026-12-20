@@ -19,3 +19,9 @@ export function useSignals() {
   const pulse = useSyncExternalStore(signals.subscribe, signals.getPulse, signals.getPulse);
   return { impulses, breakouts, warmup, pulse };
 }
+
+/** «Топ для скальпа»: the last Scalp Rating recalculation. */
+export function useRating() {
+  const { ratings } = useServerStream();
+  return useSyncExternalStore(ratings.subscribe, ratings.get, ratings.get);
+}

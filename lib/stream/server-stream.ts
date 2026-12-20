@@ -2,6 +2,8 @@
 
 import { AssetStore } from "@/lib/assets/asset-store";
 import { diffEvent, signalEvent, snapshotEvent, tickersEvent } from "@/lib/screener/events";
+import { ratingEvent } from "@/lib/rating/events";
+import { RatingStore } from "@/lib/rating/rating-store";
 import { SignalStore } from "@/lib/signals/signal-store";
 
 /**
@@ -13,6 +15,7 @@ import { SignalStore } from "@/lib/signals/signal-store";
 export class ServerStream {
   readonly assets = new AssetStore();
   readonly signals = new SignalStore();
+  readonly ratings = new RatingStore();
   private source: EventSource | null = null;
   private users = 0;
 
@@ -46,9 +49,11 @@ export class ServerStream {
     on("snapshot", (raw) => snapshotEvent.parse(raw), (e) => {
       this.assets.applySnapshot(e);
       this.signals.applySnapshot(e);
+      this.ratings.apply(e.rating);
     });
     on("tickers", (raw) => tickersEvent.parse(raw), (e) => this.assets.applyTickers(e));
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
+    on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
     on("signal", (raw) => signalEvent.parse(raw), (e) => this.signals.applySignal(e));
     source.onopen = () => this.assets.setConnected(true);
     source.onerror = () => this.assets.setConnected(false);

@@ -79,8 +79,8 @@ export const DEFAULTS = {
     topicsPerConnection: 300,
     // Window of the «изменение OI за 15 мин» column (PRD §10.2); a sample is kept every minute
     oiChangeMin: 15,
-    // Samples are kept for the longest window read from them: ΔOI 45 min of the Breakout (§10.3)
-    oiSampleKeepMin: 45,
+    // Samples are kept for the longest window read from them: ΔOI 1 h of the scalp rating's s_flow (§10.6)
+    oiSampleKeepMin: 60,
     // Background loads (instruments) may wait; a chart request must not hang on a blackholed Bybit
     restTimeoutMs: 10_000,
     requestTimeoutMs: 3000,
@@ -393,6 +393,36 @@ export const DEFAULTS = {
     overheatEmaPeriod: 20,
     emaAlpha: 0.3,
     recalcSec: 5,
+    // §10.6 step 5: a row moves past its neighbour only when its smoothed SR is more than this many points higher;
+    // the window shows the first showTop rows
+    rankHysteresis: 2,
+    showTop: 50,
+    // §10.6 step 1: no price tick for this long excludes the symbol (no rating on stale data)
+    staleTickSec: 30,
+    // §10.6 data: `!bookTicker` spread median over this window; a symbol sends one update every ~5 s
+    spreadWindowMin: 5,
+    // `fundingInfo` (funding interval per symbol) is reloaded this often (PRD §2: cached 1 h)
+    fundingInfoRefreshMin: 60,
+    // Feature windows on 5m candles: ER₁₂ and the hour (12 candles), ATR / NATR / CHOP over 14, β over 288 (24 h)
+    erBars: 12,
+    hourBars: 12,
+    atrPeriod: 14,
+    betaBars: 288,
+    // RVOLᵗᵒᵈ: mean 1h turnover of the same UTC hour over the last todDays days (1h klines, reloaded once a UTC day)
+    todDays: 14,
+    // β and RS are measured against this symbol
+    benchmark: "BTCUSDT",
+    // §10.6 step 3 component scales: c((x − from) / span) and friends
+    scales: {
+      eff: { from: 0.15, span: 0.45 },
+      cost: { from: 0.5, span: 0.4 },
+      act: { from: 1, span: 2 },
+      liq: { floorUsdt: 20_000_000, ceilMult: 50 },
+      flow: { oiPct: 5, oiShare: 0.6, cvdShare: 0.4 },
+      ind: { rsPct: 2 },
+    },
+    // s_setup: Breakout state multiplier × Breakout Strength / 100; an Impulse gives a flat value
+    setup: { confirmed: 1, breaking: 0.8, preparing: 0.6, impulse: 0.5 },
     // `auto` behaves as `momentum` until the first backtest picks a mode
     directionMode: "auto" as Settings["directionMode"],
   },

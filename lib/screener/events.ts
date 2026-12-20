@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ratingEvent, type RatingEvent } from "@/lib/rating/events";
 import type { BreakoutState, Side, Signal } from "@/lib/types";
 
 /** One line of the asset list (PRD §9). */
@@ -94,6 +95,8 @@ export interface SnapshotEvent extends TickersEvent {
   impulses: ImpulseRow[];
   breakouts: BreakoutRow[];
   warmup: WarmupStatus;
+  /** The last Scalp Rating recalculation (PRD §10.6); null before the first one. */
+  rating: RatingEvent | null;
 }
 
 /** `diff`: the Signal rows that changed in the last second, and the ones that left (by symbol). */
@@ -153,6 +156,8 @@ export const snapshotEvent = tickersEvent.extend({
   impulses: z.array(impulseRow).default([]),
   breakouts: z.array(breakoutRow).default([]),
   warmup: warmupStatus.default({ ready: 0, total: 0 }),
+  // a server from before ticket 27 sends no rating
+  rating: ratingEvent.nullable().default(null),
 });
 export const diffEvent = z.object({
   ts: z.number(),

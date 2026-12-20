@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { RatingEvent, ScalpRatingRow } from "@/lib/rating/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { RecommendedButton } from "./recommended-button";
 import { RecommendedPanel } from "./recommended-panel";
@@ -19,7 +20,7 @@ test("rows show symbol, direction, M₅, R₅ and time, newest first; a tail row
         row("SOLUSDT", { since: now - 7 * 60_000 - 5000, state: "tail", tailSince: now - 60_000 }),
         row("PEPEUSDT", { side: "short", m5Pct: -6.2, r5Pct: null, since: now - 1000 }),
       ]}
-      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
     />,
   );
   const rows = screen.getAllByTestId("impulse-row");
@@ -35,7 +36,7 @@ test("rows show symbol, direction, M₅, R₅ and time, newest first; a tail row
 test("a row click opens the symbol and the panel stays; Esc closes it", () => {
   const onSelect = vi.fn();
   const onClose = vi.fn();
-  render(<RecommendedPanel impulses={[row("SOLUSDT")]} activeSymbol="BTCUSDT" onSelect={onSelect} onClose={onClose} />);
+  render(<RecommendedPanel impulses={[row("SOLUSDT")]} initialTab="impulse" activeSymbol="BTCUSDT" onSelect={onSelect} onClose={onClose} />);
   fireEvent.click(screen.getByTestId("impulse-row"));
   expect(onSelect).toHaveBeenCalledWith("SOLUSDT");
   expect(onClose).not.toHaveBeenCalled();
@@ -44,7 +45,7 @@ test("a row click opens the symbol and the panel stays; Esc closes it", () => {
 });
 
 test("an empty tab says so", () => {
-  render(<RecommendedPanel impulses={[]} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
+  render(<RecommendedPanel impulses={[]} initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
   expect(screen.getByTestId("impulse-empty")).toBeTruthy();
 });
 
@@ -63,7 +64,7 @@ test("the ΔOI 15м column shows Bybit's change, or «нет данных» with
   render(
     <RecommendedPanel
       impulses={[row("SOLUSDT", { oiChg15mPct: 2.5 }), row("DOGEUSDT", { since: Date.now() - 5000, oiChg15mPct: null })]}
-      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
     />,
   );
   const cells = screen.getAllByTestId("impulse-oi").map((c) => c.textContent);
@@ -85,7 +86,7 @@ test("Breakout tabs: long and short apart, by strength; status, level, distance,
         breakout("PEPEUSDT", { side: "short", state: "preparing", level: 0.0123456, distPct: -0.2, distAtr: -0.15, strength: 40, oiChg3Pct: null }),
       ]}
       warmup={{ ready: 120, total: 480 }}
-      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
     />,
   );
   expect(screen.getByTestId("recommended-tab-breakoutLong").textContent).toBe("Пробой ЛОНГ 2");
@@ -122,6 +123,71 @@ test("a Breakout row click opens 5m with the level, a double click 15m", () => {
 });
 
 test("the Impulse tab shows the RVOL of the forming 5m candle", () => {
-  render(<RecommendedPanel impulses={[row("SOLUSDT", { rvol5m: 3.17 })]} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
+  render(<RecommendedPanel impulses={[row("SOLUSDT", { rvol5m: 3.17 })]} initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
   expect(screen.getByTestId("impulse-rvol").textContent).toBe("3.2×");
+});
+
+const features: ScalpRatingRow["features"] = {
+  er12: 0.62, costRatio: 0.2, natr5: 0.55, rvolTod1h: 2.4, rvolSource: "tod", beta: 1.1, rs: 0.8, chop: 40, spreadBps: 1.2,
+  quoteVol24h: 300_000_000, oiChg15m: 1, oiChg1h: 3, cvd1h: 1000, funding8h: 0.01, hourReturnPct: 1.5,
+};
+const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> = {}): ScalpRatingRow => ({
+  rank, symbol, sr: 80 - rank, srRaw: 80 - rank, side: "long", dSource: "hourReturn", signal: null,
+  components: { eff: 1, cost: 0.75, liq: 0.8 }, points: { eff: 30, cost: 22.5, liq: 16 },
+  penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, calibrated: false, ...over,
+});
+const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }): RatingEvent => ({ ts: 1, rows, warmup, calibrated: false });
+
+test("«Топ для скальпа» opens by default: rank, symbol, SR with bar, direction, signal badge, reasons, NATR, spread, «—» expectancy", () => {
+  const onSelect = vi.fn();
+  render(
+    <RecommendedPanel
+      impulses={[]}
+      rating={rating([
+        ratingRow("SOLUSDT", 1, { sr: 72.4, side: "short", dSource: "signal", signal: { kind: "breakout15m", state: "breaking", strength: 78 } }),
+        ratingRow("ETHUSDT", 2),
+      ])}
+      activeSymbol="BTCUSDT" onSelect={onSelect} onClose={() => {}}
+    />,
+  );
+  expect(screen.getByTestId("recommended-tab-top").getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByTestId("sr-uncalibrated").textContent).toBe("не откалиброван");
+  const rows = screen.getAllByTestId("top-row");
+  expect(rows.map((r) => r.dataset.symbol)).toEqual(["SOLUSDT", "ETHUSDT"]);
+  expect(rows[0].textContent).toContain("SOL");
+  expect(screen.getAllByTestId("top-sr")[0].textContent).toBe("72");
+  expect(screen.getAllByTestId("top-side")[0].textContent).toBe("▼");
+  expect(screen.getAllByTestId("top-signal")[0].textContent).toBe("Пробой78");
+  expect(screen.getAllByTestId("top-signal")[1].textContent).toBe("—");
+  expect(screen.getAllByTestId("top-reasons")[0].textContent).toBe("ER 0.62спред 1.2 bpsоборот 300M");
+  expect(rows[0].textContent).toContain("0.55");
+  expect(rows[0].textContent).toContain("1.2");
+  expect(screen.getAllByTestId("top-expectancy")[0].textContent).toBe("—");
+  fireEvent.click(rows[1]);
+  expect(onSelect).toHaveBeenCalledWith("ETHUSDT");
+});
+
+test("hovering SR shows every component (missing ones say so) and the penalties", () => {
+  render(
+    <RecommendedPanel
+      impulses={[]}
+      rating={rating([ratingRow("SOLUSDT", 1, { penalties: [{ code: "chop", points: 10 }] })])}
+      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  expect(screen.queryByTestId("sr-breakdown")).toBeNull();
+  fireEvent.mouseEnter(screen.getByTestId("top-sr"));
+  const box = screen.getByTestId("sr-breakdown");
+  expect(screen.getByTestId("sr-component-eff").textContent).toContain("1.00 → +30.0");
+  expect(screen.getByTestId("sr-component-act").textContent).toContain("нет данных");
+  expect(screen.getByTestId("sr-penalty-chop").textContent).toContain("−10");
+  expect(box.textContent).toContain("по движению за час");
+  fireEvent.mouseLeave(screen.getByTestId("top-sr"));
+  expect(screen.queryByTestId("sr-breakdown")).toBeNull();
+});
+
+test("«Топ для скальпа» while warming up says how many symbols are ready", () => {
+  render(<RecommendedPanel impulses={[]} rating={rating([], { ready: 3, total: 80 })} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
+  expect(screen.getByTestId("top-warmup").textContent).toContain("3 из 80");
+  expect(screen.getByTestId("top-empty")).toBeTruthy();
 });

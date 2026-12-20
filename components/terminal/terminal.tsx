@@ -22,7 +22,7 @@ import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
 import type { SoundKind } from "@/lib/notify/filter";
 import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
-import { useSignals } from "@/lib/stream/use-server-stream";
+import { useRating, useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Settings, Side, Signal, TF } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { nextHtfLevels } from "@/lib/levels/period";
@@ -81,6 +81,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
   const { impulses, breakouts, warmup, pulse } = useSignals();
+  const rating = useRating();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
   // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
   // shown, following the live row («Готовится» moves with H_N); once the row is gone, the level of the click stays
@@ -308,7 +309,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}
           {panel === "recommended" && (
             <RecommendedPanel
-              impulses={impulses} breakouts={breakouts} warmup={warmup} activeSymbol={symbol}
+              impulses={impulses} breakouts={breakouts} warmup={warmup} rating={rating} activeSymbol={symbol}
               onSelect={openSymbol} onOpenBreakout={openBreakout} onClose={closePanel}
             />
           )}

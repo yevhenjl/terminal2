@@ -1,0 +1,167 @@
+import { describe, expect, test, vi } from "vitest";
+import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
+import type { Candle } from "@/lib/types";
+import { DEFAULTS } from "@/config/defaults";
+import { pickSignals, RatingEngine, type BackgroundJob, type RatingContext } from "./rating-engine";
+
+const T0 = Date.UTC(2026, 11, 18, 12); // 12:00 UTC
+const M5 = 300_000;
+const quietLog = { info: vi.fn(), warn: vi.fn() };
+
+/** 300 closed 5m candles ending before T0: a steady climb of `slopePct` per candle with a ±0.2 % wiggle. */
+function candles(slopePct: number, qv = 1_000_000): Candle[] {
+  return Array.from({ length: 300 }, (_, i) => {
+    const c = 100 * (1 + (slopePct / 100) * i) * (1 + 0.002 * Math.sin(i));
+    return { t: T0 - (300 - i) * M5, o: c, h: c * 1.003, l: c * 0.997, c, v: qv / c, qv, takerBuyQv: qv * 0.6, trades: 10, closed: true };
+  });
+}
+
+function setup(over: { weights?: typeof DEFAULTS.rating.weights } = {}) {
+  const listeners = new Map<string, (m: unknown) => void>();
+  const jobs: BackgroundJob[] = [];
+  const engine = new RatingEngine({
+    ws: { subscribe: (route, streams, listener) => { listeners.set(`${route}:${streams[0]}`, listener); return () => {}; } },
+    loadHourly: vi.fn(async () => []),
+    schedule: (job) => { jobs.push(job); return true; },
+    loadFundingInfo: async () => new Map([["ETHUSDT", 4]]),
+    oiChangePct: () => 2,
+    weights: () => over.weights ?? DEFAULTS.rating.weights,
+    directionMode: () => "auto",
+    log: quietLog,
+  });
+  engine.start();
+  const book = (symbol: string, bid: number, ask: number) =>
+    listeners.get("public:!bookTicker")!({ e: "bookTicker", s: symbol, b: String(bid), a: String(ask) });
+  const mark = (items: { s: string; r: string; T: number }[]) =>
+    listeners.get("market:!markPrice@arr@1s")!(items.map((i) => ({ e: "markPriceUpdate", p: "1", ...i })));
+  return { engine, book, mark, jobs };
+}
+
+const series: Record<string, Candle[]> = {
+  BTCUSDT: candles(0.01, 50_000_000),
+  ETHUSDT: candles(0.05, 20_000_000),
+  SOLUSDT: candles(-0.05, 5_000_000),
+  LOWUSDT: candles(0.05),
+};
+
+function ctx(over: Partial<RatingContext> = {}): RatingContext {
+  return {
+    ts: T0,
+    universe: new Set(Object.keys(series)),
+    candles5m: (s) => series[s] ?? null,
+    turnover: (s) => (s === "LOWUSDT" ? 10_000_000 : 500_000_000),
+    lastTickAt: () => T0 - 1000,
+    impulses: [],
+    breakouts: [],
+    ...over,
+  };
+}
+
+describe("RatingEngine", () => {
+  test("rates the Universe, drops what fails the filters, orders by SR and recalculates every 5 s", async () => {
+    const { engine } = setup();
+    const event = engine.tick(ctx())!;
+    expect(event.calibrated).toBe(false);
+    expect(event.warmup).toEqual({ ready: 4, total: 4 });
+    const symbols = event.rows.map((r) => r.symbol);
+    expect(symbols).not.toContain("LOWUSDT"); // turnover under 20M
+    expect(symbols.sort()).toEqual(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
+    expect(event.rows.map((r) => r.rank)).toEqual([1, 2, 3]);
+    for (let i = 1; i < event.rows.length; i++) expect(event.rows[i - 1].sr).toBeGreaterThanOrEqual(event.rows[i].sr);
+    const sol = event.rows.find((r) => r.symbol === "SOLUSDT")!;
+    expect(sol.side).toBe("short"); // falling hour, momentum
+    expect(sol.dSource).toBe("hourReturn");
+    expect(sol.expectancyR).toBeNull();
+    // no spread yet: s_cost is left out, the rest is scaled back to 100
+    expect(sol.components.cost).toBeUndefined();
+    expect(sol.features.spreadBps).toBeNull();
+    expect(sol.features.rvolSource).toBe("24h");
+    expect(sol.reasons.length).toBeGreaterThan(0);
+    expect(sol.reasons.length).toBeLessThanOrEqual(3);
+    expect(engine.tick(ctx({ ts: T0 + 4000 }))).toBeNull();
+    expect(engine.tick(ctx({ ts: T0 + 5000 }))).not.toBeNull();
+  });
+
+  test("filters: wide spread, stale tick, NATR outside 0.15–3 %, warming symbols have no row", () => {
+    const { engine, book } = setup();
+    book("ETHUSDT", 100, 100.2); // 20 bps > 10
+    const flat = candles(0).map((k) => ({ ...k, h: k.c * 1.0001, l: k.c * 0.9999, c: 100, o: 100 }));
+    const event = engine.tick(ctx({
+      candles5m: (s) => (s === "SOLUSDT" ? flat : s === "BTCUSDT" ? null : series[s]),
+      lastTickAt: (s) => (s === "LOWUSDT" ? T0 - 31_000 : T0),
+      turnover: () => 500_000_000,
+    }))!;
+    expect(event.rows).toEqual([]);
+    expect(event.warmup).toEqual({ ready: 3, total: 4 });
+  });
+
+  test("spread feeds s_cost; funding is normalised to 8 h by fundingInfo and penalised in the direction of d", async () => {
+    const { engine, book, mark } = setup();
+    engine.tick(ctx()); // starts the fundingInfo load
+    await Promise.resolve();
+    await Promise.resolve();
+    book("ETHUSDT", 99.99, 100.01); // 2 bps
+    // ETH pays every 4 h: 0.03 % per 4 h = 0.06 % per 8 h ≥ 0.05 % → «толпа уже там» for a long; payment in 2 min
+    mark([{ s: "ETHUSDT", r: "0.0003", T: T0 + 5000 + 120_000 }]);
+    const eth = engine.tick(ctx({ ts: T0 + 5000 }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    expect(eth.side).toBe("long");
+    expect(eth.features.spreadBps).toBeCloseTo(2, 3);
+    expect(eth.components.cost).toBeDefined();
+    expect(eth.features.funding8h).toBeCloseTo(0.06, 6);
+    const codes = eth.penalties.map((p) => p.code);
+    expect(codes).toContain("crowdedFunding");
+    expect(codes).toContain("fundingSoon");
+    // the wiggle of the test candles is a saw: CHOP > 61.8 everywhere
+    expect(codes).toContain("chop");
+  });
+
+  test("an active Signal gives d and s_setup; the 1h profile is loaded once a day and replaces the 24h RVOL", async () => {
+    const { engine, jobs } = setup();
+    const breakout = {
+      id: "b", symbol: "ETHUSDT", side: "short", state: "breaking", level: 1, price: 1, distPct: 0, distAtr: 0, rvol: 2,
+      oiChg3Pct: 1, strength: 80, overheated: false, since: T0, stateSince: T0,
+    } as BreakoutRow;
+    const first = engine.tick(ctx({ breakouts: [breakout] }))!;
+    const eth = first.rows.find((r) => r.symbol === "ETHUSDT")!;
+    expect(eth.side).toBe("short");
+    expect(eth.dSource).toBe("signal");
+    expect(eth.signal).toEqual({ kind: "breakout15m", state: "breaking", strength: 80 });
+    expect(eth.components.setup).toBeCloseTo(0.64, 9); // 0.8 × 80 / 100
+    expect(jobs.map((j) => j.key).sort()).toEqual(["BTCUSDT@tod", "ETHUSDT@tod", "SOLUSDT@tod"]);
+    expect(jobs[0].weight).toBe(2); // limit 336
+
+    // the profile: 5 M per 1h candle at 12:00 UTC over the last days
+    const hourly = Array.from({ length: 5 }, (_, d) => ({ ...series.ETHUSDT[0], t: T0 - (d + 1) * 86_400_000, qv: 5_000_000, closed: true }));
+    const { engine: e2, jobs: jobs2 } = setup();
+    (e2 as unknown as { opts: { loadHourly: () => Promise<Candle[]> } }).opts.loadHourly = async () => hourly;
+    e2.tick(ctx());
+    await jobs2.find((j) => j.key === "ETHUSDT@tod")!.run();
+    const row = e2.tick(ctx({ ts: T0 + 5000 }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    expect(row.features.rvolSource).toBe("tod");
+    // 12 candles × 20 M = 240 M in the last hour against a mean 12:00 hour of 5 M → 48×
+    expect(row.features.rvolTod1h).toBe(48);
+  });
+
+  test("weights come from the settings at every recalculation", () => {
+    const onlyLiq = { eff: 0, cost: 0, act: 0, setup: 0, liq: 1, vol: 0, flow: 0, ind: 0 };
+    const { engine } = setup({ weights: onlyLiq });
+    const rows = engine.tick(ctx())!.rows;
+    // liq = log₁₀(500M / 20M) / log₁₀ 50 = 0.8228 → SR 82.3 minus penalties
+    const btc = rows.find((r) => r.symbol === "BTCUSDT")!;
+    const penalty = btc.penalties.reduce((s, p) => s + p.points, 0);
+    expect(btc.srRaw).toBeCloseTo(Math.max(0, 82.3 - penalty), 1);
+  });
+
+  test("pickSignals: an active Impulse or a Breakout that has not failed; the strongest setup wins", () => {
+    const imp = { symbol: "A", side: "long", state: "active" } as ImpulseRow;
+    const tail = { symbol: "B", side: "long", state: "tail" } as ImpulseRow;
+    const prep = { symbol: "A", side: "short", state: "preparing", strength: 90 } as BreakoutRow;
+    const conf = { symbol: "C", side: "short", state: "confirmed", strength: 60 } as BreakoutRow;
+    const failed = { symbol: "D", side: "short", state: "failed", strength: 60 } as BreakoutRow;
+    const out = pickSignals([imp, tail], [prep, conf, failed]);
+    expect(out.get("A")).toEqual({ kind: "breakout15m", side: "short", state: "preparing", strength: 90 }); // 0.54 > 0.5
+    expect(out.has("B")).toBe(false);
+    expect(out.get("C")?.side).toBe("short");
+    expect(out.has("D")).toBe(false);
+  });
+});
