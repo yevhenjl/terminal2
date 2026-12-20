@@ -104,6 +104,35 @@ describe("big-trade tape (PRD §8)", () => {
   });
 });
 
+describe("review fixes", () => {
+  test("once the turnover is known, prints let in under the floor that are below the new threshold go", () => {
+    const tape = new BigTradeTape();
+    tape.add(trade(0, 100, 200, false)); // 20 000
+    tape.add(trade(1_000, 100, 600, true)); // 60 000: a circle under the floor
+    tape.add(trade(2_000, 100, 3_000, false)); // 300 000
+    expect(tape.rows()).toHaveLength(3);
+    expect(tape.bubbles()).toHaveLength(2);
+    tape.setTurnover(500_000); // threshold 50 000, circles from 250 000
+    expect(tape.rows().map((p) => p.usdt)).toEqual([300_000, 60_000]);
+    expect(tape.bubbles().map((p) => p.usdt)).toEqual([300_000]);
+  });
+
+  test("the fill buffer holds one minute even when nothing reads it", () => {
+    const tape = new BigTradeTape();
+    for (let i = 0; i < 200_000; i++) tape.add(trade(i * 10, 100, 0.01, i % 2 === 0));
+    const held = (tape as unknown as { fills: unknown[]; fillHead: number });
+    expect(held.fills.length - held.fillHead).toBeLessThanOrEqual(6_001);
+    expect(held.fills.length).toBeLessThanOrEqual(12_002);
+  });
+
+  test("a quiet minute empties the fills by the clock", () => {
+    const tape = new BigTradeTape();
+    tape.add(trade(1_000, 99.5, 10, true));
+    expect(tape.filled("bid", 99, 100, 30_000)).toBeCloseTo(995);
+    expect(tape.filled("bid", 99, 100, 61_001)).toBe(0);
+  });
+});
+
 // Acceptance of ticket 26: on the fixture the tape shows every print above the threshold
 describe("big-trade tape on the committed recording", () => {
   const recording = parseRecording(readFileSync("fixtures/recording.jsonl", "utf8"));
@@ -116,7 +145,8 @@ describe("big-trade tape on the committed recording", () => {
 
   test("every merged print at or above the threshold is in the tape, nothing below it", () => {
     expect(trades.length).toBeGreaterThan(1_000);
-    // a threshold the recording reaches: some prints above it, most below
+    // the app's own threshold on this recording (≈1.7M from the recorded 5m turnover, checked in e2e/fixtures.spec.ts)
+    // is above every recorded print; a lower one makes the rule visible: some prints above it, most below
     const qvPerMin = 1_500_000;
     const threshold = turnoverThreshold(DEFAULTS.tape, qvPerMin);
     const tape = new BigTradeTape({ ...DEFAULTS.tape, keep: 100_000 });

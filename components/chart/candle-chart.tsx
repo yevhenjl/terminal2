@@ -51,6 +51,10 @@ import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { BookSource, Candle, HtfTF, Settings, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
+
+// End of the Walls' «last minute» of fills (PRD §8): the exchange clock live; a replayed recording's trades are days
+// old, so there the minute ends at the newest trade. The offset is small next to a minute: our clock is enough
+const fillNow = () => (process.env.NEXT_PUBLIC_FIXTURES === "1" ? -Infinity : Date.now());
 // Volume projection, pane legends and pane geometry; once a second would show the tail late
 const PANES_TICK_MS = 500;
 
@@ -305,7 +309,7 @@ export function CandleChart({
       bookRef.current?.setFilled(null);
       return;
     }
-    const filled = (side: "bid" | "ask", from: number, to: number) => tape.tape.filled(side, from, to);
+    const filled = (side: "bid" | "ask", from: number, to: number) => tape.tape.filled(side, from, to, fillNow());
     bookRef.current?.setFilled(filled);
     const draw = () => {
       const { bubbles: prints } = tape.snapshot();
@@ -315,7 +319,8 @@ export function CandleChart({
       container.dataset.tapeChartThreshold = String(Math.round(tape.tape.chartThreshold()));
     };
     const turnover = () => {
-      if (container.dataset.key !== `${symbol}|${tf}`) return;
+      // fresh candles of this symbol only: a cached series may be hours old, the previous symbol's is another market
+      if (container.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network") return;
       tape.setTurnover(hourTurnoverPerMin(shownRef.current, candleMs));
     };
     turnover();
@@ -794,7 +799,7 @@ export function CandleChart({
       container.dataset.bookWalls = frame.walls
         .map((w) => `${w.side}:${w.from}:${Math.round(w.usdt)}:${w.confirmed ? "on" : "new"}:${Math.round(w.ageSec)}`).join(" ");
       container.dataset.bookWallFills = tapeRef.current
-        ? frame.walls.map((w) => `${w.side}:${w.from}:${Math.round(tapeRef.current!.tape.filled(w.side, w.from, w.to))}`).join(" ")
+        ? frame.walls.map((w) => `${w.side}:${w.from}:${Math.round(tapeRef.current!.tape.filled(w.side, w.from, w.to, fillNow()))}`).join(" ")
         : "";
       container.dataset.bookPulled = frame.pulled.map((p) => `${p.side}:${p.price}:${Math.round(p.usdt)}`).join(" ");
       container.dataset.bookImbalance = frame.imbalance.map((b) => `${b.pct}:${b.value ?? ""}`).join(" ");
@@ -1129,7 +1134,7 @@ function BookTooltip({ store, symbol, tape }: { store: StripHoverStore; symbol: 
                 {wall.confirmed ? "Плотность" : "Плотность (новая)"}, живёт {Math.round(wall.ageSec)} с · {wall.distPct.toFixed(2)}%
                 {wall.distAtr !== null && ` · ${wall.distAtr.toFixed(1)} ATR`}
                 {wall.absorbSec !== null && ` · поглощение ${formatAbsorb(wall.absorbSec)}`}
-                {tape?.symbol === symbol && ` · исполнено за 1 мин ${formatUsdt(tape.tape.filled(wall.side, wall.from, wall.to))}`}
+                {tape?.symbol === symbol && ` · исполнено за 1 мин ${formatUsdt(tape.tape.filled(wall.side, wall.from, wall.to, fillNow()))}`}
               </div>
             )}
           </div>

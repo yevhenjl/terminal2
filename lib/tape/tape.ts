@@ -76,7 +76,16 @@ export class BigTradeTape {
 
   /** Average 1m turnover of the symbol over the last hour, USDT (from the chart's closed candles). */
   setTurnover(qvPerMin: number | null): void {
+    const before = this.threshold();
     this.qvPerMin = qvPerMin;
+    const threshold = this.threshold();
+    if (threshold <= before) return;
+    // prints let in under the floor before the symbol's turnover was known are not «large» for it: they go
+    const chart = this.chartThreshold();
+    this.rowsList = this.rowsList.filter((p) => p.usdt >= threshold);
+    this.bubbleList = this.bubbleList.filter((p) => p.usdt >= chart);
+    if (this.open && this.open.usdt < threshold) this.open.inTape = false;
+    if (this.open && this.open.usdt < chart) this.open.onChart = false;
   }
 
   threshold(): number {
@@ -120,10 +129,11 @@ export class BigTradeTape {
 
   /**
    * USDT the aggressors filled over the last `fillWindowSec` at prices in `[from, to)`: sells for a bid Wall, buys for
-   * an ask Wall. The window ends at the newest trade, so a replay or a hidden tab does not empty it by the wall clock.
+   * an ask Wall. The window ends at `nowMs` (exchange clock) or at the newest trade if that is later; without `nowMs`
+   * (a replayed recording, whose times are days old) at the newest trade.
    */
-  filled(side: "bid" | "ask", from: number, to: number): number {
-    this.pruneFills();
+  filled(side: "bid" | "ask", from: number, to: number, nowMs = -Infinity): number {
+    this.pruneFills(nowMs);
     const sell = side === "bid";
     let sum = 0;
     for (let i = this.fillHead; i < this.fills.length; i++) {
@@ -155,14 +165,15 @@ export class BigTradeTape {
   private addFill(time: number, price: number, usdt: number, sell: boolean): void {
     this.fills.push({ time, price, usdt, sell });
     if (time > this.newest) this.newest = time;
-    // drop the head now and then rather than shifting the array on every trade
-    if (this.fillHead > 4096) this.pruneFills(true);
+    // the window moves with every trade, so the buffer holds one minute whether or not anything reads it
+    this.pruneFills();
   }
 
-  private pruneFills(compact = false): void {
-    const since = this.newest - this.cfg.fillWindowSec * 1000;
+  private pruneFills(nowMs = -Infinity): void {
+    const since = Math.max(this.newest, nowMs) - this.cfg.fillWindowSec * 1000;
     while (this.fillHead < this.fills.length && this.fills[this.fillHead].time <= since) this.fillHead++;
-    if (compact || this.fillHead > this.fills.length / 2) {
+    // the array is cut once its dead head is half of it (amortised O(1)), not shifted on every trade
+    if (this.fillHead > this.fills.length / 2) {
       this.fills.splice(0, this.fillHead);
       this.fillHead = 0;
     }

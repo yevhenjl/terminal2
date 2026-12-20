@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
-import { baseAsset, changePct, hourAgoOpen } from "./context-strip";
+import { baseAsset, changePct, hourAgoOpen, hourRefAt } from "./context-strip";
 
 const c = (t: number, o: number): Candle => ({ t, o, h: o, l: o, c: o, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: true });
 
@@ -17,5 +17,14 @@ describe("context strip (PRD §4)", () => {
     expect(changePct(null, 100)).toBeNull();
     expect(changePct(100, null)).toBeNull();
     expect(baseAsset("ETHUSDT")).toBe("ETH");
+  });
+});
+
+describe("1h reference at the clock", () => {
+  test("follows the minute of now − 1 h; falls back to 60 minutes before the newest candle", () => {
+    const candles = Array.from({ length: 61 }, (_, i) => ({ t: i * 60_000, o: 100 + i, h: 0, l: 0, c: 0, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: true }));
+    expect(hourRefAt(candles, 3_600_000 + 30_000)).toBe(100);
+    expect(hourRefAt(candles, 3_600_000 + 90_000)).toBe(101);
+    expect(hourRefAt(candles, 99 * 3_600_000)).toBe(100);
   });
 });

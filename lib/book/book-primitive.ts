@@ -45,6 +45,8 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   private shown = true;
   private scale: BookScale = STRIP.scale;
   private filled: WallFilled | null = null;
+  /** Fills of the Walls of the shown frame: computed once per frame, not on every redraw (crosshair moves redraw). */
+  private fillCache: { frame: BookFrame; fills: Map<string, number> } | null = null;
   private readonly views: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -80,6 +82,7 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   /** What the aggressors filled at a Wall over the last minute (PRD §8), shown after its sum; null: not shown. */
   setFilled(filled: WallFilled | null): void {
     this.filled = filled;
+    this.fillCache = null;
     this.params?.requestUpdate();
   }
 
@@ -94,6 +97,18 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   }
 
   updateAllViews(): void {}
+
+  private wallFill(frame: BookFrame, side: "bid" | "ask", from: number, to: number): number {
+    if (!this.filled) return 0;
+    if (this.fillCache?.frame !== frame) this.fillCache = { frame, fills: new Map() };
+    const key = `${side}:${from}`;
+    let usdt = this.fillCache.fills.get(key);
+    if (usdt === undefined) {
+      usdt = this.filled(side, from, to);
+      this.fillCache.fills.set(key, usdt);
+    }
+    return usdt;
+  }
 
   private y(price: number): number | null {
     return this.params?.series.priceToCoordinate(price) ?? null;
@@ -171,7 +186,7 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           ctx.globalAlpha = STRIP.alpha;
           if (w >= WALL.labelMinPx) {
             const text = wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая`;
-            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.filled?.(side, bin.from, bin.to) ?? 0) });
+            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.wallFill(frame, side, bin.from, bin.to)) });
           }
         }
       }
