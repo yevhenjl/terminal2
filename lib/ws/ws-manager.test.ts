@@ -72,6 +72,36 @@ describe("WsManager", () => {
     expect(reconnected).toEqual(["market"]);
   });
 
+  test("health counts connections lost after data, once per outage, not failed retries or a silent first try", async () => {
+    const { manager } = setup();
+    manager.subscribe("market", ["btcusdt@kline_5m"], () => {});
+    await advance(100);
+    server.dropAll(); // no data yet: a connection that never worked is not a drop
+    await advance(5000);
+    expect(manager.health()[0]).toMatchObject({ drops: 0, lastDropAt: null });
+
+    server.push("market", { e: "kline" });
+    await advance(10);
+    server.refusing = true;
+    server.dropAll();
+    const droppedAt = Date.now();
+    await advance(60_000); // many failed retries: still one outage
+    server.refusing = false;
+    await advance(40_000);
+    expect(manager.health()[0]).toMatchObject({ status: "open", drops: 1, lastDropAt: droppedAt });
+
+    server.push("market", { e: "kline" });
+    await advance(10);
+    server.dropAll();
+    await advance(5000);
+    expect(manager.health()[0].drops).toBe(2);
+
+    // reconnected but silent, then lost again: that connection never carried data, so no new drop
+    server.dropAll();
+    await advance(5000);
+    expect(manager.health()[0].drops).toBe(2);
+  });
+
   test("keeps trying while the network is off and recovers when it is back", async () => {
     const { manager } = setup();
     manager.subscribe("market", ["btcusdt@kline_5m"], () => {});

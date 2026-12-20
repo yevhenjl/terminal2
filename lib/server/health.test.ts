@@ -3,13 +3,13 @@ import { buildHealth, type HealthInput } from "./health";
 
 const base: HealthInput = {
   now: 1_000_000,
-  ws: [{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3 }],
+  ws: [{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null }],
   rest: {
     status: "ok", retryAfterSec: 0, resumeAt: null, usedWeight1m: 120, weightLimit1m: 2400, budget1m: 1200, queued: 0,
     futuresData: { used: 4, limit: 1000, windowSec: 300 },
     peakUsedWeight1m: 610, bans418: 0, rateLimited429: 0,
   },
-  clock: { offsetMs: 40, syncedAt: 990_000, warning: false },
+  clock: { offsetMs: 40, rttMs: 120, syncedAt: 990_000, warning: false },
   screener: {
     started: true, symbols: 517, focus: ["BTCUSDT"], candidates: ["ETHUSDT"],
     oiFallback: { symbols: [], requests5m: 0, cap5m: 500 },
@@ -20,7 +20,7 @@ const base: HealthInput = {
 describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
   test("reports WS status, last message time, used weight, clock offset and memory", () => {
     const h = buildHealth(base);
-    expect(h.ws).toEqual([{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3 }]);
+    expect(h.ws).toEqual([{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null }]);
     expect(h.rest.usedWeight1m).toBe(120);
     expect(h.rest.weightLimit1m).toBe(2400);
     expect(h.clock.offsetMs).toBe(40);
@@ -32,7 +32,7 @@ describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
   });
 
   test("a clock offset above 1 s is a warning", () => {
-    const h = buildHealth({ ...base, clock: { offsetMs: 1500, syncedAt: 990_000, warning: true } });
+    const h = buildHealth({ ...base, clock: { offsetMs: 1500, rttMs: 120, syncedAt: 990_000, warning: true } });
     expect(h.status).toBe("degraded");
     expect(h.warnings).toEqual([expect.stringContaining("1500")]);
   });

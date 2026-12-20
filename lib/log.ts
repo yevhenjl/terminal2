@@ -4,7 +4,11 @@ export interface Logger {
   warn(message: string, context?: Record<string, unknown>): void;
 }
 
+// `time` first: a long run's log is read against the clock (when did the connections drop?)
+const line = (level: string, message: string, context?: Record<string, unknown>) =>
+  JSON.stringify({ time: new Date().toISOString(), level, message, ...context });
+
 export const consoleLogger: Logger = {
-  info: (message, context) => console.info(JSON.stringify({ level: "info", message, ...context })),
-  warn: (message, context) => console.warn(JSON.stringify({ level: "warn", message, ...context })),
+  info: (message, context) => console.info(line("info", message, context)),
+  warn: (message, context) => console.warn(line("warn", message, context)),
 };

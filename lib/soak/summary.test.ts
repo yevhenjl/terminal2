@@ -65,6 +65,13 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(s.tabHeapLastHourMb).toBe(107.5); // 23.5 h and 24 h
   });
 
+  test("WebSocket drops add up the counter's increases, a server restart starting it from zero", () => {
+    const drops = [0, 2, 2, null, 5, 1, 3];
+    const s = summarizeSoak(drops.map((d, i) => sample(i * 60_000, { wsDrops: d })));
+    expect(s.wsDrops).toBe(2 + 3 + 1 + 2);
+    expect(formatSoakReport(s)).toContain("Обрывов WebSocket сервера: 8.");
+  });
+
   test("the report names the verdict and every check", () => {
     const report = formatSoakReport(summarizeSoak([sample(0), sample(HOUR, { bans418: 1 })]));
     expect(report).toContain("# Прогон M1 (1 ч): НЕ пройден");

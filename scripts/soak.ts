@@ -63,6 +63,8 @@ interface HealthPart {
   status?: string;
   memory?: { rssMb?: number; heapUsedMb?: number };
   rest?: { peakUsedWeight1m?: number; weightLimit1m?: number; bans418?: number; rateLimited429?: number };
+  ws?: { drops?: number }[];
+  clock?: { offsetMs?: number | null; rttMs?: number | null };
 }
 
 async function health(): Promise<HealthPart | null> {
@@ -165,11 +167,14 @@ async function main(): Promise<void> {
       healthStatus: h?.status ?? null,
       priceLatencyP95Ms: tab.crashed ? null : await priceLatencyP95(tab.page),
       tabCrashes: crashes,
+      wsDrops: h?.ws ? h.ws.reduce((sum, w) => sum + (w.drops ?? 0), 0) : null,
+      clockOffsetMs: h?.clock?.offsetMs ?? null,
+      clockRttMs: h?.clock?.rttMs ?? null,
     };
     samples.push(sample);
     appendFileSync(samplesFile, JSON.stringify(sample) + "\n");
     if (samples.length % 10 === 1) {
-      log(`tab ${sample.tabHeapMb} MB, server ${sample.serverRssMb} MB, peak weight ${sample.peakUsedWeight1m}/${sample.weightLimit1m}, 418: ${sample.bans418}, price latency p95 ${sample.priceLatencyP95Ms} ms`);
+      log(`tab ${sample.tabHeapMb} MB, server ${sample.serverRssMb} MB, peak weight ${sample.peakUsedWeight1m}/${sample.weightLimit1m}, 418: ${sample.bans418}, price latency p95 ${sample.priceLatencyP95Ms} ms, ws drops ${sample.wsDrops}, clock ${sample.clockOffsetMs} ms (rtt ${sample.clockRttMs})`);
     }
     if (Date.now() >= nextChurn && !tab.crashed) {
       await churn(tab.page, round++);

@@ -105,6 +105,8 @@ export const DEFAULTS = {
     banDefaultSec: 120,
     // Exchange clock offset via /fapi/v1/time (PRD §2); warn above clockWarnMs
     clockSyncMin: 10,
+    // Requests per sync (weight 1 each); the shortest round trip gives the offset
+    clockSamples: 5,
     clockWarnMs: 1000,
   },
 

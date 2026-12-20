@@ -16,6 +16,11 @@ export interface SoakSample {
   priceLatencyP95Ms: number | null;
   /** Tab crashes since the run started (the run then opens the page again). */
   tabCrashes: number;
+  /** Server WebSocket connections lost after data, summed over routes (`/api/health` `ws[].drops`); resets with the server. */
+  wsDrops?: number | null;
+  /** The server's clock offset against Binance and the round trip it came from, ms. */
+  clockOffsetMs?: number | null;
+  clockRttMs?: number | null;
 }
 
 export interface SoakTargets {
@@ -57,6 +62,8 @@ export interface SoakSummary {
   /** Longest pause between two samples, s: a laptop asleep freezes everything, and the wall clock runs on. */
   longestGapSec: number;
   tabCrashes: number;
+  /** Server WebSocket drops during the run (counter increases, a server restart counted from zero). */
+  wsDrops: number;
   /** Samples where `/api/health` said `degraded` (a WebSocket down, REST paused, clock off): for reading, not a check. */
   degradedSamples: number;
   max: { tabHeapMb: number | null; serverRssMb: number | null; peakWeightFrac: number | null };
@@ -118,6 +125,13 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
   const missedServer = sorted.filter((s) => s.serverRssMb === null).length;
   const tabCrashes = maxOf(sorted.map((s) => s.tabCrashes ?? 0)) ?? 0;
   const hours = round1((endedAt - startedAt) / HOUR);
+  let wsDrops = 0;
+  let lastDrops: number | null = null;
+  for (const d of sorted.map((s) => s.wsDrops ?? null)) {
+    if (d === null) continue;
+    wsDrops += lastDrops === null ? d : d >= lastDrops ? d - lastDrops : d;
+    lastDrops = d;
+  }
 
   const checks: SoakCheck[] = [
     { name: "Память вкладки (JS heap)", value: tabMax === null ? "нет данных" : `${round1(tabMax)} MB`, target: `< ${targets.tabHeapMb} MB`, ok: tabMax !== null && tabMax < targets.tabHeapMb },
@@ -154,6 +168,7 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
     missedServer,
     longestGapSec: Math.round(longestGapMs / 1000),
     tabCrashes,
+    wsDrops,
     degradedSamples: sorted.filter((s) => s.healthStatus === "degraded").length,
     max: { tabHeapMb: tabMax, serverRssMb: rssMax, peakWeightFrac: weightMax },
     tabHeapFirstHourMb: meanOf(numbers(firstHour, (s) => s.tabHeapMb)),
@@ -183,7 +198,7 @@ export function formatSoakReport(s: SoakSummary): string {
     "",
     `Вкладка, среднее за первый / последний час: ${mb(s.tabHeapFirstHourMb)} / ${mb(s.tabHeapLastHourMb)}.`,
     `Сервер, среднее за первый / последний час: ${mb(s.serverRssFirstHourMb)} / ${mb(s.serverRssLastHourMb)}.`,
-    `Ответов 429: ${s.rateLimited429}. Замеров, где /api/health был degraded: ${s.degradedSamples}.`,
+    `Ответов 429: ${s.rateLimited429}. Обрывов WebSocket сервера: ${s.wsDrops}. Замеров, где /api/health был degraded: ${s.degradedSamples}.`,
     "",
   ].join("\n");
 }
