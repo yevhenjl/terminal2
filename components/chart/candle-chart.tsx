@@ -41,7 +41,9 @@ import { formatUsdt, type BookScale } from "@/lib/book/bins";
 import { setImbalance } from "@/lib/book/imbalance-store";
 import type { BookFrame } from "@/lib/book/order-book";
 import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
-import { formatAbsorb, wallMarketContext } from "@/lib/book/walls";
+import { formatAbsorb, hourTurnoverPerMin, wallMarketContext } from "@/lib/book/walls";
+import { TapeBubblesPrimitive } from "@/lib/tape/bubbles-primitive";
+import type { TapeStore } from "@/lib/tape/tape-store";
 import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
@@ -79,6 +81,11 @@ export interface CandleChartProps {
   heatmapRecord?: boolean;
   /** Higher-timeframe period levels (PRD §5, switch «Уровни», key `L`); none when "off" or absent. */
   htfLevels?: "off" | HtfTF;
+  /**
+   * Big-trade tape of the shown symbol (PRD §8): the chart gives it the hour's 1m turnover for its threshold, draws
+   * its largest prints as circles and labels each Wall with what was filled at it over the last minute.
+   */
+  tape?: TapeStore;
 }
 
 export interface BookSettings {
@@ -124,7 +131,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off",
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -137,6 +144,9 @@ export function CandleChart({
   const bookRef = useRef<BookStripPrimitive | null>(null);
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
+  const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
+  // the tape of the shown symbol, read by the book frame handler for the Walls' fills
+  const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
   const fibZoneRef = useRef<readonly [number, number] | null>(null);
   // Higher-timeframe candles and POCs seen so far: switching the levels back draws them at once (PRD §5)
@@ -207,6 +217,7 @@ export function CandleChart({
 
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData };
+    tapeRef.current = tape;
     clockOffsetRef.current = clockOffsetMs;
     tfRef.current = tf;
     // the anchor is not touched while the lines are hidden: the click would change nothing visible
@@ -252,8 +263,13 @@ export function CandleChart({
     const bookPrimitive = new BookStripPrimitive();
     seriesRef.current.attachPrimitive(bookPrimitive);
     bookRef.current = bookPrimitive;
+    // the big prints over the candles and the levels, under nothing that the trader reads off the strip
+    const bubblesPrimitive = new TapeBubblesPrimitive();
+    seriesRef.current.attachPrimitive(bubblesPrimitive);
+    bubblesRef.current = bubblesPrimitive;
     return () => {
       chart.remove();
+      bubblesRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
       bookRef.current = null;
@@ -275,6 +291,45 @@ export function CandleChart({
       if (aggCheckRef.current === entry) aggCheckRef.current = null;
     };
   }, [ticker, symbol, tf]);
+
+  // Big-trade tape (PRD §8): once a second the tape gets the hour's 1m turnover of the shown candles for its threshold
+  // (only candles of this symbol: right after a switch the old symbol's are still shown); its prints of 5 thresholds
+  // and more are circles on the candles; each Wall label carries what was filled at it over the last minute
+  useEffect(() => {
+    const bubbles = bubblesRef.current;
+    const container = containerRef.current;
+    if (!bubbles || !container) return;
+    const candleMs = tfMs(tf);
+    if (!tape) {
+      bubbles.setPrints([], 0, candleMs);
+      bookRef.current?.setFilled(null);
+      return;
+    }
+    const filled = (side: "bid" | "ask", from: number, to: number) => tape.tape.filled(side, from, to);
+    bookRef.current?.setFilled(filled);
+    const draw = () => {
+      const { bubbles: prints } = tape.snapshot();
+      bubbles.setPrints(prints, tape.tape.chartThreshold(), candleMs);
+      // Read by the e2e tests: the circles themselves are drawn on the canvas
+      container.dataset.tapeBubbles = prints.map((p) => `${p.side}:${p.price}:${Math.round(p.usdt)}`).join(" ");
+      container.dataset.tapeChartThreshold = String(Math.round(tape.tape.chartThreshold()));
+    };
+    const turnover = () => {
+      if (container.dataset.key !== `${symbol}|${tf}`) return;
+      tape.setTurnover(hourTurnoverPerMin(shownRef.current, candleMs));
+    };
+    turnover();
+    draw();
+    const off = tape.subscribe(draw);
+    const timer = setInterval(turnover, 1000);
+    return () => {
+      off();
+      clearInterval(timer);
+      bubbles.setPrints([], 0, candleMs);
+      bookRef.current?.setFilled(null);
+      container.dataset.tapeBubbles = "";
+    };
+  }, [tape, symbol, tf]);
 
   // Volume pane: bars, SMA20 and the projection of the forming candle, or delta, or CVD (PRD §8)
   useEffect(() => {
@@ -672,7 +727,7 @@ export function CandleChart({
     // the previous symbol's frame must not be read as this one's
     for (const key of [
       "bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs", "bookSource", "bookExchanges", "bookRpi", "bookWalls",
-      "bookPulled", "bookImbalance",
+      "bookPulled", "bookImbalance", "bookWallFills",
     ] as const) {
       container.dataset[key] = "";
     }
@@ -738,6 +793,9 @@ export function CandleChart({
       container.dataset.bookTs = String(frame.ts);
       container.dataset.bookWalls = frame.walls
         .map((w) => `${w.side}:${w.from}:${Math.round(w.usdt)}:${w.confirmed ? "on" : "new"}:${Math.round(w.ageSec)}`).join(" ");
+      container.dataset.bookWallFills = tapeRef.current
+        ? frame.walls.map((w) => `${w.side}:${w.from}:${Math.round(tapeRef.current!.tape.filled(w.side, w.from, w.to))}`).join(" ")
+        : "";
       container.dataset.bookPulled = frame.pulled.map((p) => `${p.side}:${p.price}:${Math.round(p.usdt)}`).join(" ");
       container.dataset.bookImbalance = frame.imbalance.map((b) => `${b.pct}:${b.value ?? ""}`).join(" ");
       container.dataset.bookFrameAt = String(Date.now());
@@ -1020,7 +1078,7 @@ export function CandleChart({
           onChange={book?.onSourceChange}
         />
       )}
-      {bookShow && <BookTooltip store={stripHover} symbol={symbol} />}
+      {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} />}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
@@ -1043,7 +1101,7 @@ const coins = (usdt: number, price: number) => {
 
 // Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time.
 // It follows the pointer and each new frame on its own, so neither re-renders the chart
-function BookTooltip({ store, symbol }: { store: StripHoverStore; symbol: string }) {
+function BookTooltip({ store, symbol, tape }: { store: StripHoverStore; symbol: string; tape?: TapeStore }) {
   const hover = useStripHover(store);
   const bin = hover?.frame.symbol === symbol ? hover.frame.bins.find((b) => hover.price >= b.from && hover.price < b.to) : undefined;
   if (!hover || !bin) return null;
@@ -1071,6 +1129,7 @@ function BookTooltip({ store, symbol }: { store: StripHoverStore; symbol: string
                 {wall.confirmed ? "Плотность" : "Плотность (новая)"}, живёт {Math.round(wall.ageSec)} с · {wall.distPct.toFixed(2)}%
                 {wall.distAtr !== null && ` · ${wall.distAtr.toFixed(1)} ATR`}
                 {wall.absorbSec !== null && ` · поглощение ${formatAbsorb(wall.absorbSec)}`}
+                {tape?.symbol === symbol && ` · исполнено за 1 мин ${formatUsdt(tape.tape.filled(wall.side, wall.from, wall.to))}`}
               </div>
             )}
           </div>

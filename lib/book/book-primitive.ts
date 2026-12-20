@@ -11,6 +11,14 @@ const WALL = DEFAULTS.book.wall;
 
 const EXCHANGE_NAME: Record<BookExchange, string> = { bybit: "Bybit", binance: "Binance" };
 
+/** USDT the aggressors filled over the last minute at `[from, to)`: sells for a bid Wall, buys for an ask Wall. */
+export type WallFilled = (side: "bid" | "ask", from: number, to: number) => number;
+
+/** Suffix of a Wall label: `· исп. 120K` when its last minute ate into it (PRD §8), nothing below 1 USDT. */
+export function fillText(usdt: number): string {
+  return usdt >= 1 ? ` · исп. ${formatUsdt(usdt)}` : "";
+}
+
 /** What the strip says about one book that is not live, or null while it is. `exchange` null: the source as a whole. */
 export function statusText(status: BookStatus, exchange: BookExchange | null = null): string | null {
   const name = exchange ? `Стакан ${EXCHANGE_NAME[exchange]}` : "Стакан";
@@ -36,6 +44,7 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   private status: BookStatus = "idle";
   private shown = true;
   private scale: BookScale = STRIP.scale;
+  private filled: WallFilled | null = null;
   private readonly views: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -65,6 +74,12 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
   setShown(shown: boolean): void {
     if (shown === this.shown) return;
     this.shown = shown;
+    this.params?.requestUpdate();
+  }
+
+  /** What the aggressors filled at a Wall over the last minute (PRD §8), shown after its sum; null: not shown. */
+  setFilled(filled: WallFilled | null): void {
+    this.filled = filled;
     this.params?.requestUpdate();
   }
 
@@ -155,7 +170,8 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           }
           ctx.globalAlpha = STRIP.alpha;
           if (w >= WALL.labelMinPx) {
-            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая` });
+            const text = wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая`;
+            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.filled?.(side, bin.from, bin.to) ?? 0) });
           }
         }
       }

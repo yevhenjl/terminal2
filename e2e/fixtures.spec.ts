@@ -59,3 +59,19 @@ test("the app runs from fixtures without any external request", async ({ page, b
 test("the replay endpoint needs a stream name", async ({ request }) => {
   expect((await request.get("/api/fixtures/stream")).status()).toBe(400);
 });
+
+test("the BTC context strip follows the recorded whole-market feed once a second", async ({ page }) => {
+  await page.goto("/");
+  const price = page.getByTestId("context-BTCUSDT").getByTestId("context-price");
+  await expect(price).toHaveText(/^\d+(\.\d+)?$/);
+  // every change of the shown price over 6 s, with the time it came
+  const changes = await price.evaluate((el) => new Promise<number[]>((resolve) => {
+    const at: number[] = [];
+    new MutationObserver(() => at.push(performance.now())).observe(el, { childList: true, characterData: true, subtree: true });
+    setTimeout(() => resolve(at), 6_000);
+  }));
+  expect(changes.length).toBeGreaterThanOrEqual(3);
+  // the server publishes once a second: no two updates come much closer than that
+  const gaps = changes.slice(1).map((t, i) => t - changes[i]);
+  expect(Math.min(...gaps)).toBeGreaterThan(700);
+});

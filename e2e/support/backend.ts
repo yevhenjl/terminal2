@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
+import { CONTEXT_KLINES_LIMIT } from "../../lib/context/context-strip";
 import { forceRealWebSocket } from "./real-websocket";
 import { mockSettings } from "./settings";
 
@@ -60,6 +61,8 @@ export interface BackendOptions {
 
 export interface Backend {
   klinesRequests: { tf: TF | HtfTF; limit: number; endTime?: number }[];
+  /** Symbols of the header context strip's 1m loads (PRD §4), kept out of `klinesRequests`. */
+  contextKlines: string[];
   /** PUT bodies the page sent to the settings stand-in. */
   settingsPuts: Partial<Settings>[];
   /** `/api/oi` requests: the timeframe, `endTime` and `source` of each. */
@@ -78,7 +81,7 @@ export interface Backend {
 export async function mockBackend(page: Page, opts: BackendOptions = {}): Promise<Backend> {
   await forceRealWebSocket(page);
   const backend: Backend = {
-    klinesRequests: [], settingsPuts: [], oiRequests: [], oiLiveAt: [], sockets: () => connections, messages: [], push: () => {},
+    klinesRequests: [], contextKlines: [], settingsPuts: [], oiRequests: [], oiLiveAt: [], sockets: () => connections, messages: [], push: () => {},
   };
   let connections = 0;
   const active = new Set<WebSocketRoute>();
@@ -89,6 +92,11 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     const tf = url.searchParams.get("tf") as TF | HtfTF;
     const limit = Number(url.searchParams.get("limit"));
     const endTime = url.searchParams.get("endTime");
+    // the header context strip's BTC / ETH 1h reference: counted on its own, so the chart's requests stay readable
+    if (tf === "1m" && limit === CONTEXT_KLINES_LIMIT && !endTime) {
+      backend.contextKlines.push(url.searchParams.get("symbol") ?? "");
+      return route.fulfill({ json: { candles: makeCandles("1m", limit) } });
+    }
     backend.klinesRequests.push({ tf, limit, ...(endTime && { endTime: Number(endTime) }) });
     const delay = opts.klinesDelayMs?.(tf, backend.klinesRequests.length) ?? 0;
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));

@@ -6,7 +6,7 @@ PRD: §4 «Полоса контекста», «Лента крупных сде
 
 **Blocked by:** 22 Walls and imbalance
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] On fixture the tape shows every print above the threshold
-- [ ] BTC/ETH strip updates once per second
+- [x] On fixture the tape shows every print above the threshold
+- [x] BTC/ETH strip updates once per second
