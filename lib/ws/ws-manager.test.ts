@@ -95,6 +95,11 @@ describe("WsManager", () => {
     server.dropAll();
     await advance(5000);
     expect(manager.health()[0].drops).toBe(2);
+
+    // reconnected but silent, then lost again: that connection never carried data, so no new drop
+    server.dropAll();
+    await advance(5000);
+    expect(manager.health()[0].drops).toBe(2);
   });
 
   test("keeps trying while the network is off and recovers when it is back", async () => {

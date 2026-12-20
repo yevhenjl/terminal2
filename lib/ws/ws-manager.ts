@@ -106,7 +106,7 @@ interface Route<R extends string> {
   connectedBefore: boolean;
   drops: number;
   lastDropAt: number | null;
-  /** A data message has arrived on this route at some point (a connection that never worked is not a drop). */
+  /** The current connection has delivered data: only such a connection counts as a drop when it is lost. */
   dataSeen: boolean;
   lastMessageAt: number | null;
   /** Outgoing messages waiting for a free slot in the per-second budget. */
@@ -230,6 +230,7 @@ export class WsManager<R extends string = WsRoute> {
   private connect(r: Route<R>): void {
     // A route that is down stays down (red) until a socket actually opens
     if (r.status !== "down") this.setStatus(r, r.connectedBefore || r.attempt > 0 ? "reconnecting" : "connecting");
+    r.dataSeen = false;
     let socket: WsSocket;
     try {
       socket = this.opts.createSocket(this.protocol.url(this.opts.baseUrl, r.route));
@@ -301,9 +302,10 @@ export class WsManager<R extends string = WsRoute> {
 
   private scheduleReconnect(r: Route<R>, reason: string): void {
     if (r.streams.size === 0) return this.goIdle(r);
-    if (!r.failedSinceData && r.dataSeen) {
+    if (r.dataSeen) {
       r.drops += 1;
       r.lastDropAt = Date.now();
+      r.dataSeen = false;
     }
     r.failedSinceData = true;
     const delay = backoffDelayMs(r.attempt, this.random);

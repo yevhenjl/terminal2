@@ -42,13 +42,20 @@ export class ClockSync {
   private rttMs: number | null = null;
   private syncedAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private inflight: Promise<void> | null = null;
   private readonly log: Logger;
 
   constructor(private readonly opts: ClockSyncOptions) {
     this.log = opts.log ?? consoleLogger;
   }
 
-  async sync(): Promise<void> {
+  /** One sync at a time: a call during a sync joins it (start, the timer and `/api/time` can all ask at once). */
+  sync(): Promise<void> {
+    this.inflight ??= this.runSync().finally(() => { this.inflight = null; });
+    return this.inflight;
+  }
+
+  private async runSync(): Promise<void> {
     const count = Math.max(1, this.opts.samples ?? DEFAULTS.rest.clockSamples);
     let best: TimeSample | null = null;
     let lastError: unknown = null;

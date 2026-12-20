@@ -116,6 +116,15 @@ describe("ClockSync", () => {
     expect(quietLog.warn).not.toHaveBeenCalled();
   });
 
+  test("a sync asked for while one runs joins it instead of sending more requests", async () => {
+    const fetchTime = vi.fn(exchange(25, 40));
+    const clock = new ClockSync({ fetchTime, log: quietLog });
+    await Promise.all([clock.sync(), clock.sync(), clock.sync()]);
+    expect(fetchTime).toHaveBeenCalledTimes(5);
+    await clock.sync();
+    expect(fetchTime).toHaveBeenCalledTimes(10);
+  });
+
   test("exchangeNow applies the offset", async () => {
     const clock = new ClockSync({ fetchTime: exchange(300), log: quietLog });
     await clock.sync();
