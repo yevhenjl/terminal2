@@ -44,9 +44,12 @@ export interface TopBarProps {
   /** Order book strip shown (PRD §6); the button and `B` switch it. */
   bookOn?: boolean;
   onToggleBook?: () => void;
+  /** Order book heatmap shown on this timeframe (PRD §6); the button and `T` switch it. */
+  heatmapOn?: boolean;
+  onToggleHeatmap?: () => void;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 300 ms from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -93,6 +96,15 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           data-testid="book-toggle"
         >
           Стакан
+        </button>
+      )}
+      {onToggleHeatmap && (
+        <button
+          type="button" onClick={onToggleHeatmap} aria-pressed={!!heatmapOn} title="Тепловая карта стакана под свечами (T)"
+          className={`rounded-md border px-2 py-0.5 text-xs ${heatmapOn ? "border-[#ff9100] text-[#ff9100]" : "border-input text-muted-foreground hover:text-foreground"}`}
+          data-testid="heatmap-toggle"
+        >
+          Карта
         </button>
       )}
       {bookOn && <BookImbalance symbol={symbol} />}

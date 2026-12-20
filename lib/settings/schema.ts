@@ -39,6 +39,7 @@ export const settingsSchema = {
   rpi: z.boolean(),
   bookShow: z.boolean(),
   bookScale: z.enum(["linear", "sqrt", "log"]),
+  heatmap: z.object({ "1m": z.boolean(), "5m": z.boolean(), "15m": z.boolean(), "1h": z.boolean() }),
   directionMode: z.enum(["momentum", "meanReversion", "auto"]),
   reversalPlan: z.boolean(),
   impulseMode: z.enum(["move", "volatility"]),
@@ -70,6 +71,7 @@ export function defaultSettings(): Settings {
     rpi: false,
     bookShow: true, // PRD §6: the strip is part of the main chart; `B` hides it
     bookScale: DEFAULTS.book.strip.scale,
+    heatmap: { ...DEFAULTS.book.heatmap.tfs }, // PRD §6: on by default for 5m; `T` switches it for the shown timeframe
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: false,
     impulseMode: DEFAULTS.screener.impulse.mode,

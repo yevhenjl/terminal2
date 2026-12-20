@@ -154,6 +154,25 @@ export const DEFAULTS = {
       alpha: 0.5,
       coverageDash: [4, 4] as readonly number[],
     },
+    // «Тепловая карта стакана во времени» (PRD §6): a column a second of `bins` bins of `stepPct` % of the price at open
+    // (±3% of mid), 3600 columns = 60 min in one Float32Array (≈ 1.7 MB); each candle shows the per-bin average over its
+    // seconds. Brightness: log of the sum normalised to the `percentile` of the visible area; bids blue → green, asks
+    // yellow → red, opacity ≤ maxAlpha. The page asks for it every `redrawMs`
+    heatmap: {
+      stepPct: 0.05,
+      bins: 120,
+      columns: 3600,
+      sampleMs: 1000,
+      redrawMs: 1000,
+      percentile: 0.99,
+      maxAlpha: 0.6,
+      colors: {
+        bid: [[41, 98, 255], [0, 230, 118]] as readonly (readonly [number, number, number])[],
+        ask: [[255, 235, 59], [255, 23, 68]] as readonly (readonly [number, number, number])[],
+      },
+      // on by default for 5m only (PRD §6), `T` switches it for the shown timeframe
+      tfs: { "1m": false, "5m": true, "15m": false, "1h": false } as Record<TF, boolean>,
+    },
     // Bybit `orderbook.full` sync (PRD §2): a snapshot older than the stream is asked again after this pause; a book
     // that is not live this long after its last snapshot request starts over (the PRD's «пересобирается за 2 с»)
     bybit: {
