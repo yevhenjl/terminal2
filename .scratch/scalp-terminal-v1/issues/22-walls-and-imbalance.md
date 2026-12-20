@@ -6,8 +6,8 @@ PRD: §6 «Поиск плотностей», «Дисбаланс», «Отри
 
 **Blocked by:** 21 Binance local book, Sum and RPI
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Wall rules unit-tested on a book fixture
-- [ ] Imbalance matches formula
-- [ ] Spoof label appears when a far Wall is pulled
+- [x] Wall rules unit-tested on a book fixture
+- [x] Imbalance matches formula
+- [x] Spoof label appears when a far Wall is pulled

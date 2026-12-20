@@ -34,6 +34,10 @@ export interface BookView {
   heightPx: number;
   /** The chart symbol's tickSize, decimal text. */
   tickSize: string;
+  /** ATR(14) of the chart's timeframe, for the distance of a Wall in ATR (PRD §6). */
+  atr?: number | null;
+  /** Average 1m turnover over the last hour, USDT, for a Wall's absorb time. */
+  qvPerMin?: number | null;
 }
 
 /** One exchange's own frame (the tests of this engine read it; the strip gets `OrderBook`'s `BookFrame`). */

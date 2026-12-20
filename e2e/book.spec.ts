@@ -219,3 +219,42 @@ test("the chart keeps ≥ 50 FPS with the strip on while it is zoomed and scroll
   console.log(`book strip FPS: ${measured.toFixed(1)}`);
   expect(measured).toBeGreaterThanOrEqual(50);
 });
+
+test("Walls are found on the replayed books, the top bar shows the imbalance, and a bar has a tooltip", async ({ page }) => {
+  await mockSettings(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
+  await bringBookIntoView(page);
+  // PRD §6: the real BTC book has Walls within ±3% of mid, whatever the zoom; each is «новая» until it has held 30 s
+  await expect.poll(async () => (await chart(page).getAttribute("data-book-walls")) ?? "", { timeout: 20_000 }).not.toBe("");
+  const walls = ((await chart(page).getAttribute("data-book-walls")) ?? "").split(" ").map((w) => w.split(":"));
+  for (const [side, from, usdt, state] of walls) {
+    expect(["bid", "ask"]).toContain(side);
+    expect(Math.abs(Number(from) / bookMid - 1)).toBeLessThanOrEqual(0.031);
+    expect(Number(usdt)).toBeGreaterThanOrEqual(25_000);
+    expect(["on", "new"]).toContain(state);
+  }
+  // «Дисбаланс» ±0.5% and ±1% in the top bar, each within −1…+1
+  await expect(page.getByTestId("book-imbalance")).toBeVisible();
+  for (const pct of ["0.5", "1"]) {
+    const value = Number(await page.getByTestId(`book-imbalance-${pct}`).getAttribute("data-value"));
+    expect(value).toBeGreaterThanOrEqual(-1);
+    expect(value).toBeLessThanOrEqual(1);
+  }
+  // hovering the strip over a bar shows its range and size
+  const box = (await chart(page).boundingBox())!;
+  const scaleWidth = 70;
+  const x = box.x + box.width - scaleWidth - 6;
+  let shown = false;
+  for (let y = box.y + 60; y < box.y + box.height * 0.55 && !shown; y += 6) {
+    await page.mouse.move(x, y);
+    shown = await page.getByTestId("book-tooltip").isVisible();
+  }
+  expect(shown).toBe(true);
+  await expect(page.getByTestId("book-tooltip")).toContainText("USDT");
+  await expect(page.getByTestId("book-tooltip")).toContainText("BTC");
+  // B hides the strip and the readout with it
+  await page.mouse.move(box.x + 50, box.y + 50);
+  await page.keyboard.press("b");
+  await expect(page.getByTestId("book-imbalance")).toHaveCount(0);
+});

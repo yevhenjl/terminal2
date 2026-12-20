@@ -1,8 +1,9 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { BookSource } from "@/lib/types";
-import { aggregateBooks, binStep, type Aggregated, type BookInput } from "./bins";
+import { aggregateBooks, binIndex, binStep, type Aggregated, type BookInput } from "./bins";
 import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
+import { findWalls, imbalance, WallTracker, type PulledWall, type Wall, type WallSide } from "./walls";
 
 export type BookExchange = "bybit" | "binance";
 
@@ -28,6 +29,17 @@ export interface BookFrame extends Aggregated {
   rpi: boolean;
   /** Exchange time of the newest book, ms; 0 before the first snapshot. */
   ts: number;
+  /** Mid of the source (best bid and best ask over its live books), chart units; null without both. */
+  mid: number | null;
+  /** Walls (PRD §6 «Поиск плотностей») within ±3% of mid, visible or not, confirmed or still «новая». */
+  walls: Wall[];
+  /** Walls pulled in the last few seconds («снята»). */
+  pulled: PulledWall[];
+  /**
+   * «Дисбаланс стакана» per band of `book.imbalance.bandsPct`: null without a mid or orders. `partial` when the band
+   * reaches past the coverage of every book of the source (Binance alone: its 1000 levels end near ±0.3% on BTC).
+   */
+  imbalance: { pct: number; value: number | null; partial: boolean }[];
 }
 
 /**
@@ -38,11 +50,13 @@ export interface BookFrame extends Aggregated {
 export class OrderBook {
   private symbol = "";
   private options: BookOptions = { source: DEFAULTS.book.source, rpi: false };
+  private readonly walls = new WallTracker();
 
   constructor(private readonly bybit: BybitBookEngine, private readonly binance: BinanceBookEngine) {}
 
   open(symbol: string, options: BookOptions = this.options): void {
     if (symbol !== this.symbol) {
+      this.walls.reset();
       this.bybit.close();
       this.binance.close();
     }
@@ -51,6 +65,8 @@ export class OrderBook {
   }
 
   configure(options: BookOptions): void {
+    // another set of books: the Walls of the previous one are not these
+    if (options.source !== this.options.source) this.walls.reset();
     this.options = options;
     if (!this.symbol) return;
     const { source } = options;
@@ -70,6 +86,7 @@ export class OrderBook {
 
   close(): void {
     this.symbol = "";
+    this.walls.reset();
     this.bybit.close();
     this.binance.close();
   }
@@ -121,9 +138,61 @@ export class OrderBook {
         ts = Math.max(ts, book.ts());
       }
     }
-    const { bins, maxUsdt } = aggregateBooks(inputs, { from: view.from, to: view.to, step });
+    const mid = midOf(inputs);
+    // the Walls are looked for within ±3% of mid whatever the zoom: the bins are summed over the view and that window
+    // together, with the view's step
+    const range = DEFAULTS.book.rangePct / 100;
+    const wide = mid === null
+      ? { from: view.from, to: view.to }
+      : { from: Math.min(view.from, mid * (1 - range)), to: Math.max(view.to, mid * (1 + range)) };
+    const all = aggregateBooks(inputs, { ...wide, step });
+    const lo = binIndex(Math.min(view.from, view.to), step);
+    const hi = binIndex(Math.max(view.from, view.to), step);
+    const bins = all.bins.filter((b) => {
+      const i = binIndex((b.from + b.to) / 2, step);
+      return i >= lo && i <= hi;
+    });
+    const maxUsdt = bins.reduce((m, b) => Math.max(m, b.bidUsdt, b.askUsdt), 0);
+    let walls: Wall[] = [];
+    let pulled: PulledWall[] = [];
+    if (mid === null || inputs.length === 0) {
+      this.walls.reset();
+    } else {
+      // the window of rule 1 stops where no book of the source knows anything more
+      const widest = (side: "bid" | "ask") => {
+        let bound: number | null = null;
+        for (const c of coverage) {
+          const v = c[side];
+          if (v === null) return null;
+          bound = bound === null ? v : side === "bid" ? Math.min(bound, v) : Math.max(bound, v);
+        }
+        return bound;
+      };
+      const candidates = findWalls({ bins: all.bins, mid, coverage: { bid: widest("bid"), ask: widest("ask") } });
+      ({ walls, pulled } = this.walls.update(candidates, {
+        now: ts, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from, to),
+      }));
+      for (const bin of bins) {
+        const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);
+        if (!wall) continue;
+        bin.isWall = true;
+        bin.wallAgeSec = wall.ageSec;
+        if (wall.absorbSec !== null) bin.absorbSec = wall.absorbSec;
+      }
+    }
+    const bands = DEFAULTS.book.imbalance.bandsPct.map((pct) => {
+      if (mid === null) return { pct, value: null, partial: false };
+      const lowEdge = mid * (1 - pct / 100);
+      const highEdge = mid * (1 + pct / 100);
+      const b = sideUsdt(inputs, "bid", lowEdge, Infinity);
+      const a = sideUsdt(inputs, "ask", -Infinity, highEdge, true);
+      // in «Сумма» Bybit's 10 000 levels cover what Binance's 1000 do not: approximate only when no book covers the band
+      const partial = coverage.length > 0 && coverage.every((c) => (c.bid !== null && c.bid > lowEdge) || (c.ask !== null && c.ask < highEdge));
+      return { pct, value: imbalance(b, a), partial };
+    });
     return {
       symbol: this.symbol, status: combined(exchanges.map((e) => e.status)), source, exchanges, step, bins, maxUsdt, coverage, rpi, ts,
+      mid, walls, pulled, imbalance: bands,
     };
   }
 }
@@ -131,4 +200,36 @@ export class OrderBook {
 /** `live` when all are; else the first that is not (an empty list is `idle`). */
 function combined(statuses: BookStatus[]): BookStatus {
   return statuses.find((s) => s !== "live") ?? (statuses.length > 0 ? "live" : "idle");
+}
+
+const inside = (price: number, isBid: boolean, clip?: { bid: number | null; ask: number | null }) =>
+  !clip || (isBid ? clip.bid === null || price >= clip.bid : clip.ask === null || price <= clip.ask);
+
+/** Best bid and best ask over the books (chart units, inside each book's clip); their middle, or null without both. */
+function midOf(inputs: readonly BookInput[]): number | null {
+  let bid = -Infinity;
+  let ask = Infinity;
+  for (const input of inputs) {
+    for (const p of input.sides.bids.keys()) if (p / input.priceDiv > bid && inside(p, true, input.clip)) bid = p / input.priceDiv;
+    for (const p of input.sides.asks.keys()) if (p / input.priceDiv < ask && inside(p, false, input.clip)) ask = p / input.priceDiv;
+  }
+  return Number.isFinite(bid) && Number.isFinite(ask) ? (bid + ask) / 2 : null;
+}
+
+/**
+ * USDT the books hold on `side` with chart price in [from, to) (or [from, to] with `closed`), inside each book's clip;
+ * the RPI layer is not counted (it is not resting liquidity a market order can count on).
+ */
+function sideUsdt(inputs: readonly BookInput[], side: WallSide, from: number, to: number, closed = false): number {
+  let sum = 0;
+  for (const input of inputs) {
+    const levels = side === "bid" ? input.sides.bids : input.sides.asks;
+    for (const [p, q] of levels) {
+      const price = p / input.priceDiv;
+      if (price < from || price > to || (!closed && price === to)) continue;
+      if (!inside(p, side === "bid", input.clip)) continue;
+      sum += p * q;
+    }
+  }
+  return sum;
 }

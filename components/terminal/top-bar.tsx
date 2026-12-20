@@ -1,3 +1,4 @@
+import { BookImbalance } from "@/components/terminal/book-imbalance";
 import { HeaderMarket } from "@/components/terminal/header-market";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
 import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
@@ -94,6 +95,7 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           Стакан
         </button>
       )}
+      {bookOn && <BookImbalance symbol={symbol} />}
       {clockWarningMs !== null && (
         <span className="ml-auto text-xs text-yellow-500" data-testid="clock-warning">
           Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с
