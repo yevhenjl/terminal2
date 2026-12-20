@@ -99,6 +99,26 @@ test("the heatmap keeps its history while the strip is hidden", async ({ page })
   const columns = Number(await chart(page).getAttribute("data-heatmap-columns"));
   await expect.poll(async () => Number(await chart(page).getAttribute("data-heatmap-columns")), { timeout: 10_000 }).toBeGreaterThan(columns + 1);
   expect(await chart(page).getAttribute("data-heatmap-since")).toBe(since);
+  // a glance at 15m (where the heatmap is off) keeps recording: back on 5m the history still starts where it did
+  await page.keyboard.press("3");
+  await expect(chart(page)).toHaveAttribute("data-heatmap", "off");
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("2");
+  await expect(chart(page)).toHaveAttribute("data-heatmap", "on");
+  await expect.poll(() => chart(page).getAttribute("data-heatmap-since"), { timeout: 10_000 }).toBe(since);
+});
+
+test("after a timeframe switch the heatmap's candles are the new timeframe's", async ({ page }) => {
+  await mockSettings(page, { heatmap: { "1m": false, "5m": true, "15m": true, "1h": true } });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
+  await expect.poll(async () => Number(await chart(page).getAttribute("data-heatmap-columns")), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  for (const [key, tfMs] of [["4", 3_600_000], ["3", 900_000]] as const) {
+    await page.keyboard.press(key);
+    await expect.poll(async () => (await chart(page).getAttribute("data-heatmap-candles")) ?? "", { timeout: 10_000 }).not.toBe("");
+    const candles = ((await chart(page).getAttribute("data-heatmap-candles")) ?? "").split(" ").map((c) => Number(c.split(":")[0]));
+    for (const t of candles) expect(t % tfMs).toBe(0);
+  }
 });
 
 test("the chart keeps ≥ 50 FPS with the heatmap and the strip on while it is zoomed and scrolled", async ({ page }) => {

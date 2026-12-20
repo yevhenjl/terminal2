@@ -279,7 +279,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
-            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]}
+            levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
           />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

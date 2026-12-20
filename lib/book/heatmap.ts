@@ -189,6 +189,8 @@ export function heatColor(side: "bid" | "ask", b: number, maxAlpha: number = CFG
 /** What the page gets: the averages of the candles from `fromT` on, the step and the start of the history. */
 export interface HeatmapFrame {
   symbol: string;
+  /** The timeframe the candles are bucketed by, ms. */
+  tfMs: number;
   step: number;
   /** Exchange time of the oldest column, ms: «история с HH:MM»; null before the first one. */
   since: number | null;
@@ -229,7 +231,7 @@ export class HeatmapRecorder {
   frame(symbol: string, tfMs: number, offsetMs: number, fromT = -Infinity): HeatmapFrame {
     const first = this.buffer.firstTime();
     return {
-      symbol, step: this.stepValue ?? 0, since: first === null ? null : first + offsetMs, columns: this.buffer.count(),
+      symbol, tfMs, step: this.stepValue ?? 0, since: first === null ? null : first + offsetMs, columns: this.buffer.count(),
       candles: this.stepValue === null ? [] : candleAverages(this.buffer, tfMs, offsetMs).filter((c) => c.t + tfMs > fromT),
     };
   }

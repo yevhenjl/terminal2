@@ -149,6 +149,11 @@ export class OrderBook {
     this.heat.sample(now, inputs, midOf(inputs), { bid: widest("bid"), ask: widest("ask") }, this.tickSize);
   }
 
+  /** The chart symbol's tickSize (it fixes Δ_hm at the first column of the heatmap). */
+  setTickSize(tickSize: string): void {
+    this.tickSize = tickSize;
+  }
+
   /** The heatmap's candle averages from `fromT` (ms) on; `tickSize` is the chart symbol's (it fixes Δ_hm at the first column). */
   heatmap(request: { tfMs: number; offsetMs: number; fromT: number; tickSize: string }): HeatmapFrame {
     this.tickSize = request.tickSize;

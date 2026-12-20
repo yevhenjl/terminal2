@@ -67,6 +67,8 @@ export class BookClient {
   }
 
   onHeatmap(fn: (frame: HeatmapFrame) => void): void {
+    // a reply to a request made for the previous listener (another timeframe) must not hold off the next request
+    this.heatWaiting = 0;
     this.heatmapListener = fn;
   }
 
@@ -105,6 +107,11 @@ export class BookClient {
     this.waitingSince = Date.now();
     this.send({ type: "frame", id: this.waiting, view });
     return true;
+  }
+
+  /** The chart symbol's tickSize, once known: the heatmap's step is whole ticks of it (PRD §6). */
+  setTickSize(symbol: string, tickSize: string): void {
+    this.send({ type: "tickSize", symbol, tickSize });
   }
 
   /** Asks for the heatmap's candles (PRD §6); false when the previous request is still out. */

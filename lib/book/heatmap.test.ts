@@ -235,6 +235,25 @@ describe("OrderBook heatmap", () => {
     expect(candle.ask[at(100.1)]).toBeCloseTo(1001);
   });
 
+  it("records once the page has sent the tickSize, before the heatmap is ever asked for", () => {
+    const { book } = binanceOnly(liveBook());
+    book.open("BTCUSDT", { source: "binance", rpi: false });
+    book.sampleHeatmap(0);
+    book.setTickSize("0.01");
+    book.sampleHeatmap(1000);
+    expect(book.heatmap(request).columns).toBe(1);
+    // another symbol: its own tickSize is awaited again
+    book.open("ETHUSDT", { source: "binance", rpi: false });
+    book.sampleHeatmap(2000);
+    expect(book.heatmap({ ...request, tickSize: "0.01" }).columns).toBe(0);
+  });
+
+  it("echoes the timeframe the candles were bucketed by", () => {
+    const { book } = binanceOnly(liveBook());
+    book.open("BTCUSDT", { source: "binance", rpi: false });
+    expect(book.heatmap({ ...request, tfMs: 900_000 }).tfMs).toBe(900_000);
+  });
+
   it("skips the seconds the book is not live, and starts over on another symbol or source", () => {
     const { state, book } = binanceOnly(liveBook());
     book.open("BTCUSDT", { source: "binance", rpi: false });

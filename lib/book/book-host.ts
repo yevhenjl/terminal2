@@ -18,7 +18,8 @@ export type BookRequest =
   | { type: "rebuild" }
   | { type: "close" }
   | { type: "frame"; id: number; view: BookView }
-  | { type: "heatmap"; id: number; request: HeatmapRequest };
+  | { type: "heatmap"; id: number; request: HeatmapRequest }
+  | { type: "tickSize"; symbol: string; tickSize: string };
 
 /** The heatmap's candles from `fromT` on (ms, exchange clock) for a chart of `tfMs`; `offsetMs` = exchange − browser clock. */
 export interface HeatmapRequest {
@@ -131,6 +132,9 @@ export function createBookHost(post: (reply: BookReply) => void): (request: Book
         return;
       case "frame":
         post({ type: "frame", id: request.id, frame: book.frame(request.view) });
+        return;
+      case "tickSize":
+        if (request.symbol === currentSymbol) book.setTickSize(request.tickSize);
         return;
       case "heatmap":
         post({ type: "heatmap", id: request.id, frame: book.heatmap(request.request) });

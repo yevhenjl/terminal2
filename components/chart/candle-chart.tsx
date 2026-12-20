@@ -73,6 +73,8 @@ export interface CandleChartProps {
   book?: BookSettings;
   /** The order book heatmap under the candles (PRD §6, key `T`), from the same Book Source as the strip. */
   heatmap?: boolean;
+  /** The heatmap is on for some timeframe: the books stay open and the worker keeps recording, drawn or not. */
+  heatmapRecord?: boolean;
 }
 
 export interface BookSettings {
@@ -118,7 +120,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -605,17 +607,20 @@ export function CandleChart({
   // visible price range at most every `book.strip.redrawMs`; the sockets are closed while the strip is hidden
   const bookShow = book?.show ?? false;
   // the books are open while the strip or the heatmap needs them
-  const bookActive = bookShow || heatmap;
+  // (the heatmap records while it is on for any timeframe: a glance at another one must not drop its history)
+  const bookActive = bookShow || heatmap || heatmapRecord;
   const bookScale = book?.scale ?? DEFAULTS.book.strip.scale;
   const bookSource = book?.source ?? DEFAULTS.book.source;
   const bookRpi = book?.rpi ?? false;
   const bookOptionsRef = useRef({ source: bookSource, rpi: bookRpi });
   const [bookClient, setBookClient] = useState<BookClient | null>(null);
+  const bookClientRef = useRef<BookClient | null>(null);
   // what the strip shows now (`sum` falls back to Binance off Bybit) and the price scale's width, for the header
   const [shownSource, setShownSource] = useState<{ symbol: string; source: BookSource } | null>(null);
   const [scaleWidth, setScaleWidth] = useState(0);
   useEffect(() => {
     const client = new BookClient();
+    bookClientRef.current = client;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the worker exists only in the browser, after mount
     setBookClient(client);
     return () => client.dispose();
@@ -662,12 +667,35 @@ export function CandleChart({
       bookClient.close();
       return;
     }
+    // back from a hidden tab the browser may have slowed the timers and the sockets: every book starts over from a
+    // fresh snapshot rather than trusting what it kept. A glance at another tab (under `rebuildAfterHiddenMs`) is not
+    // worth the snapshots' REST weight
+    let hiddenAt = document.hidden ? Date.now() : null;
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenAt ??= Date.now();
+        return;
+      }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      if (away < DEFAULTS.book.strip.rebuildAfterHiddenMs) return;
+      bookClient.rebuild();
+      container.dataset.bookRebuiltAt = String(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const offVisibility = () => document.removeEventListener("visibilitychange", onVisibility);
+    // the heatmap fixes its bin step in ticks of the symbol: the worker gets the tickSize as soon as it is known
+    const sendTickSize = () => {
+      const known = tickSizeRef.current;
+      if (known?.symbol === symbol) bookClient.setTickSize(symbol, known.tickSize);
+    };
     if (!bookShow) {
       // the heatmap alone: the books stay open for it, the strip asks for nothing
       bookClient.onStatus(() => {});
       bookClient.onFrame(() => {});
       bookClient.open(symbol, bookOptionsRef.current);
-      return;
+      sendTickSize();
+      return offVisibility;
     }
     bookClient.onStatus((s, status, source) => {
       if (s !== symbol) return;
@@ -700,6 +728,7 @@ export function CandleChart({
       container.dataset.bookFrameAt = String(Date.now());
     });
     bookClient.open(symbol, bookOptionsRef.current);
+    sendTickSize();
     const request = () => {
       // PRD §15 «Видимость вкладки»: nothing is redrawn while the tab is hidden
       if (document.hidden) return;
@@ -713,26 +742,10 @@ export function CandleChart({
       const market = wallMarketContext(shownRef.current, tfMs(tfRef.current));
       bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick, ...market });
     };
-    // back from a hidden tab the browser may have slowed the timers and the sockets: every book starts over from a
-    // fresh snapshot rather than trusting what it kept. A glance at another tab (under `rebuildAfterHiddenMs`) is not
-    // worth the snapshots' REST weight
-    let hiddenAt = document.hidden ? Date.now() : null;
-    const onVisibility = () => {
-      if (document.hidden) {
-        hiddenAt ??= Date.now();
-        return;
-      }
-      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
-      hiddenAt = null;
-      if (away < DEFAULTS.book.strip.rebuildAfterHiddenMs) return;
-      bookClient.rebuild();
-      container.dataset.bookRebuiltAt = String(Date.now());
-    };
-    document.addEventListener("visibilitychange", onVisibility);
     const timer = setInterval(request, DEFAULTS.book.strip.redrawMs);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
+      offVisibility();
       bookClient.onFrame(() => {});
       bookClient.onStatus(() => {});
       setImbalance(null);
@@ -753,7 +766,8 @@ export function CandleChart({
     if (!heatmap) return;
     const candleMs = tfMs(tf);
     bookClient.onHeatmap((frame) => {
-      if (frame.symbol !== symbol) return;
+      // a reply to a request made for the previous timeframe is bucketed by its candles
+      if (frame.symbol !== symbol || frame.tfMs !== candleMs) return;
       primitive.setFrame(frame);
       // Read by the e2e tests: the heatmap itself is drawn on the canvas
       container.dataset.heatmapStep = String(frame.step);
@@ -830,6 +844,7 @@ export function CandleChart({
         if (tickSize === null) throw new Error(`${symbol} is not in the symbol universe`);
         seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
         tickSizeRef.current = { symbol, tickSize };
+        bookClientRef.current?.setTickSize(symbol, tickSize);
         rebuildFibRef.current();
         rebuildVwapRef.current();
       })

@@ -3,9 +3,10 @@ import type {
   SeriesType, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
-import { brightness, heatColor, quantile, type HeatmapFrame } from "./heatmap";
+import { brightness, heatColor, type HeatmapFrame } from "./heatmap";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+type Cell = { x: number; w: number; y: number; h: number; side: "bid" | "ask"; usdt: number; shade: number };
 
 const CFG = DEFAULTS.book.heatmap;
 const SHADES = 48;
@@ -31,6 +32,9 @@ export function formatHistoryStart(t: number): string {
 export class HeatmapPrimitive implements IPanePrimitive<Time> {
   private params: PaneAttachedParameter<Time> | null = null;
   private frame: HeatmapFrame | null = null;
+  private frameId = 0;
+  /** The last draw's rectangles with their shade, kept while the frame, the view and the pane size are the same. */
+  private cache: { key: string; cells: Cell[]; historyX: number | null } | null = null;
   private shown = false;
   /** Rectangles of the last draw and whether it labelled the history's start (read by the e2e tests through the page). */
   drawn = { cells: 0, label: false };
@@ -50,6 +54,8 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
 
   setFrame(frame: HeatmapFrame | null): void {
     this.frame = frame;
+    this.frameId++;
+    this.cache = null;
     if (!frame) this.drawn = { cells: 0, label: false };
     this.params?.requestUpdate();
   }
@@ -66,12 +72,9 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
   }
 
   /** What is on screen now: per candle its x, width and the bins' rectangles with their USDT. Read by `draw` and the tests. */
-  layout(widthPx: number, heightPx: number): {
-    cells: { x: number; w: number; y: number; h: number; side: "bid" | "ask"; usdt: number }[];
-    historyX: number | null;
-  } {
+  layout(widthPx: number, heightPx: number): { cells: Cell[]; historyX: number | null } {
     const frame = this.frame;
-    const cells: { x: number; w: number; y: number; h: number; side: "bid" | "ask"; usdt: number }[] = [];
+    const cells: Cell[] = [];
     if (!frame || frame.step <= 0) return { cells, historyX: null };
     const scale = this.chart.timeScale();
     let historyX: number | null = null;
@@ -95,30 +98,42 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
         const y = Math.min(yTop, yBottom);
         const h = Math.max(1, Math.abs(yBottom - yTop));
         if (y > heightPx || y + h < 0) continue;
-        if (bid > 0) cells.push({ x: left, w, y, h, side: "bid", usdt: bid });
-        if (ask > 0) cells.push({ x: left, w, y, h, side: "ask", usdt: ask });
+        if (bid > 0) cells.push({ x: left, w, y, h, side: "bid", usdt: bid, shade: 0 });
+        if (ask > 0) cells.push({ x: left, w, y, h, side: "ask", usdt: ask, shade: 0 });
       }
     }
+    if (cells.length === 0) return { cells, historyX };
+    // PRD §6 «Цвет»: normalised to the 99th percentile of what is on screen, so a zoom into a quiet range still shows it;
+    // the larger side last, so where both sides averaged into a bin the dominant one shows
+    cells.sort((a, b) => a.usdt - b.usdt);
+    const rank = (q: number) => cells[Math.min(cells.length - 1, Math.max(0, Math.ceil(q * cells.length) - 1))].usdt;
+    const p99 = rank(CFG.percentile);
+    const median = rank(0.5);
+    for (const cell of cells) cell.shade = Math.round(brightness(cell.usdt, p99, median) * SHADES);
     return { cells, historyX };
+  }
+
+  /** The layout of the current view, recomputed only when the frame, the visible range, the price scale or the size moved. */
+  private cachedLayout(widthPx: number, heightPx: number): { cells: Cell[]; historyX: number | null } {
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    const step = this.frame?.step ?? 0;
+    const key = [
+      this.frameId, range?.from, range?.to, this.series.priceToCoordinate(0), this.series.priceToCoordinate(step * 1000), widthPx, heightPx,
+    ].join("|");
+    if (this.cache?.key !== key) this.cache = { key, ...this.layout(widthPx, heightPx) };
+    return this.cache;
   }
 
   private draw(target: Target): void {
     const frame = this.frame;
     if (!frame) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
-      const { cells, historyX } = this.layout(mediaSize.width, mediaSize.height);
+      const { cells, historyX } = this.cachedLayout(mediaSize.width, mediaSize.height);
       this.drawn = { cells: cells.length, label: false };
       if (cells.length === 0) return;
-      // PRD §6 «Цвет»: normalised to the 99th percentile of what is on screen, so a zoom into a quiet range still shows it
-      const values = cells.map((c) => c.usdt);
-      const p99 = quantile(values, CFG.percentile);
-      const median = quantile(values, 0.5);
-      // the larger side last, so where both sides averaged into a bin the dominant one shows
-      cells.sort((a, b) => a.usdt - b.usdt);
       for (const cell of cells) {
-        const b = brightness(cell.usdt, p99, median);
-        if (b <= 0) continue;
-        ctx.fillStyle = PALETTE[cell.side][Math.round(b * SHADES)];
+        if (cell.shade <= 0) continue;
+        ctx.fillStyle = PALETTE[cell.side][cell.shade];
         ctx.fillRect(cell.x, cell.y, cell.w, cell.h);
       }
       if (historyX !== null && frame.since !== null) {
