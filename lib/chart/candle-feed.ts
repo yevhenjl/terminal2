@@ -1,7 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { classifyKlineMessage, klineStreamName } from "@/lib/exchange/binance/kline-stream";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 import { backoffDelayMs, type WsManager } from "@/lib/ws/ws-manager";
 import { mergeHistoryWithBuffer, mergeRepair, upsertCandle } from "./merge-candles";
 
@@ -16,7 +16,7 @@ export type StreamClient = Pick<WsManager, "subscribe" | "onStatus" | "onReconne
 
 export interface CandleFeedOptions {
   symbol: string;
-  tf: TF;
+  tf: TF | HtfTF;
   stream: StreamClient;
   /** Loads `limit` candles from REST, the last ones or, with `endTime`, those that opened at or before it. */
   fetchHistory: (limit: number, endTime?: number) => Promise<Candle[]>;

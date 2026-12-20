@@ -507,6 +507,21 @@ export const DEFAULTS = {
 
   levels: {
     htf: "1d" as Settings["htfLevels"],
+    // §5 «Данные»: REST history of the higher timeframe (4h ≈ 83 days, 1d a year, 1w two years)
+    historyBars: { "4h": 500, "1d": 365, "1w": 104 } satisfies Record<HtfTF, number>,
+    // §5 Layer 1: ATR(14) of the higher timeframe, POC bins of 0.1·ATR
+    atrPeriod: 14,
+    pocBinAtr: 0.1,
+    // `PC` (close of the previous period) is off by default (§5 table)
+    showPc: false,
+    style: {
+      // period levels grey, POC purple (§5 «Отрисовка»); a touched POC fades to `pocTouchedAlpha`
+      period: "#9aa0a6",
+      poc: "#b388ff",
+      pocTouchedAlpha: 0.3,
+      // the Fib labels move left by this much while the levels are shown, so the two never overlap (§5 «Отрисовка»)
+      labelColumnPx: 96,
+    },
     pivotK: { "4h": 5, "1d": 3, "1w": 2 } satisfies Record<HtfTF, number>,
     mergeAtr: 0.5,
     maxPerSide: 3,

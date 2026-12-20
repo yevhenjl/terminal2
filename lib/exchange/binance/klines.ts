@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { decimal } from "./zod";
 import { DEFAULTS } from "@/config/defaults";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 
 
 /** One row of GET /fapi/v1/klines (PRD §2): 12 positional fields. */
@@ -41,13 +41,17 @@ export function klinesWeight(limit: number): number {
 }
 
 const TIMEFRAMES = ["1m", "5m", "15m", "1h"] as const satisfies readonly TF[];
+// the higher timeframes of the period levels (PRD §5 «Уровни старшего таймфрейма»)
+const HTF_TIMEFRAMES = ["4h", "1d", "1w"] as const satisfies readonly HtfTF[];
+const _allHtfListed: Exclude<HtfTF, (typeof HTF_TIMEFRAMES)[number]> extends never ? true : never = true;
+void _allHtfListed;
 // Compile error here when TF gains a member that TIMEFRAMES does not list
 const _allTimeframesListed: Exclude<TF, (typeof TIMEFRAMES)[number]> extends never ? true : never = true;
 void _allTimeframesListed;
 
 export const klinesQuery = z.object({
   symbol: z.string().regex(/^[A-Z0-9]{2,20}$/, "symbol must be upper-case, e.g. BTCUSDT"),
-  tf: z.enum(TIMEFRAMES),
+  tf: z.enum([...TIMEFRAMES, ...HTF_TIMEFRAMES]),
   limit: z.coerce.number().int().min(1).max(1500).default(DEFAULTS.chart.historyBars),
   endTime: z.coerce.number().int().positive().optional(),
 });

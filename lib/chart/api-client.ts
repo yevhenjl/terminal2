@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { OiSource } from "@/lib/exchange/binance/open-interest";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 import type { OiLive, OiPage } from "./oi-feed";
 
 const candle = z.object({
@@ -14,7 +14,7 @@ const symbolsResponse = z.object({
 
 /** The last `limit` candles, or with `endTime` those that opened at or before it (history paging). */
 export async function fetchKlines(
-  symbol: string, tf: TF, limit: number, signal?: AbortSignal, endTime?: number,
+  symbol: string, tf: TF | HtfTF, limit: number, signal?: AbortSignal, endTime?: number,
 ): Promise<Candle[]> {
   const params = new URLSearchParams({ symbol, tf, limit: String(limit) });
   if (endTime !== undefined) params.set("endTime", String(endTime));

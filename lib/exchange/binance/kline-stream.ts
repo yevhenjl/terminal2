@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { decimal } from "./zod";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 
 
 /** `<symbol>@kline_<tf>` event (PRD §2). Unknown fields are ignored. */
@@ -52,6 +52,6 @@ export function classifyKlineMessage(raw: unknown): KlineMessage {
 }
 
 /** Stream name to SUBSCRIBE to on the `/market` route (PRD §2). */
-export function klineStreamName(symbol: string, tf: TF): string {
+export function klineStreamName(symbol: string, tf: TF | HtfTF): string {
   return `${symbol.toLowerCase()}@kline_${tf}`;
 }

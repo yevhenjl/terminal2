@@ -21,6 +21,8 @@ export async function GET(request: Request) {
   } catch (error) {
     return Response.json({ error: `cannot read the recording: ${String(error)}` }, { status: 500 });
   }
+  // `check=1`: only whether the stream is recorded, so the browser opens no silent EventSource for it
+  if (params.get("check") === "1") return Response.json({ recorded });
   // A stream that was not recorded stays open and silent: an error would make the browser's
   // manager reconnect in a loop. The header and the log say what is missing.
   if (!recorded) console.warn(`fixtures: stream ${stream} is not in the recording, it will stay silent`);

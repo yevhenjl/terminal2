@@ -1,0 +1,136 @@
+import type {
+  IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time,
+} from "lightweight-charts";
+import { DEFAULTS } from "@/config/defaults";
+import type { HtfTF } from "@/lib/types";
+import type { PeriodLevel, PeriodLevelKind } from "./period";
+
+type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+
+const STYLE = DEFAULTS.levels.style;
+// PRD §5 table: PH / PL solid 2, O dashed 2, PM dotted 1, POC purple dashed, PC dotted
+const LINE: Record<PeriodLevelKind, { width: number; dash: number[] }> = {
+  PH: { width: 2, dash: [] },
+  PL: { width: 2, dash: [] },
+  O: { width: 2, dash: [8, 5] },
+  PM: { width: 1, dash: [1, 3] },
+  POC: { width: 1.5, dash: [6, 4] },
+  PC: { width: 1, dash: [1, 3] },
+};
+const TF_LABEL: Record<HtfTF, string> = { "4h": "4ч", "1d": "1д", "1w": "1н" };
+const LABEL_PX = 12;
+// two labels side by side fit in the column the Fib labels keep free (`levels.style.labelColumnPx`)
+const MAX_LABEL_SPAN_PX = DEFAULTS.levels.style.labelColumnPx - 6;
+
+/** Text beside a line: «1д PH». */
+export const periodLabel = (htf: HtfTF, kind: PeriodLevelKind): string => `${TF_LABEL[htf]} ${kind}`;
+
+export interface HtfLevelsFrame {
+  htf: HtfTF;
+  lines: PeriodLevel[];
+}
+
+/**
+ * Layer 1 of the higher-timeframe levels (PRD §5 «Отрисовка») as one series primitive: horizontal lines across the
+ * main pane with short labels at the right edge of the candle area. No `autoscaleInfo`, so a far level never squeezes
+ * the candles.
+ */
+export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
+  private params: SeriesAttachedParameter<Time> | null = null;
+  private frame: HtfLevelsFrame | null = null;
+  private labelInset = 0;
+  private readonly views: readonly IPrimitivePaneView[];
+
+  constructor() {
+    this.views = [{ renderer: () => (this.frame ? { draw: (target) => this.draw(target) } : null) }];
+  }
+
+  attached(params: SeriesAttachedParameter<Time>): void {
+    this.params = params;
+  }
+
+  detached(): void {
+    this.params = null;
+  }
+
+  /** New lines, or null to clear them all (switch «Выкл», a symbol without the previous period). */
+  setFrame(frame: HtfLevelsFrame | null): void {
+    const same = frame === this.frame || (frame && this.frame && frame.htf === this.frame.htf
+      && frame.lines.length === this.frame.lines.length
+      && frame.lines.every((l, i) => {
+        const o = this.frame?.lines[i];
+        return o && o.kind === l.kind && o.price === l.price && o.touched === l.touched;
+      }));
+    this.frame = frame;
+    if (!same) this.params?.requestUpdate();
+  }
+
+  /** Labels move left by this many px, out of the way of the order book strip along the right edge (PRD §6). */
+  setLabelInset(px: number): void {
+    if (px === this.labelInset) return;
+    this.labelInset = px;
+    this.params?.requestUpdate();
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  updateAllViews(): void {}
+
+  private draw(target: Target): void {
+    const frame = this.frame;
+    const series = this.params?.series;
+    if (!frame || !series) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const right = mediaSize.width;
+      ctx.font = "10px sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      const placed: { y: number; left: number; right: number }[] = [];
+      // the stronger lines take the right-most label slot first
+      const order: PeriodLevelKind[] = ["PH", "PL", "O", "POC", "PM", "PC"];
+      const lines = [...frame.lines].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+      for (const line of lines) {
+        const y = series.priceToCoordinate(line.price);
+        if (y === null) continue;
+        const style = LINE[line.kind];
+        const color = line.kind === "POC" ? STYLE.poc : STYLE.period;
+        const alpha = line.kind === "POC" && line.touched ? STYLE.pocTouchedAlpha : 1;
+        const yy = Math.round(y) + (style.width % 2 === 1 ? 0.5 : 0);
+        ctx.save();
+        ctx.globalAlpha = alpha * (line.kind === "PM" || line.kind === "PC" ? 0.8 : 0.9);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = style.width;
+        ctx.setLineDash(style.dash);
+        ctx.beginPath();
+        ctx.moveTo(0, yy);
+        ctx.lineTo(right, yy);
+        ctx.stroke();
+        ctx.restore();
+        // a label off the pane takes no slot; one that would overlap a label already placed on about the same height
+        // moves one slot left, a third one is left out (it would run into the Fib labels left of this column)
+        if (y < 0 || y > mediaSize.height) continue;
+        const text = periodLabel(frame.htf, line.kind);
+        const width = ctx.measureText(text).width;
+        const edge = right - this.labelInset - 6;
+        let labelRight = edge;
+        for (let moved = true; moved;) {
+          moved = false;
+          for (const p of placed) {
+            if (Math.abs(p.y - y) < LABEL_PX && labelRight > p.left - 4 && labelRight - width < p.right + 4) {
+              labelRight = p.left - 6;
+              moved = true;
+            }
+          }
+        }
+        if (edge - (labelRight - width) > MAX_LABEL_SPAN_PX) continue;
+        placed.push({ y, left: labelRight - width, right: labelRight });
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+        ctx.fillText(text, labelRight, y - 2);
+      }
+      ctx.globalAlpha = 1;
+    });
+  }
+}
