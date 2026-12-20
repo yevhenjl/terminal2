@@ -3,7 +3,9 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
 import { klinesWeight } from "@/lib/exchange/binance/klines";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { Candle, TF } from "@/lib/types";
+import { periodLevels, periodStart } from "@/lib/levels/period";
+import { buildZones, countConfluences, zoneStrength, type ScoredZone } from "@/lib/levels/zones";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
 import { BreakoutTracker, breakoutContext, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
 import { CandleSeries } from "./candle-series";
@@ -37,7 +39,7 @@ export interface BreakoutScreenerOptions {
   /** A manager whose routes `kline15m` / `kline5m` are each one `/market` connection. */
   ws: WsManager<KlineRoute>;
   /** `klines?symbol&interval&limit` through the shared REST limiter. */
-  loadKlines: (symbol: string, tf: TF, limit: number) => Promise<Candle[]>;
+  loadKlines: (symbol: string, tf: TF | HtfTF, limit: number) => Promise<Candle[]>;
   /** ΔOI over 45 minutes in percent (Bybit), null = unknown. */
   oiChange45m?: (symbol: string) => number | null;
   /** For the warm-up pace and its log. */
@@ -60,7 +62,17 @@ interface SymbolData {
   /** Context of the closed 15m candles, rebuilt when they change. */
   ctx: BreakoutContext | null;
   ctxVersion: number;
+  /** HTF Zones of `levels.breakout.htf` with their strength, for the Breakout Strength ±5; built from the candles
+   * loaded once per HTF period (`periodT` = open time of the period they were loaded in). */
+  zones: { periodT: number; list: ScoredZone[] } | null;
+  /** A failed HTF load is tried again from this time on (exchange ms). */
+  zonesRetryAt: number;
 }
+
+const ZONES = DEFAULTS.levels.breakout;
+/** Warm-up key of a symbol's HTF candle load, kept apart from its 15m / 5m warm-up. */
+const zonesKey = (symbol: string) => `${symbol}@${ZONES.htf}`;
+const symbolOfKey = (key: string) => key.split("@")[0];
 
 /**
  * Breakout 15m over the Universe (PRD §10.1, §10.3): picks the Universe from the list and the live turnover,
@@ -166,7 +178,7 @@ export class BreakoutScreener {
     const tracked = [...next, ...this.dropped.keys()];
     for (const symbol of tracked) if (!this.data.has(symbol)) this.data.set(symbol, this.emptyData());
     this.resubscribe(tracked.sort());
-    this.warmupQueue.retain((symbol) => this.data.has(symbol));
+    this.warmupQueue.retain((key) => this.data.has(symbolOfKey(key)));
     this.queueWarmup(turnover);
   }
 
@@ -175,6 +187,7 @@ export class BreakoutScreener {
     const events: BreakoutEvent[] = [];
     const withRows = new Set(this.tracker.symbols());
     for (const symbol of this.universe) {
+      this.queueZones(symbol, nowMs);
       const input = this.input(symbol, nowMs, priceOf(symbol));
       // a symbol that went cold (a gap, a failed reload) ends its rows: they must not freeze on old numbers
       if (input || withRows.has(symbol)) events.push(...this.tracker.step(symbol, input, nowMs));
@@ -186,7 +199,7 @@ export class BreakoutScreener {
   }
 
   private emptyData(): SymbolData {
-    return { m15: new CandleSeries(TF15_MS, LIMITS["15m"]), m5: new CandleSeries(TF5_MS, LIMITS["5m"]), ctx: null, ctxVersion: -1 };
+    return { m15: new CandleSeries(TF15_MS, LIMITS["15m"]), m5: new CandleSeries(TF5_MS, LIMITS["5m"]), ctx: null, ctxVersion: -1, zones: null, zonesRetryAt: 0 };
   }
 
   private isWarm(symbol: string): boolean {
@@ -217,7 +230,38 @@ export class BreakoutScreener {
       rvol: formingRvol,
       lastClosed: { candle: last, rvol: candleRvol(last, closed.slice(-n - 1, -1).map((c) => c.qv), nowMs) },
       oiChg3Pct: this.oi(symbol),
+      zones: d.zones?.list ?? null,
     };
+  }
+
+  /**
+   * The HTF Zones of a warm symbol are loaded once per HTF period, `reloadDelaySec` after it opens (the closing kline
+   * is final by then), after the symbol's own warm-up: `klines?interval=1d&limit=365` (weight 2) through the warm-up
+   * queue, so they share its pace.
+   */
+  private queueZones(symbol: string, nowMs: number): void {
+    const d = this.data.get(symbol);
+    if (!d || !this.isWarm(symbol) || this.warmupQueue.has(zonesKey(symbol)) || this.warmupQueue.has(symbol)) return;
+    const periodT = periodStart(ZONES.htf, nowMs - ZONES.reloadDelaySec * 1000);
+    if ((d.zones && d.zones.periodT >= periodT) || nowMs < d.zonesRetryAt) return;
+    const limit = DEFAULTS.levels.historyBars[ZONES.htf];
+    this.warmupQueue.add([{
+      symbol: zonesKey(symbol),
+      weight: klinesWeight(limit),
+      // never fails in the queue's eyes: its retry would race this check every second; a failure waits retrySec here
+      run: async () => {
+        try {
+          const candles = await this.opts.loadKlines(symbol, ZONES.htf, limit);
+          const target = this.data.get(symbol);
+          if (target) target.zones = { periodT, list: scoredZones(candles, ZONES.htf, nowMs) };
+        } catch (error) {
+          const target = this.data.get(symbol);
+          if (target) target.zonesRetryAt = nowMs + ZONES.retrySec * 1000;
+          this.log.info("breakout: HTF zones not loaded, the Breakout Strength goes without them", { symbol, error: String(error) });
+        }
+        return true;
+      },
+    }]);
   }
 
   private oi(symbol: string): number | null {
@@ -291,4 +335,16 @@ export class BreakoutScreener {
       this.warmupQueue.add([this.job(update.symbol)]);
     }
   }
+}
+
+/**
+ * Every live HTF Zone with its Zone Strength (PRD §5 Layer 2) as the screener knows it: the confluences are the
+ * period levels of the same candles and round numbers (the naked POC and the Fib zone belong to a chart).
+ */
+export function scoredZones(candles: readonly Candle[], htf: HtfTF, nowMs: number): ScoredZone[] {
+  const model = buildZones(candles.filter((k) => k.closed), htf, DEFAULTS.levels.atrPeriod);
+  if (!model) return [];
+  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
+  const prices = p ? [p.ph, p.pl, p.o, p.pm] : [];
+  return model.zones.map((z) => ({ lo: z.lo, hi: z.hi, role: z.role, strength: zoneStrength(z, countConfluences(z, { periodLevels: prices })) }));
 }

@@ -34,6 +34,28 @@ describe("Breakout Strength (PRD §10.3)", () => {
   });
 });
 
+describe("HTF Zones in the Breakout Strength (PRD §5 «Связь с подсказками и сигналами»)", () => {
+  // level 100, ATR15 2: a long break at 100.3
+  const strengthWith = (zones: BreakoutInput["zones"], price = 100.3) => {
+    const [raised] = new BreakoutTracker().step("A", input(price, { rvol: 1.6, zones }), T0 + TF15_MS + 5 * MIN);
+    return raised.row.strength;
+  };
+
+  test("+5 when the level breaks together with a resistance zone, −5 when a strong one stands right behind it", () => {
+    const base = strengthWith(null);
+    expect(strengthWith([])).toBe(base);
+    expect(strengthWith([{ lo: 99.6, hi: 100.2, role: "R", strength: 4 }])).toBe(base + 5);
+    expect(strengthWith([{ lo: 101.5, hi: 103, role: "R", strength: 6 }])).toBe(base - 5);
+    expect(strengthWith([{ lo: 101.5, hi: 103, role: "R", strength: 5 }])).toBe(base);
+  });
+
+  test("stays within 0…100", () => {
+    const strong = { rvol: 5, oiChg3Pct: 10, forming: candle(T0 + TF15_MS, 98, 100.3, { takerBuyQv: 1000 }) };
+    const [raised] = new BreakoutTracker().step("A", input(100.3, { ...strong, zones: [{ lo: 99.6, hi: 100.2, role: "R", strength: 4 }] }, ctx({ squeeze: 1, touchesUp: 4 })), T0 + TF15_MS + 5 * MIN);
+    expect(raised.row.strength).toBe(100);
+  });
+});
+
 describe("context of the closed 15m candles", () => {
   test("H_N / L_N over the last 20, touches within 0.25·ATR, ATR, consolidation", () => {
     // 200 calm candles (range 1) with highs at 101 in three of the last 20

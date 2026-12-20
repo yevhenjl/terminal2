@@ -11,7 +11,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
 import { restLimiter } from "@/lib/exchange/binance/rate-limiter";
-import type { TF } from "@/lib/types";
+import type { HtfTF, TF } from "@/lib/types";
 import type { ImpulseMode } from "@/lib/screener/impulse";
 import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
@@ -125,7 +125,7 @@ function createBreakoutScreener(): BreakoutScreener {
   registerWsManager("klines", ws as unknown as WsManager<string>);
   return new BreakoutScreener({
     ws,
-    loadKlines: async (symbol: string, tf: TF, limit: number) => {
+    loadKlines: async (symbol: string, tf: TF | HtfTF, limit: number) => {
       const result = await fetchBinance(
         "/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) },
       );

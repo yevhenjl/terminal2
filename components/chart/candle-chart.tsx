@@ -137,6 +137,8 @@ export function CandleChart({
   const bookRef = useRef<BookStripPrimitive | null>(null);
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
+  // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
+  const fibZoneRef = useRef<readonly [number, number] | null>(null);
   // Higher-timeframe candles and POCs seen so far: switching the levels back draws them at once (PRD §5)
   const [htfCache] = useState(() => new HtfCache());
   // Room the default zoom keeps free right of the last candle for the book strip, while it is shown (PRD §6)
@@ -436,6 +438,9 @@ export function CandleChart({
       const leg = grid?.leg ? {
         aTime: candles[grid.leg.a.index].t / 1000, aPrice: grid.leg.a.price, bTime: grid.candle.t / 1000, bPrice: grid.leg.b.price,
       } : null;
+      const z1 = grid?.levels.find((l) => l.k === DEFAULTS.fib.zones.highlight[0]);
+      const z2 = grid?.levels.find((l) => l.k === DEFAULTS.fib.zones.highlight[1]);
+      fibZoneRef.current = fibShow && z1 && z2 ? [z1.price, z2.price] : null;
       primitive.setGrid(grid && {
         time: grid.candle.t / 1000, index: grid.index, high: grid.candle.h, anchor: grid.anchor, levels: grid.levels, leg,
       });
@@ -864,6 +869,7 @@ export function CandleChart({
     container.dataset.htf = htfLevels;
     container.dataset.htfLevels = "";
     container.dataset.htfPeriod = "";
+    container.dataset.htfZones = "";
     primitive.setFrame(null);
     if (htfLevels === "off") return;
     const controller = new AbortController();
@@ -872,8 +878,13 @@ export function CandleChart({
       fetchKlines: (tf, limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
       now: () => Date.now() + clockOffsetRef.current,
       tickSize: () => (tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null),
+      price: () => ticker.snapshot().lastPrice ?? formingRef.current?.c ?? null,
+      fibZone: () => fibZoneRef.current,
       onChange: (model) => {
-        primitive.setFrame(model && { htf: model.htf, lines: model.lines });
+        primitive.setFrame(model && { htf: model.htf, lines: model.lines, zones: model.zones });
+        // «lo-hi:R:7[:broken]» per shown HTF Zone
+        container.dataset.htfZones = model
+          ? model.zones.map((z) => `${z.lo}-${z.hi}:${z.role}:${z.strength}${z.broken ? ":broken" : ""}`).join(" ") : "";
         // Read by the e2e tests: the lines themselves are drawn on the canvas
         container.dataset.htfLevels = model
           ? model.lines.map((l) => `${l.kind}:${l.price}${l.kind === "POC" ? (l.touched ? ":touched" : ":naked") : ""}`).join(" ") : "";
@@ -885,7 +896,7 @@ export function CandleChart({
       controller.abort();
       feed.stop();
     };
-  }, [symbol, htfLevels, htfCache]);
+  }, [symbol, htfLevels, htfCache, ticker]);
 
   // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
   useEffect(() => {

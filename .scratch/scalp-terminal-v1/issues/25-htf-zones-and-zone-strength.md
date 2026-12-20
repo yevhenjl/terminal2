@@ -6,7 +6,7 @@ PRD: §5 «Слой 2. Swing-зоны», «Связь с подсказками 
 
 **Blocked by:** 24 HTF period levels; 12 Breakout 15m end-to-end
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Fractals, merging, strength and break flag match a reference fixture
-- [ ] Breakout Strength ±5 adjustment unit-tested
+- [x] Fractals, merging, strength and break flag match a reference fixture
+- [x] Breakout Strength ±5 adjustment unit-tested

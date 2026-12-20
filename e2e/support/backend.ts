@@ -42,6 +42,8 @@ export interface BackendOptions {
   oiDepth?: number;
   /** Candles served for the first page (default 300, enough that the view is not at the left edge); older pages (with `endTime`) are always full. */
   initialBars?: number;
+  /** Candles served instead of the synthetic ones for a first page (no `endTime`) of a higher timeframe. */
+  htfCandles?: Partial<Record<HtfTF, (limit: number) => Candle[]>>;
   /** Extra delay per `/api/klines` request, by timeframe. */
   klinesDelayMs?: (tf: TF | HtfTF, request: number) => number;
   /** funding interval served by `/api/funding`. */
@@ -90,7 +92,9 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     backend.klinesRequests.push({ tf, limit, ...(endTime && { endTime: Number(endTime) }) });
     const delay = opts.klinesDelayMs?.(tf, backend.klinesRequests.length) ?? 0;
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    const candles = endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
+    const custom = !endTime && opts.htfCandles?.[tf as HtfTF];
+    const candles = custom ? custom(limit)
+      : endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
     await route.fulfill({ json: { candles } });
   });
   // the higher-timeframe levels (on by default) would add their own klines requests to every test: off unless asked for
