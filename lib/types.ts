@@ -34,7 +34,8 @@ export type BreakoutState = 'preparing' | 'breaking' | 'confirmed' | 'failed';
 export interface Signal { id: string; ts: number; symbol: string; kind: SignalKind;
   side: Side; state?: BreakoutState; level?: number;
   strength?: number; // сила пробоя 0..100, только у breakout15m
-  movePct?: number; rvol?: number; }
+  movePct?: number; rvol?: number;
+  sr?: number; } // скальп-рейтинг монеты в момент сигнала (без сглаживания); нет — рейтинг её не оценил
 
 // Раздел 10.7: Reversal Setup (считается только на сервере, ADR-0002)
 export type ReversalState = 'trendAlive' | 'exhaustion' | 'trigger' | 'cancelled';

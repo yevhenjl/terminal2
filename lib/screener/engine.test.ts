@@ -338,7 +338,7 @@ describe("ScreenerEngine: Impulse", () => {
 });
 
 describe("ScreenerEngine: Candidates (PRD §10.1)", () => {
-  function setupCandidates(universe: string[]) {
+  function setupCandidates(universe: string[], rating?: RatingEngine) {
     const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
     let breakoutRows: { symbol: string; side: "long" | "short" }[] = [];
     // only what the engine calls; the Breakout itself is tested in breakout-screener.test.ts
@@ -348,7 +348,7 @@ describe("ScreenerEngine: Candidates (PRD §10.1)", () => {
     } as unknown as BreakoutScreener;
     const engine = new ScreenerEngine({
       ws, loadListed: async () => [info("BTCUSDT"), info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [],
-      now: () => Date.now(), log: quietLog, breakout,
+      now: () => Date.now(), log: quietLog, breakout, rating,
     });
     return { engine, setBreakouts: (rows: typeof breakoutRows) => { breakoutRows = rows; } };
   }
@@ -387,6 +387,19 @@ describe("ScreenerEngine: Candidates (PRD §10.1)", () => {
     engine.stop();
   });
 
+  test("the first 30 of the Scalp Rating join the Candidates, Universe symbols only", () => {
+    const symbols = Array.from({ length: 35 }, (_, i) => `S${String(i).padStart(2, "0")}USDT`);
+    let rows = symbols.map((symbol, i) => ({ symbol, rank: i + 1 }));
+    const rating = {
+      start: () => {}, stop: () => {}, tick: () => null, latest: () => ({ rows }),
+    } as unknown as RatingEngine;
+    const universe = symbols.filter((s) => s !== "S03USDT"); // left the Universe after the last recalculation
+    const { engine } = setupCandidates(universe, rating);
+    expect(engine.candidates()).toEqual(symbols.slice(0, 30).filter((s) => s !== "S03USDT"));
+    rows = rows.slice(10);
+    expect(engine.candidates()).toEqual(symbols.slice(10, 40));
+  });
+
   test("without a Breakout screener (no Universe) there are no Candidates", () => {
     const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
     const engine = new ScreenerEngine({ ws, loadListed: async () => [], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
@@ -403,7 +416,7 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
       closed5m: (s: string) => (s === "SOLUSDT" ? [] : null),
     } as unknown as BreakoutScreener;
     const seen: RatingContext[] = [];
-    const event = { ts: 1, rows: [], warmup: { ready: 1, total: 1 }, calibrated: false, gaps: [] };
+    const event = { ts: 1, rows: [], scores: {}, betas: {}, warmup: { ready: 1, total: 1 }, calibrated: false, gaps: [] };
     const rating = {
       start: vi.fn(), stop: vi.fn(), latest: () => event,
       tick: (ctx: RatingContext) => { seen.push(ctx); return event; },
@@ -428,5 +441,44 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
     expect(engine.snapshot().rating).toBe(event);
     engine.stop();
     expect(rating.stop).toHaveBeenCalled();
+  });
+
+  test("a new Signal carries the SR of its symbol at that second; a symbol without SR gets none", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => [],
+      members: () => new Set(["SOLUSDT", "DOGEUSDT"]), rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+      closed5m: () => [],
+    } as unknown as BreakoutScreener;
+    const asked: { symbol: string; impulses: number }[] = [];
+    const rating = {
+      start: () => {}, stop: () => {}, latest: () => null, tick: () => null,
+      instantSr: (symbol: string, ctx: RatingContext) => {
+        asked.push({ symbol, impulses: ctx.impulses.length });
+        return symbol === "SOLUSDT" ? 74.2 : null;
+      },
+    } as unknown as RatingEngine;
+    const journal: JournalEntry[] = [];
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [], now: () => Date.now(),
+      log: quietLog, breakout, rating, journal: (entries) => journal.push(...entries),
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100), mini("DOGEUSDT", 1));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106), mini("DOGEUSDT", 1.06));
+    await advance(1000);
+    const signals = events.flatMap((e) => (e.type === "signal" ? [e.data.signal] : []));
+    expect(signals.find((x) => x.symbol === "SOLUSDT")?.sr).toBe(74.2);
+    expect(signals.find((x) => x.symbol === "DOGEUSDT")).not.toHaveProperty("sr");
+    // the rating saw the new Impulses: the Signal's own s_setup is in its SR
+    expect(asked.every((a) => a.impulses === 2)).toBe(true);
+    // and the journal line of the raised Signal keeps it
+    expect(journal.find((j) => j.symbol === "SOLUSDT" && j.event === "raised")?.payload).toMatchObject({ sr: 74.2 });
+    expect(journal.find((j) => j.symbol === "DOGEUSDT")?.payload).not.toHaveProperty("sr");
+    engine.stop();
   });
 });

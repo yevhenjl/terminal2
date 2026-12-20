@@ -6,8 +6,8 @@ PRD: §10.3 (sort), §10.1 Candidate, §10.6 step 5 and acceptance, §4 context 
 
 **Blocked by:** 27 Scalp Rating core and Top tab; 26 Big-trade tape and BTC/ETH strip
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Changing a weight in settings changes SR on the next recalc, no restart
-- [ ] `rating_snapshots` gets one row set per minute
-- [ ] Candidate set includes top-30 by SR
+- [x] Changing a weight in settings changes SR on the next recalc, no restart
+- [x] `rating_snapshots` gets one row set per minute
+- [x] Candidate set includes top-30 by SR

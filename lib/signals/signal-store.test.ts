@@ -59,7 +59,20 @@ test("Breakout rows: snapshot, diff by SYMBOL:side, warm-up status", () => {
   expect(store.getWarmup()).toEqual({ ready: 10, total: 10 });
 });
 
-test("Breakout tabs sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {
+test("Breakout tabs sort by SR, rows without SR after them by strength", () => {
+  const rows = [
+    breakout("A", { strength: 90 }), breakout("B", { strength: 40 }), breakout("C", { strength: 60 }),
+    breakout("D", { strength: 95 }), breakout("E", { strength: 50 }),
+  ];
+  const long = (sr: number) => ({ sr, side: "long" as const });
+  const scores = { A: long(55), B: long(72), C: long(72), E: long(10) };
+  expect(sortBreakouts(rows, "long", scores).map((r) => r.symbol)).toEqual(["C", "B", "A", "E", "D"]);
+  // an SR scored for the other side does not order the long tab
+  expect(sortBreakouts(rows, "long", { ...scores, D: long(99), A: { sr: 99, side: "short" } }).map((r) => r.symbol))
+    .toEqual(["D", "C", "B", "E", "A"]);
+});
+
+test("Breakout tabs without a rating sort by strength; badges ⚡ ▲ ▼; the counter adds breaking and confirmed Breakouts", () => {
   const rows = [breakout("A", { strength: 40 }), breakout("B", { strength: 80 }), breakout("C", { side: "short", strength: 90 })];
   expect(sortBreakouts(rows, "long").map((r) => r.symbol)).toEqual(["B", "A"]);
   expect(sortBreakouts(rows, "short").map((r) => r.symbol)).toEqual(["C"]);

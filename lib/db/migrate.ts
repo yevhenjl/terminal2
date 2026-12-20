@@ -38,6 +38,25 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX signals_symbol_ts ON signals (symbol, ts);
     CREATE INDEX signals_signal_id ON signals (signal_id)`,
   },
+  {
+    id: 3,
+    // Scalp Rating snapshots (PRD §10.6 step 5, T28): once a minute the top 50 with every component, for checking SR
+    // on live data and, later, for the AI. One row per symbol of the snapshot, all rows of a snapshot share `ts`;
+    // `payload` is the rest of the row as JSON (components, points, penalties, features, reasons, signal).
+    sql: `CREATE TABLE rating_snapshots (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts       INTEGER NOT NULL,
+      rank     INTEGER NOT NULL,
+      symbol   TEXT NOT NULL,
+      sr       REAL NOT NULL,
+      sr_raw   REAL NOT NULL,
+      side     TEXT NOT NULL,
+      d_source TEXT NOT NULL,
+      payload  TEXT NOT NULL
+    );
+    CREATE INDEX rating_snapshots_ts ON rating_snapshots (ts);
+    CREATE INDEX rating_snapshots_symbol_ts ON rating_snapshots (symbol, ts)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

@@ -180,5 +180,6 @@ export const signalEvent = z.object({
     level: z.number().optional(),
     strength: z.number().optional(),
     rvol: z.number().optional(),
+    sr: z.number().optional(),
   }),
 });

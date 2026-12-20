@@ -137,7 +137,35 @@ const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> =
   penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, calibrated: false, ...over,
 });
 const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }, gaps: RatingEvent["gaps"] = []): RatingEvent => ({
-  ts: 1, rows, warmup, calibrated: false, gaps,
+  ts: 1, rows, scores: Object.fromEntries(rows.map((r) => [r.symbol, { sr: r.sr, side: r.side }])), betas: {}, warmup, calibrated: false, gaps,
+});
+
+test("Breakout tabs sort by the symbol's SR and show it; a row without SR goes last with «—»", () => {
+  const scores = { SOLUSDT: { sr: 81.4, side: "long" as const }, ETHUSDT: { sr: 55, side: "long" as const }, DOGEUSDT: { sr: 99, side: "short" as const } };
+  render(
+    <RecommendedPanel
+      impulses={[]}
+      breakouts={[breakout("ETHUSDT", { strength: 95 }), breakout("DOGEUSDT", { strength: 99 }), breakout("SOLUSDT", { strength: 60 })]}
+      rating={{ ...rating([]), scores }}
+      initialTab="breakoutLong" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  const rows = screen.getAllByTestId("breakout-row");
+  expect(rows.map((r) => r.dataset.symbol)).toEqual(["SOLUSDT", "ETHUSDT", "DOGEUSDT"]);
+  expect(screen.getAllByTestId("signal-sr").map((c) => c.textContent)).toEqual(["81", "55", "—"]);
+});
+
+test("the Impulse tab shows the SR column, the order stays by signal time", () => {
+  const now = Date.now();
+  render(
+    <RecommendedPanel
+      impulses={[row("SOLUSDT", { since: now - 5000 }), row("PEPEUSDT", { since: now - 1000 })]}
+      rating={{ ...rating([]), scores: { SOLUSDT: { sr: 90.2, side: "long" } } }}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  expect(screen.getAllByTestId("impulse-row").map((r) => r.dataset.symbol)).toEqual(["PEPEUSDT", "SOLUSDT"]);
+  expect(screen.getAllByTestId("signal-sr").map((c) => c.textContent)).toEqual(["—", "90"]);
 });
 
 test("«Топ для скальпа» opens by default: rank, symbol, SR with bar, direction, signal badge, reasons, NATR, spread, «—» expectancy", () => {

@@ -132,7 +132,7 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         </div>
       )}
       {bookOn && <BookImbalance symbol={symbol} />}
-      {onOpenContext && <div className="ml-auto"><ContextStrip onOpen={onOpenContext} /></div>}
+      {onOpenContext && <div className="ml-auto"><ContextStrip symbol={symbol} onOpen={onOpenContext} /></div>}
       {clockWarningMs !== null && (
         <span className={`${onOpenContext ? "" : "ml-auto "}text-xs text-yellow-500`} data-testid="clock-warning">
           Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с

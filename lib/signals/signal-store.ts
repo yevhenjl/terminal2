@@ -99,12 +99,24 @@ export function activeCount(rows: readonly ImpulseRow[], breakouts: readonly Bre
     + breakouts.filter((b) => b.state === "breaking" || b.state === "confirmed").length;
 }
 
+/** SR of a signal row: the symbol's smoothed SR when it was scored for the row's side, else undefined. */
+export function rowSr(scores: Readonly<Record<string, { sr: number; side: Side }>>, symbol: string, side: Side): number | undefined {
+  const s = scores[symbol];
+  return s && s.side === side ? s.sr : undefined;
+}
+
 /**
- * The Breakout tab of one side (PRD §10.3): by Breakout Strength until the scalp rating exists (M1), then the
- * symbol, so the order is stable.
+ * The Breakout tab of one side (PRD §10.3, §10.6): by the symbol's smoothed SR (`scores` of the last rating) when it
+ * was scored for this side; rows without such SR (warming up, filtered out, rated for the other side) after the rated
+ * ones. Ties, and the rows without SR, by Breakout Strength, then the symbol, so the order is stable.
  */
-export function sortBreakouts(rows: readonly BreakoutRow[], side: Side): BreakoutRow[] {
-  return rows.filter((r) => r.side === side).sort((a, b) => b.strength - a.strength || a.symbol.localeCompare(b.symbol));
+export function sortBreakouts(
+  rows: readonly BreakoutRow[], side: Side, scores: Readonly<Record<string, { sr: number; side: Side }>> = {},
+): BreakoutRow[] {
+  const sr = (r: BreakoutRow) => rowSr(scores, r.symbol, r.side) ?? -Infinity;
+  return rows
+    .filter((r) => r.side === side)
+    .sort((a, b) => sr(b) - sr(a) || b.strength - a.strength || a.symbol.localeCompare(b.symbol));
 }
 
 /**

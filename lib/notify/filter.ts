@@ -3,14 +3,17 @@ import type { Settings, Signal } from "@/lib/types";
 export type SoundKind = "long" | "short" | "impulse";
 
 /**
- * Whether a new Signal is worth a sound and a browser notification (PRD §10.4, §13.1, ticket 14):
- * a new Impulse always; a Breakout only at Breakout Strength ≥ `notify.minSr` (70 by default; the scalp rating
- * takes over this threshold in ticket 28); with «только избранное» only the trader's favorites, Impulse included.
+ * Whether a new Signal is worth a sound and a browser notification (PRD §10.4, §13.1, tickets 14 and 28):
+ * a new Impulse always (an Impulse nearly always carries the «перегрет» penalty, so an SR threshold would silence it);
+ * a Breakout at SR ≥ `notify.minSr` (70 by default), the SR of its symbol at the moment of the Signal. A Breakout the
+ * rating does not rate (no SR: warming up, a filtered-out symbol) falls back to Breakout Strength ≥ the same threshold,
+ * so it is not lost silently. With «только избранное» only the trader's favorites, Impulse included.
  */
 export function shouldNotify(signal: Signal, notify: Settings["notify"], favorites: readonly string[]): boolean {
   if (notify.favoritesOnly && !favorites.includes(signal.symbol)) return false;
   if (signal.kind === "impulse5m") return true;
-  return signal.strength !== undefined && signal.strength >= notify.minSr;
+  const score = signal.sr ?? signal.strength;
+  return score !== undefined && score >= notify.minSr;
 }
 
 /** Impulse has its own sound whatever its side; a Breakout sounds by its side. */
@@ -27,9 +30,11 @@ export function notificationText(signal: Signal): { title: string; body: string 
   const title = `${signal.symbol} ${SIDE[signal.side]}`;
   if (signal.kind === "impulse5m") {
     const move = signal.movePct === undefined ? "" : ` ${pct(signal.movePct)}`;
-    return { title, body: `Импульс ≥5%/5m${move}` };
+    const sr = signal.sr === undefined ? "" : ` · SR ${Math.round(signal.sr)}`;
+    return { title, body: `Импульс ≥5%/5m${move}${sr}` };
   }
+  const sr = signal.sr === undefined ? "" : ` · SR ${Math.round(signal.sr)}`;
   const strength = signal.strength === undefined ? "" : ` · сила ${Math.round(signal.strength)}`;
   const what = signal.state === "confirmed" ? "Пробой 15m подтверждён" : "Пробой 15m";
-  return { title, body: `${what} ${signal.side === "long" ? "вверх" : "вниз"}${strength}` };
+  return { title, body: `${what} ${signal.side === "long" ? "вверх" : "вниз"}${sr}${strength}` };
 }
