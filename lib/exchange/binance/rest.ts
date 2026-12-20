@@ -3,8 +3,11 @@ import { BINANCE_REST } from "./endpoints";
 import { klinesWeight } from "./klines";
 import { RestBannedError, restLimiter, type RestLimiter } from "./rate-limiter";
 
-/** `fetchedAt` is the "now" of the answer: the receive time, or the recording's time in FIXTURES mode. */
-export type BinanceResult = { ok: true; response: Response; fetchedAt: number } | { ok: false; error: Response };
+/**
+ * `fetchedAt` is the "now" of the answer: the receive time, or the recording's time in FIXTURES mode. `sentAt`
+ * is when the request left, after any wait in the limiter's queue (the clock sync needs the bare round trip).
+ */
+export type BinanceResult = { ok: true; response: Response; fetchedAt: number; sentAt: number } | { ok: false; error: Response };
 
 export interface FetchBinanceOptions {
   /** Request weight on Binance's scale (default 1); `/futures/data/*` always weighs 0. */
@@ -49,6 +52,7 @@ export async function fetchBinance(
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
 
   let upstream: Response;
+  const sentAt = Date.now();
   try {
     upstream = await fetch(url, { cache: "no-store" });
   } catch {
@@ -72,7 +76,7 @@ export async function fetchBinance(
       ),
     };
   }
-  return { ok: true, response: upstream, fetchedAt: Date.now() };
+  return { ok: true, response: upstream, fetchedAt: Date.now(), sentAt };
 }
 
 /** FIXTURES=1: the request is answered from the recording; the network is never touched. */
@@ -85,7 +89,7 @@ function fetchFromFixtures(path: string, params: Record<string, string>): Binanc
     };
   }
   if (hit.status !== 200) return { ok: false, error: Response.json(hit.body, { status: hit.status }) };
-  return { ok: true, response: Response.json(hit.body), fetchedAt: hit.at };
+  return { ok: true, response: Response.json(hit.body), fetchedAt: hit.at, sentAt: hit.at };
 }
 
 /** Weight headers for a klines response: what this request costs and what Binance last reported used. */

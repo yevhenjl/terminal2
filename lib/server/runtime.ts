@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ClockSync } from "@/lib/clock/clock-sync";
+import { ClockSync, type TimeSample } from "@/lib/clock/clock-sync";
 import { createServerSocket } from "@/lib/fixtures/server-socket";
 import { fixturesEnabled } from "@/lib/fixtures/server";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
@@ -29,11 +29,15 @@ const timeResponse = z.object({ serverTime: z.number() });
  * Exchange time for the clock sync. With FIXTURES=1 there is no exchange: its clock is ours, so
  * the offset stays 0 instead of showing the age of the recording as a clock warning.
  */
-export async function fetchExchangeTime(): Promise<number> {
-  if (fixturesEnabled()) return Date.now();
+export async function fetchExchangeTime(): Promise<TimeSample> {
+  if (fixturesEnabled()) {
+    const now = Date.now();
+    return { exchangeTime: now, sentAt: now, receivedAt: now };
+  }
   const result = await fetchBinance("/fapi/v1/time", {});
   if (!result.ok) throw new Error(`/fapi/v1/time answered ${result.error.status}`);
-  return timeResponse.parse(await result.response.json()).serverTime;
+  // the round trip starts when the request leaves, not when it joined the limiter's queue
+  return { exchangeTime: timeResponse.parse(await result.response.json()).serverTime, sentAt: result.sentAt, receivedAt: result.fetchedAt };
 }
 
 interface Runtime {
