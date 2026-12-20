@@ -397,6 +397,8 @@ export const DEFAULTS = {
     // the window shows the first showTop rows
     rankHysteresis: 2,
     showTop: 50,
+    // A symbol missing from a recalculation (a stale tick, a spread blip) keeps its EMA this long
+    smoothingGraceSec: 60,
     // §10.6 step 1: no price tick for this long excludes the symbol (no rating on stale data)
     staleTickSec: 30,
     // §10.6 data: `!bookTicker` spread median over this window; a symbol sends one update every ~5 s

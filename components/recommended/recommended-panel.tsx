@@ -12,7 +12,7 @@ import { TopTable } from "./top-table";
 
 export type RecommendedTab = "top" | "impulse" | "breakoutLong" | "breakoutShort";
 
-const NO_RATING: RatingEvent = { ts: 0, rows: [], warmup: { ready: 0, total: 0 }, calibrated: false };
+const NO_RATING: RatingEvent = { ts: 0, rows: [], warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];

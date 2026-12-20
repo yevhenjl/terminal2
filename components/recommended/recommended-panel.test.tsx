@@ -136,7 +136,9 @@ const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> =
   components: { eff: 1, cost: 0.75, liq: 0.8 }, points: { eff: 30, cost: 22.5, liq: 16 },
   penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, calibrated: false, ...over,
 });
-const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }): RatingEvent => ({ ts: 1, rows, warmup, calibrated: false });
+const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }, gaps: RatingEvent["gaps"] = []): RatingEvent => ({
+  ts: 1, rows, warmup, calibrated: false, gaps,
+});
 
 test("«Топ для скальпа» opens by default: rank, symbol, SR with bar, direction, signal badge, reasons, NATR, spread, «—» expectancy", () => {
   const onSelect = vi.fn();
@@ -190,4 +192,20 @@ test("«Топ для скальпа» while warming up says how many symbols ar
   render(<RecommendedPanel impulses={[]} rating={rating([], { ready: 3, total: 80 })} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
   expect(screen.getByTestId("top-warmup").textContent).toContain("3 из 80");
   expect(screen.getByTestId("top-empty")).toBeTruthy();
+});
+
+test("the breakdown opens from the keyboard too, and a feed with no data at all is named above the table", () => {
+  render(
+    <RecommendedPanel
+      impulses={[]} rating={rating([ratingRow("SOLUSDT", 1)], undefined, ["spread"])}
+      activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  expect(screen.getByTestId("top-gaps").textContent).toContain("спред");
+  const sr = screen.getByTestId("top-sr");
+  fireEvent.focus(sr);
+  expect(screen.getByTestId("sr-breakdown")).toBeTruthy();
+  expect(sr.getAttribute("aria-describedby")).toBe("sr-breakdown");
+  fireEvent.blur(sr);
+  expect(screen.queryByTestId("sr-breakdown")).toBeNull();
 });

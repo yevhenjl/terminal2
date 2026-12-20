@@ -58,6 +58,11 @@ export interface RatingEvent {
   warmup: { ready: number; total: number };
   /** False until a walk-forward backtest calibrated SR: the header says «не откалиброван». */
   calibrated: boolean;
+  /**
+   * Feeds with no data for any rated symbol: `spread` (`!bookTicker`: no 10 bps filter, no s_cost), `funding`
+   * (`!markPrice@arr@1s` / `fundingInfo`: no funding penalties). Shown above the table.
+   */
+  gaps: ("spread" | "funding")[];
 }
 
 const num = z.number().nullable();
@@ -96,4 +101,6 @@ export const ratingEvent = z.object({
   rows: z.array(scalpRatingRow),
   warmup: z.object({ ready: z.number(), total: z.number() }),
   calibrated: z.boolean(),
+  // a server from before the T27 review sends no gaps
+  gaps: z.array(z.enum(["spread", "funding"])).default([]),
 });

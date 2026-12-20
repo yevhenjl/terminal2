@@ -403,7 +403,7 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
       closed5m: (s: string) => (s === "SOLUSDT" ? [] : null),
     } as unknown as BreakoutScreener;
     const seen: RatingContext[] = [];
-    const event = { ts: 1, rows: [], warmup: { ready: 1, total: 1 }, calibrated: false };
+    const event = { ts: 1, rows: [], warmup: { ready: 1, total: 1 }, calibrated: false, gaps: [] };
     const rating = {
       start: vi.fn(), stop: vi.fn(), latest: () => event,
       tick: (ctx: RatingContext) => { seen.push(ctx); return event; },

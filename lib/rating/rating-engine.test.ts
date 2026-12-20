@@ -130,15 +130,15 @@ describe("RatingEngine", () => {
     expect(jobs.map((j) => j.key).sort()).toEqual(["BTCUSDT@tod", "ETHUSDT@tod", "SOLUSDT@tod"]);
     expect(jobs[0].weight).toBe(2); // limit 336
 
-    // the profile: 5 M per 1h candle at 12:00 UTC over the last days
-    const hourly = Array.from({ length: 5 }, (_, d) => ({ ...series.ETHUSDT[0], t: T0 - (d + 1) * 86_400_000, qv: 5_000_000, closed: true }));
+    // the profile: 5 M per 1h candle at 11:00 UTC over the last days (at 12:00 the window 11:00–11:55 is hour 11)
+    const hourly = Array.from({ length: 5 }, (_, d) => ({ ...series.ETHUSDT[0], t: T0 - 3_600_000 - (d + 1) * 86_400_000, qv: 5_000_000, closed: true }));
     const { engine: e2, jobs: jobs2 } = setup();
     (e2 as unknown as { opts: { loadHourly: () => Promise<Candle[]> } }).opts.loadHourly = async () => hourly;
     e2.tick(ctx());
     await jobs2.find((j) => j.key === "ETHUSDT@tod")!.run();
     const row = e2.tick(ctx({ ts: T0 + 5000 }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
     expect(row.features.rvolSource).toBe("tod");
-    // 12 candles × 20 M = 240 M in the last hour against a mean 12:00 hour of 5 M → 48×
+    // 12 candles × 20 M = 240 M in the last hour against a mean 11:00 hour of 5 M → 48×
     expect(row.features.rvolTod1h).toBe(48);
   });
 
@@ -163,5 +163,51 @@ describe("RatingEngine", () => {
     expect(out.has("B")).toBe(false);
     expect(out.get("C")?.side).toBe("short");
     expect(out.has("D")).toBe(false);
+  });
+});
+
+describe("RatingEngine: review fixes", () => {
+  test("RVOLᵗᵒᵈ divides by the hour the window sits in: at 14:02 the window 13:00–13:55 is hour 13", async () => {
+    const at = Date.UTC(2026, 11, 18, 14, 2);
+    const shift = (list: Candle[]) => list.map((k) => ({ ...k, t: k.t + 2 * 3_600_000 })); // last closed opens 13:55
+    const s: Record<string, Candle[]> = { ...series, ETHUSDT: shift(series.ETHUSDT), BTCUSDT: shift(series.BTCUSDT) };
+    const hourly = [
+      { ...s.ETHUSDT[0], t: Date.UTC(2026, 11, 17, 13), qv: 10_000_000, closed: true },
+      { ...s.ETHUSDT[0], t: Date.UTC(2026, 11, 17, 14), qv: 1_000_000, closed: true },
+    ];
+    const { engine, jobs } = setup();
+    (engine as unknown as { opts: { loadHourly: () => Promise<Candle[]> } }).opts.loadHourly = async () => hourly;
+    const c = ctx({ ts: at, candles5m: (x) => s[x] ?? null, lastTickAt: () => at });
+    engine.tick(c);
+    await jobs.find((j) => j.key === "ETHUSDT@tod")!.run();
+    const row = engine.tick({ ...c, ts: at + 5000 })!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    // 240 M over the hour against hour 13's 10 M (hour 14 would give 240×)
+    expect(row.features.rvolTod1h).toBe(24);
+  });
+
+  test("β survives a benchmark one candle behind: the pairs are collected further back", () => {
+    const { engine } = setup();
+    const btcBehind = series.BTCUSDT.slice(0, -1);
+    const full = engine.tick(ctx())!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    const { engine: e2 } = setup();
+    const behind = e2.tick(ctx({ candles5m: (x) => (x === "BTCUSDT" ? btcBehind : series[x] ?? null) }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    expect(full.features.beta).not.toBeNull();
+    expect(behind.features.beta).not.toBeNull();
+    expect(behind.components.ind).toBeDefined();
+  });
+
+  test("a feed with no data for any symbol is reported; with remote loads off nothing is asked for", () => {
+    const listeners = new Map<string, (m: unknown) => void>();
+    const jobs: BackgroundJob[] = [];
+    const loadFundingInfo = vi.fn(async () => new Map<string, number>());
+    const engine = new RatingEngine({
+      ws: { subscribe: (route, streams, l) => { listeners.set(`${route}:${streams[0]}`, l); return () => {}; } },
+      loadHourly: vi.fn(async () => []), schedule: (job) => { jobs.push(job); return true; }, loadFundingInfo,
+      oiChangePct: () => 2, weights: () => DEFAULTS.rating.weights, directionMode: () => "auto", remoteLoads: false, log: quietLog,
+    });
+    const event = engine.tick(ctx())!;
+    expect(event.gaps).toEqual(["spread", "funding"]);
+    expect(jobs).toEqual([]);
+    expect(loadFundingInfo).not.toHaveBeenCalled();
   });
 });

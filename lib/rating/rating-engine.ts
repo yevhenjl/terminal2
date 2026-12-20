@@ -19,6 +19,7 @@ const CFG = DEFAULTS.rating;
 const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
 const TOD_RETRY_MS = 10 * MIN_MS;
+const M5_MS = 5 * MIN_MS;
 
 /** A background REST job (the daily 1h candles), run by the screener's warm-up queue behind the warm-up itself. */
 export interface BackgroundJob {
@@ -43,6 +44,8 @@ export interface RatingEngineOptions {
   directionMode: () => Settings["directionMode"];
   /** The side of a Reversal Setup in «Триггер» (PRD §10.7), once that module exists. */
   reversalSide?: (symbol: string) => Side | null;
+  /** False with FIXTURES=1: the recording has no `fundingInfo` and no 1h candles, so neither is asked for. */
+  remoteLoads?: boolean;
   log?: Logger;
 }
 
@@ -77,7 +80,7 @@ export class RatingEngine {
   private fundingInfoLoading = false;
   private readonly tod = new Map<string, TodProfile>();
   private readonly todRetryAt = new Map<string, number>();
-  private readonly ranker = new RatingRanker(CFG.emaAlpha, CFG.rankHysteresis);
+  private readonly ranker = new RatingRanker(CFG.emaAlpha, CFG.rankHysteresis, Math.round(CFG.smoothingGraceSec / CFG.recalcSec));
   private lastAt = -Infinity;
   private latestEvent: RatingEvent | null = null;
   private unsubscribers: (() => void)[] = [];
@@ -139,7 +142,7 @@ export class RatingEngine {
   }
 
   private refreshFundingInfo(now: number): void {
-    if (this.fundingInfoLoading || now - this.fundingInfoAt < CFG.fundingInfoRefreshMin * MIN_MS) return;
+    if (this.opts.remoteLoads === false || this.fundingInfoLoading || now - this.fundingInfoAt < CFG.fundingInfoRefreshMin * MIN_MS) return;
     this.fundingInfoLoading = true;
     this.opts.loadFundingInfo()
       .then((info) => {
@@ -162,12 +165,18 @@ export class RatingEngine {
     return (f.rate * 100 * DEFAULTS.funding.normalize.toH) / interval;
   }
 
-  /** The mean 1h turnover of this UTC hour over 14 days; queues the daily load when the profile is missing or old. */
-  private todMean(symbol: string, ts: number): number | null {
+  /**
+   * The 14-day mean 1h turnover of the UTC hour the hour window sits in (the hour of its middle: the window of the
+   * last 12 closed 5m candles ending at `windowEnd` spans two clock hours except at hh:00); queues the daily load
+   * when the profile is missing or from an earlier day.
+   */
+  private todMean(symbol: string, ts: number, windowEnd: number): number | null {
     const day = Math.floor(ts / DAY_MS);
     const have = this.tod.get(symbol);
-    if ((!have || have.day < day) && ts >= (this.todRetryAt.get(symbol) ?? 0)) this.queueTod(symbol, day);
-    return have ? have.profile[new Date(ts).getUTCHours()] : null;
+    if (this.opts.remoteLoads !== false && (!have || have.day < day) && ts >= (this.todRetryAt.get(symbol) ?? 0)) {
+      this.queueTod(symbol, day);
+    }
+    return have ? have.profile[new Date(windowEnd - (CFG.hourBars * M5_MS) / 2).getUTCHours()] : null;
   }
 
   private queueTod(symbol: string, day: number): void {
@@ -196,7 +205,9 @@ export class RatingEngine {
     const signals = pickSignals(ctx.impulses, ctx.breakouts);
     const scored: { row: Omit<ScalpRatingRow, "rank" | "sr">; eff: number }[] = [];
     let ready = 0;
-    for (const symbol of [...this.tod.keys()]) if (!ctx.universe.has(symbol)) this.tod.delete(symbol);
+    for (const map of [this.tod, this.todRetryAt]) {
+      for (const symbol of [...map.keys()]) if (!ctx.universe.has(symbol)) map.delete(symbol);
+    }
     for (const symbol of ctx.universe) {
       const candles = ctx.candles5m(symbol);
       if (!candles) continue;
@@ -211,7 +222,11 @@ export class RatingEngine {
     const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => ({
       ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)!,
     }));
-    return { ts: ctx.ts, rows, warmup: { ready, total: ctx.universe.size }, calibrated: false };
+    // a feed that gives nothing for any symbol is said out loud: without it the rating quietly skips a filter
+    const gaps: RatingEvent["gaps"] = [];
+    if (scored.length > 0 && scored.every((s) => s.row.features.spreadBps === null)) gaps.push("spread");
+    if (scored.length > 0 && scored.every((s) => s.row.features.funding8h === null)) gaps.push("funding");
+    return { ts: ctx.ts, rows, warmup: { ready, total: ctx.universe.size }, calibrated: false, gaps };
   }
 
   /** One symbol: the exclusion filters (step 1), then d, the components and the penalties; null when excluded. */
@@ -237,7 +252,7 @@ export class RatingEngine {
 
     const hour = candles.slice(-CFG.hourBars);
     const hourVolume = hour.reduce((sum, k) => sum + k.qv, 0);
-    const todMean = this.todMean(symbol, ts);
+    const todMean = this.todMean(symbol, ts, candles.at(-1)!.t + M5_MS);
     const tod = rvolTimeOfDay(hourVolume, todMean);
     const rvol = tod ?? rvolHour(hourVolume, quoteVol24h);
     const { betaValue, rs } = this.relative(symbol, candles, benchByT, hourReturnPct);
@@ -283,15 +298,21 @@ export class RatingEngine {
     if (!benchByT) return { betaValue: null, rs: null };
     const own: number[] = [];
     const bench: number[] = [];
-    for (const k of candles.slice(-(CFG.betaBars + 1))) {
-      const b = benchByT.get(k.t);
+    // walk back until betaBars + 1 common candles: one side's newest close not in yet, or a missing candle, must not
+    // cost the whole β
+    for (let i = candles.length - 1; i >= 0 && own.length < CFG.betaBars + 1; i--) {
+      const b = benchByT.get(candles[i].t);
       if (b === undefined) continue;
-      own.push(k.c);
+      own.push(candles[i].c);
       bench.push(b);
     }
+    own.reverse();
+    bench.reverse();
     const betaValue = beta(own, bench, CFG.betaBars);
+    // both hour returns over the same aligned candles, so a missing newest benchmark close cannot shift one of them
+    const ownR1h = r1h === null ? null : returnPct(own, CFG.hourBars);
     const benchR1h = returnPct(bench, CFG.hourBars);
-    const rs = betaValue === null || r1h === null || benchR1h === null ? null : relativeStrength(r1h, betaValue, benchR1h);
+    const rs = betaValue === null || ownR1h === null || benchR1h === null ? null : relativeStrength(ownR1h, betaValue, benchR1h);
     return { betaValue, rs };
   }
 }
@@ -360,6 +381,9 @@ function round(x: number | null, digits: number): number | null {
 
 function roundAll<K extends string>(o: Partial<Record<K, number>>, digits: number): Partial<Record<K, number>> {
   const out: Partial<Record<K, number>> = {};
-  for (const [k, v] of Object.entries(o) as [K, number][]) out[k] = round(v, digits)!;
+  for (const [k, v] of Object.entries(o) as [K, number][]) {
+    const r = round(v, digits);
+    if (r !== null) out[k] = r; // a non-finite value would make the browser drop the whole event
+  }
   return out;
 }

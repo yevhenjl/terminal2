@@ -15,7 +15,7 @@ const row = (symbol: string, rank: number, sr: number, over: Record<string, unkn
   components: { eff: 1, liq: 0.8 }, points: { eff: 40, liq: 16 }, penalties: [], features,
   reasons: ["ER 0.62", "оборот 500M"], expectancyR: null, calibrated: false, ...over,
 });
-const rating = (rows: unknown[]) => ({ ts: Date.now(), rows, warmup: { ready: 2, total: 2 }, calibrated: false });
+const rating = (rows: unknown[]) => ({ ts: Date.now(), rows, warmup: { ready: 2, total: 2 }, calibrated: false, gaps: [] });
 
 test("«Топ для скальпа» opens by default, follows `rating` events, opens a symbol and shows the SR breakdown", async ({ page }) => {
   await mockBackend(page, { assets: true });

@@ -41,3 +41,15 @@ describe("RatingRanker", () => {
     expect(ranker.update([r("A", 80)])[0].sr).toBe(80);
   });
 });
+
+test("a symbol missing for a few recalculations keeps its smoothing within the grace", () => {
+  const ranker = new RatingRanker(0.3, 2, 2);
+  ranker.update([r("A", 50)]);
+  ranker.update([]);
+  ranker.update([]);
+  expect(ranker.update([r("A", 60)])[0].sr).toBeCloseTo(53, 9); // missed twice: still smoothed
+  ranker.update([]);
+  ranker.update([]);
+  ranker.update([]);
+  expect(ranker.update([r("A", 80)])[0].sr).toBe(80); // missed three times: starts fresh
+});

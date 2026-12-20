@@ -104,6 +104,7 @@ export function screenerEngine(): ScreenerEngine {
       oiChangePct: (symbol, minutes) => bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes),
       weights: () => settings().srWeights,
       directionMode: () => settings().directionMode,
+      remoteLoads: !fixturesEnabled(),
     });
     rt.screener = new ScreenerEngine({
       ws,

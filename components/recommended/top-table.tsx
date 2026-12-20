@@ -41,7 +41,7 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
   rating: RatingEvent; activeSymbol: string; onSelect: (symbol: string) => void;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
-  const { rows, warmup, calibrated } = rating;
+  const { rows, warmup, calibrated, gaps } = rating;
   const hoveredRow = hovered === null ? null : rows.find((r) => r.symbol === hovered) ?? null;
   const warming = warmup.ready < warmup.total;
   return (
@@ -49,6 +49,11 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
       {warming && (
         <p className="shrink-0 border-b border-border px-4 py-1 text-[11px] text-yellow-500" data-testid="top-warmup">
           прогрев: {warmup.ready} из {warmup.total} монет готовы, остальные без скальп-рейтинга
+        </p>
+      )}
+      {gaps.length > 0 && (
+        <p className="shrink-0 border-b border-border px-4 py-1 text-[11px] text-yellow-500" data-testid="top-gaps">
+          нет данных: {gaps.map((g) => GAP_LABEL[g]).join("; ")}
         </p>
       )}
       <div className={`${TOP_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
@@ -88,10 +93,15 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
                 <span className="font-mono text-muted-foreground tabular-nums">{row.rank}</span>
                 <span className="truncate font-medium">{tickerOf(row.symbol)}</span>
                 <span
-                  className="flex items-center gap-1"
+                  className="flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   data-testid="top-sr"
+                  tabIndex={0}
+                  aria-label={`SR ${Math.round(row.sr)}, раскладка`}
+                  aria-describedby={hovered === row.symbol ? "sr-breakdown" : undefined}
                   onMouseEnter={() => setHovered(row.symbol)}
                   onMouseLeave={() => setHovered((h) => (h === row.symbol ? null : h))}
+                  onFocus={() => setHovered(row.symbol)}
+                  onBlur={() => setHovered((h) => (h === row.symbol ? null : h))}
                 >
                   <span className="w-7 text-right font-mono font-semibold tabular-nums">{Math.round(row.sr)}</span>
                   <span className="h-1.5 flex-1 rounded-full bg-muted" aria-hidden>
@@ -135,6 +145,7 @@ function Breakdown({ row }: { row: ScalpRatingRow }) {
   return (
     <div
       role="tooltip"
+      id="sr-breakdown"
       data-testid="sr-breakdown"
       className="pointer-events-none absolute inset-x-3 bottom-2 rounded-md border border-border bg-popover p-2 text-[11px] shadow-lg"
     >
@@ -159,9 +170,17 @@ function Breakdown({ row }: { row: ScalpRatingRow }) {
           <span className="font-mono tabular-nums">−{p.points}</span>
         </div>
       ))}
+      <p className="mt-1 text-[10px] text-muted-foreground">
+        Баллы — текущий пересчёт («сейчас»); SR в списке сглажен (EMA α 0,3), чтобы порядок не прыгал.
+      </p>
     </div>
   );
 }
+
+const GAP_LABEL: Record<RatingEvent["gaps"][number], string> = {
+  spread: "спред (фильтр 10 bps и стоимость входа не учитываются)",
+  funding: "funding (штрафы за funding не применяются)",
+};
 
 const DSOURCE: Record<ScalpRatingRow["dSource"], string> = {
   signal: "по сигналу",
