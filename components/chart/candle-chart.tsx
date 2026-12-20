@@ -673,9 +673,17 @@ export function CandleChart({
       bookClient.frame({ from: Math.min(top, bottom), to: Math.max(top, bottom), heightPx: height, tickSize: tick });
     };
     // back from a hidden tab the browser may have slowed the timers and the sockets: every book starts over from a
-    // fresh snapshot rather than trusting what it kept
+    // fresh snapshot rather than trusting what it kept. A glance at another tab (under `rebuildAfterHiddenMs`) is not
+    // worth the snapshots' REST weight
+    let hiddenAt = document.hidden ? Date.now() : null;
     const onVisibility = () => {
-      if (document.hidden) return;
+      if (document.hidden) {
+        hiddenAt ??= Date.now();
+        return;
+      }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      if (away < DEFAULTS.book.strip.rebuildAfterHiddenMs) return;
       bookClient.rebuild();
       container.dataset.bookRebuiltAt = String(Date.now());
     };

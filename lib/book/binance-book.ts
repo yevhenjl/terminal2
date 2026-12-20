@@ -44,6 +44,26 @@ export class BinanceBook {
     return this.coverage;
   }
 
+  /** True while waiting with at least one event in the buffer (a snapshot can be laid under it). */
+  hasBuffered(): boolean {
+    return this.stateValue === "waiting" && this.buffer.length > 0;
+  }
+
+  /**
+   * How much of the room between the best price and the coverage edge is left, the smaller of the two sides: 1 right
+   * after the snapshot, 0 when the best bid or ask has reached its edge (the levels past it are unknown). 1 when not live.
+   */
+  edgeRoom(): number {
+    if (this.stateValue !== "live" || !this.layBest) return 1;
+    const best = this.best();
+    const room = (now: number | null, at: number | null, edge: number | null) =>
+      now === null || at === null || edge === null || at === edge ? 1 : (now - edge) / (at - edge);
+    return Math.min(room(best.bid, this.layBest.bid, this.coverage.bid), room(best.ask, this.layBest.ask, this.coverage.ask));
+  }
+
+  /** Best bid and ask of the snapshot the book was laid from. */
+  private layBest: { bid: number | null; ask: number | null } | null = null;
+
   /** Back to buffering: a reconnect, a hidden tab that came back, or a break in the chain. */
   reset(): void {
     this.stateValue = "waiting";
@@ -53,6 +73,7 @@ export class BinanceBook {
     this.bids.clear();
     this.asks.clear();
     this.coverage = { bid: null, ask: null };
+    this.layBest = null;
     this.tsValue = 0;
   }
 
@@ -117,6 +138,10 @@ export class BinanceBook {
     this.coverage = {
       bid: snapshot.bids.length > 0 ? Number(snapshot.bids[snapshot.bids.length - 1][0]) : null,
       ask: snapshot.asks.length > 0 ? Number(snapshot.asks[snapshot.asks.length - 1][0]) : null,
+    };
+    this.layBest = {
+      bid: snapshot.bids.length > 0 ? Number(snapshot.bids[0][0]) : null,
+      ask: snapshot.asks.length > 0 ? Number(snapshot.asks[0][0]) : null,
     };
     this.tsValue = snapshot.ts;
     this.stateValue = "live";

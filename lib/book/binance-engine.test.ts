@@ -155,4 +155,57 @@ describe("BinanceBookEngine", () => {
     expect(ws.listeners.has(DEPTH)).toBe(false);
     expect(ws.listeners.has("ethusdt@depth@100ms")).toBe(true);
   });
+
+  it("starts over from a new snapshot once the price has used up half the room to a coverage edge, at most every 30 s", async () => {
+    vi.setSystemTime(1_000_000);
+    // snapshot: best bid 100, lowest bid 96 (room 4), best ask 101, highest ask 105
+    fetchSnapshot.mockResolvedValue(snap(10, [["100", "1"], ["96", "1"]], [["101", "1"], ["105", "1"]]));
+    engine.open("BTCUSDT");
+    ws.push(DEPTH, 8, 12, 7);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.status()).toBe("live");
+    // the bids down to 99 are taken: room 3 of 4 left
+    await vi.advanceTimersByTimeAsync(1500);
+    ws.push(DEPTH, 13, 14, 12, [["100", "0"], ["99", "1"]]);
+    expect(engine.status()).toBe("live");
+    // down to 97.5: 1.5 of 4 left, under half
+    await vi.advanceTimersByTimeAsync(1500);
+    fetchSnapshot.mockResolvedValue(snap(16, [["97.5", "1"], ["93", "1"]], [["98", "1"]]));
+    ws.push(DEPTH, 15, 15, 14, [["99", "0"], ["97.5", "1"]]);
+    expect(engine.status()).toBe("resyncing");
+    ws.push(DEPTH, 16, 17, 15);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.status()).toBe("live");
+    expect(engine.book("depth")!.coverageBounds()).toEqual({ bid: 93, ask: 98 });
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off on stale snapshots in a row, and asks for none while no event has come", async () => {
+    engine.open("BTCUSDT");
+    // no event within several resync periods: nothing to lay a snapshot under, nothing asked
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+    // a fixture-like stream that stopped: every snapshot is older than the buffer
+    fetchSnapshot.mockResolvedValue(snap(1, [["1", "1"]]));
+    ws.push(DEPTH, 20, 25, 19);
+    await vi.advanceTimersByTimeAsync(10_000);
+    // 0, +0.3, +0.6, +1.2, +2.4, +4.8 s (and the 2 s resync timer, which waits while a retry is pending) — not 30 tries
+    expect(fetchSnapshot.mock.calls.length).toBeGreaterThan(3);
+    expect(fetchSnapshot.mock.calls.length).toBeLessThan(10);
+  });
+
+  it("aborts the RPI snapshot request when the layer is switched off", async () => {
+    engine.setRpi(true);
+    let signal: AbortSignal | undefined;
+    fetchSnapshot.mockImplementation((_s, kind, sig) => {
+      if (kind === "rpi") { signal = sig; return new Promise(() => {}); }
+      return Promise.resolve(snap(10, [["100", "2"]]));
+    });
+    engine.open("BTCUSDT");
+    ws.push(RPI, 9, 11, 8);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal?.aborted).toBe(false);
+    engine.setRpi(false);
+    expect(signal?.aborted).toBe(true);
+  });
 });

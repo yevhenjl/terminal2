@@ -129,10 +129,18 @@ test("a hidden tab stops redrawing the strip; back in view the books are rebuilt
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
+  // a glance at another tab rebuilds nothing
+  await setHidden(true);
+  await page.waitForTimeout(300);
+  await setHidden(false);
+  await page.waitForTimeout(300);
+  expect(await chart(page).getAttribute("data-book-rebuilt-at")).toBeNull();
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live");
+
   await setHidden(true);
   await page.waitForTimeout(300);
   const lastFrame = await chart(page).getAttribute("data-book-frame-at");
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(2000);
   expect(await chart(page).getAttribute("data-book-frame-at")).toBe(lastFrame);
   await setHidden(false);
   await expect(chart(page)).toHaveAttribute("data-book-rebuilt-at", /\d+/);

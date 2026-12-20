@@ -25,15 +25,31 @@ class Feed {
   readonly book = new BinanceBook();
   status: BookStatus = "loading";
   inFlight = false;
+  /** The snapshot request in flight: aborted when the feed stops or starts over. */
+  request: AbortController | null = null;
   retryTimer: Timer | null = null;
   resyncTimer: Timer | null = null;
+  /** Pause before the next try after a stale snapshot; doubles up to `staleRetryMaxMs`, reset when live. */
+  staleDelayMs: number = CFG.snapshotRetryMs;
+  /** When the edge check last ran, and when it last started a sync over (ms). */
+  edgeCheckedAt = 0;
+  edgeResyncAt = 0;
   unsubscribe: (() => void) | null = null;
   constructor(readonly kind: BinanceBookKind, readonly stream: string) {}
 
-  clearTimers(): void {
+  /** Drops the pending request and the retry timer (not the resync timer). */
+  cancelRequest(): void {
+    this.request?.abort();
+    this.request = null;
+    this.inFlight = false;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  clearTimers(): void {
+    this.cancelRequest();
     if (this.resyncTimer) clearTimeout(this.resyncTimer);
-    this.retryTimer = this.resyncTimer = null;
+    this.resyncTimer = null;
   }
 }
 
@@ -136,11 +152,12 @@ export class BinanceBookEngine {
     }
     if (feed.book.state() === "live") {
       if (!wasLive) this.becameLive(feed);
+      else this.checkEdges(feed);
       return;
     }
     const pending = feed.book.tryPending();
     if (pending === "live") this.becameLive(feed);
-    else if (pending === "stale") this.requestSnapshot(feed, CFG.snapshotRetryMs);
+    else if (pending === "stale") this.retryStale(feed);
     // the first events are in the buffer: now a snapshot can be laid under them
     else if (pending === "none") this.requestSnapshot(feed, 0);
   }
@@ -148,11 +165,37 @@ export class BinanceBookEngine {
   private becameLive(feed: Feed): void {
     if (feed.resyncTimer) clearTimeout(feed.resyncTimer);
     feed.resyncTimer = null;
+    feed.staleDelayMs = CFG.snapshotRetryMs;
     this.setStatus(feed, "live");
+  }
+
+  /** A stale snapshot: ask again after a pause that grows with every stale answer in a row. */
+  private retryStale(feed: Feed): void {
+    const delay = feed.staleDelayMs;
+    feed.staleDelayMs = Math.min(delay * 2, CFG.staleRetryMaxMs);
+    this.requestSnapshot(feed, delay);
+  }
+
+  /**
+   * The 1000 levels of a snapshot cover only a fraction of a percent for BTC and ETH (DECISIONS T21), and the levels
+   * past them are left out of the strip. Once the best bid or ask has used up `edgeRoomFrac` of the room to its
+   * coverage edge, the book starts over from a snapshot around the new price (at most every `edgeResyncSec`).
+   */
+  private checkEdges(feed: Feed): void {
+    const now = Date.now();
+    if (now - feed.edgeCheckedAt < CFG.edgeCheckMs) return;
+    feed.edgeCheckedAt = now;
+    if (now - feed.edgeResyncAt < CFG.edgeResyncSec * 1000) return;
+    if (feed.book.edgeRoom() > CFG.edgeRoomFrac) return;
+    feed.edgeResyncAt = now;
+    this.resync(feed);
   }
 
   private resync(feed: Feed): void {
     feed.book.reset();
+    // an answer to an older request would be laid under a book that has started over: ask afresh
+    feed.cancelRequest();
+    feed.staleDelayMs = CFG.snapshotRetryMs;
     if (feed.status === "live") this.setStatus(feed, "resyncing");
     this.armResync(feed);
   }
@@ -170,22 +213,26 @@ export class BinanceBookEngine {
     const controller = this.controller;
     if (!controller || this.feeds.get(feed.kind) !== feed) return;
     feed.inFlight = true;
+    const own = new AbortController();
+    feed.request = own;
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), CFG.snapshotTimeoutSec * 1000);
-    const signal = AbortSignal.any([controller.signal, timeout.signal]);
-    const current = () => !controller.signal.aborted && this.feeds.get(feed.kind) === feed;
+    const signal = AbortSignal.any([controller.signal, own.signal, timeout.signal]);
+    const current = () => !controller.signal.aborted && !own.signal.aborted && this.feeds.get(feed.kind) === feed;
     this.opts.fetchSnapshot(this.symbol, feed.kind, signal).finally(() => clearTimeout(timer)).then(
       (snapshot) => {
         if (!current()) return;
         feed.inFlight = false;
+        feed.request = null;
         const fit = feed.book.onSnapshot(snapshot);
         if (fit === "live") this.becameLive(feed);
-        else if (fit === "stale") this.requestSnapshot(feed, CFG.snapshotRetryMs);
+        else if (fit === "stale") this.retryStale(feed);
         this.opts.onChange();
       },
       () => {
         if (!current()) return;
         feed.inFlight = false;
+        feed.request = null;
         if (timeout.signal.aborted) {
           this.requestSnapshot(feed, 0);
           return;
@@ -202,8 +249,9 @@ export class BinanceBookEngine {
     feed.resyncTimer = setTimeout(() => {
       feed.resyncTimer = null;
       if (feed.book.state() === "live" || this.feeds.get(feed.kind) !== feed) return;
-      // no snapshot fitted the stream in time (or no event came at all): ask again, unless the socket is down anyway
-      if (this.opts.ws.getStatus(BINANCE_BOOK_ROUTE) === "open") this.requestSnapshot(feed, 0);
+      // no snapshot fitted the stream in time: ask again, unless the socket is down anyway. With no event buffered a
+      // snapshot could not be laid yet (a quiet stream): the first event asks for one itself
+      if (this.opts.ws.getStatus(BINANCE_BOOK_ROUTE) === "open" && feed.book.hasBuffered()) this.requestSnapshot(feed, 0);
       this.armResync(feed);
     }, CFG.resyncSec * 1000);
   }

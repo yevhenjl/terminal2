@@ -135,6 +135,8 @@ export const DEFAULTS = {
       colors: { bid: "#26a69a", ask: "#ef5350", coverage: "#9aa0a6", rpi: "#b388ff" },
       // height of the strip header with the Bybit / Binance / Сумма switch; the status lines start below it
       headerPx: 20,
+      // PRD §15: back from a tab hidden at least this long, the books are rebuilt from fresh snapshots
+      rebuildAfterHiddenMs: 2000,
       alpha: 0.5,
       coverageDash: [4, 4] as readonly number[],
     },
@@ -158,6 +160,13 @@ export const DEFAULTS = {
       retrySec: 5,
       // REST weight of `/fapi/v1/depth` and `/fapi/v1/rpiDepth` at limit 1000
       snapshotWeight: 20,
+      // stale snapshots in a row: the pause before the next one doubles from snapshotRetryMs up to this
+      staleRetryMaxMs: 5000,
+      // the price moved toward a coverage edge (BTC's 1000 levels reach ≈ ±0.27%): once half the room to it is used up,
+      // the book starts over from a new snapshot, at most every edgeResyncSec; checked at most every edgeCheckMs
+      edgeRoomFrac: 0.5,
+      edgeResyncSec: 30,
+      edgeCheckMs: 1000,
     },
   },
 
