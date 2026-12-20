@@ -1,5 +1,6 @@
 import { DEFAULTS } from "@/config/defaults";
 import { atrWilder, clamp01, ema, rvol, squeeze } from "@/lib/indicators/core";
+import { zoneBreakoutAdjustment, type ScoredZone } from "@/lib/levels/zones";
 import type { BreakoutState, Candle, Side, Signal } from "@/lib/types";
 import type { BreakoutRow } from "./events";
 
@@ -112,6 +113,8 @@ export interface BreakoutInput {
   lastClosed: { candle: Candle; rvol: number | null } | null;
   /** ΔOI 45 min in percent, null = unknown. */
   oiChg3Pct: number | null;
+  /** HTF Zones of the symbol with their strength (PRD §5 Layer 2), null / absent while not loaded. */
+  zones?: readonly ScoredZone[] | null;
 }
 
 /** What the tracker reports for the journal and the stream (same shape as the Impulse's). */
@@ -336,14 +339,14 @@ export class BreakoutTracker {
       oiChg3Pct: input.oiChg3Pct,
       takerShare: side === "long" ? buyShare : 1 - buyShare,
       trend: ctx.ema50 !== null && s * (price - ctx.ema50) > 0,
-    });
+    }) + (input.zones ? zoneBreakoutAdjustment({ zones: input.zones, side, level, price, atr15: atr }) : 0);
     return {
       id, symbol, side, state, level, price,
       distPct: round((s * (price - level) / level) * 100, 2),
       distAtr: round((s * (price - level)) / atr, 2),
       rvol: input.rvol === null ? null : round(input.rvol, 2),
       oiChg3Pct: input.oiChg3Pct === null ? null : round(input.oiChg3Pct, 2),
-      strength, overheated, since, stateSince,
+      strength: Math.min(100, Math.max(0, strength)), overheated, since, stateSince,
     };
   }
 

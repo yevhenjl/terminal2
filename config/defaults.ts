@@ -529,6 +529,34 @@ export const DEFAULTS = {
     zoneWidthAtr: { min: 0.3, max: 1 },
     reaction: { minAtr: 1, withinBars: 5 },
     minZoneStrength: 3,
+    // §5 Layer 2 step 5: «последняя реакция в пределах 20 свечей», tests beyond 3 weaken the zone
+    recentReactionBars: 20,
+    freeTests: 3,
+    // §5 Layer 2 step 6: a broken zone stays until the close is farther than 3·ATR from it or 30 candles pass untouched
+    brokenExpiry: { atr: 3, bars: 30 },
+    // round numbers for the confluence: multiples of 5·10^(digits − 2) of the price (97 000 → 5 000, 180 → 50, 2.3 → 0.5)
+    roundStepMult: 5,
+    zoneStyle: {
+      // §5 «Отрисовка»: resistance red, support green; the fill opacity grows with S from 10% (S 3) to 35% (S 10)
+      resistance: "#ff5252",
+      support: "#26a69a",
+      alpha: { min: 0.1, max: 0.35 },
+    },
+    // §5 «Связь с подсказками и сигналами», breakout part: zones of this timeframe feed the Breakout Strength (the
+    // screener runs for the whole Universe and does not follow the chart's switch)
+    breakout: {
+      htf: "1d" as HtfTF,
+      // the breakout level coincides with a zone when it is within 0.5·ATR15 of it; a strong zone (S ≥ 6) whose near
+      // edge is within obstacleAtr15·ATR15 beyond the level stands «сразу за уровнем»
+      coincideAtr15: 0.5,
+      obstacleAtr15: 1,
+      strongZone: 6,
+      points: 5,
+      // the daily candles are loaded again this long after the UTC day opens (the closing kline is final by then)
+      reloadDelaySec: 60,
+      // a failed load of those candles is tried again after this pause; meanwhile the strength goes without zones
+      retrySec: 300,
+    },
   },
 
   vwap: {

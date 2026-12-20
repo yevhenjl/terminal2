@@ -134,3 +134,35 @@ test("switching 4h / 1d / 1w redraws within 300 ms without reloading the chart, 
   expect(chartLoads()).toBe(loadsBefore);
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
 });
+
+test("Layer 2: a resistance the daily candles turned back three times shows as a zone «R» with its strength; «Выкл» clears it", async ({ page }) => {
+  // flat days around 45 000 (range 200, so ATR ≈ 200); every 20th day a pivot high (body top 45 200, High 45 400) and
+  // a drop of more than 1·ATR within the next days: a resistance 45 200–45 400 with a reaction each time
+  const htfCandles = {
+    "1d": (limit: number) => makeCandles("1d", limit).map((k, i) => {
+      const age = limit - 1 - i;
+      const phase = (age + 15) % 20; // the newest pivot is 5 days old
+      const ohlc = phase === 0 ? { o: 45_000, c: 45_200, h: 45_400, l: 44_950 }
+        : phase === 19 ? { o: 45_200, c: 44_700, h: 45_250, l: 44_650 }
+          : { o: 45_000, c: 45_000, h: 45_100, l: 44_900 };
+      return { ...k, ...ohlc };
+    }),
+  };
+  await mockBackend(page, { settings: { htfLevels: "1d" }, htfCandles });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
+  await expect.poll(async () => (await chart(page).getAttribute("data-htf-zones")) ?? "").toMatch(/R/);
+  const zones = ((await chart(page).getAttribute("data-htf-zones")) ?? "").split(" ").map((z) => {
+    const [band, role, strength] = z.split(":");
+    const [lo, hi] = band.split("-").map(Number);
+    return { lo, hi, role, strength: Number(strength) };
+  });
+  const r = zones.find((z) => z.role === "R")!;
+  expect(r.lo).toBeGreaterThanOrEqual(45_150);
+  expect(r.hi).toBeLessThanOrEqual(45_450);
+  // 3 reactions (capped) = 6, a recent one +1, plus any confluence
+  expect(r.strength).toBeGreaterThanOrEqual(7);
+
+  await page.getByTestId("htf-levels-off").click();
+  await expect(chart(page)).toHaveAttribute("data-htf-zones", "");
+});

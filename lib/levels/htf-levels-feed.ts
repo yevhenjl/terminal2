@@ -7,6 +7,7 @@ import type { Candle, HtfTF, TF } from "@/lib/types";
 import {
   approximatePoc, HTF_MS, levelLines, periodLevels, periodStart, pocSourceTf, type PeriodLevel, type PeriodLevels,
 } from "./period";
+import { buildZones, selectZones, type ShownZone, type ZonesModel } from "./zones";
 
 // The POC waits this long past the period open: the closing kline of the previous period and its last lower-TF candle
 // have arrived by then, so its ATR and volumes are final (it is cached for the whole period)
@@ -17,6 +18,8 @@ export interface HtfLevelsModel {
   htf: HtfTF;
   levels: PeriodLevels;
   lines: PeriodLevel[];
+  /** Layer 2: the HTF Zones to draw (up to 3 a side near the price, S ≥ 3). */
+  zones: ShownZone[];
 }
 
 /** Candles of the higher timeframe and the POCs found so far, kept per symbol and timeframe for an instant switch back. */
@@ -57,6 +60,8 @@ export interface HtfLevelsFeedOptions {
   now: () => number;
   /** tickSize of the symbol, or null while unknown (the POC is then shown unrounded). */
   tickSize: () => string | null;
+  /** The chart's Fib 1.414–1.618 zone while the grid is shown (a confluence for the Zone Strength), else null. */
+  fibZone?: () => readonly [number, number] | null;
   /** Called with the levels whenever they may have changed; null while they are unknown. */
   onChange: (model: HtfLevelsModel | null) => void;
   log?: Logger;
@@ -76,6 +81,8 @@ export class HtfLevelsFeed {
   private stopped = false;
   // REST answered for this feed: until then the cache may draw, but no POC is computed from it
   private fresh = false;
+  // the zones change only when a higher-timeframe candle closes: built once per newest closed candle
+  private zones: { key: string; model: ZonesModel | null } | null = null;
   private readonly log: Logger;
 
   constructor(private readonly opts: HtfLevelsFeedOptions) {
@@ -135,7 +142,28 @@ export class HtfLevelsFeed {
     const tick = this.opts.tickSize();
     poc ??= null;
     if (poc !== null && tick) poc = roundToTick(poc, tick);
-    this.opts.onChange({ symbol, htf, levels, lines: levelLines(levels, poc, DEFAULTS.levels.showPc) });
+    const lines = levelLines(levels, poc, DEFAULTS.levels.showPc);
+    this.opts.onChange({ symbol, htf, levels, lines, zones: this.shownZones(lines) });
+  }
+
+  /** Layer 2 (PRD §5 «Слой 2»): zones from the closed HTF candles, scored with the period levels, naked POC and Fib zone. */
+  private shownZones(lines: readonly PeriodLevel[]): ShownZone[] {
+    const candles = this.candles;
+    // the live HTF candle's close is the last price of this very symbol (the ticker may still be the previous one's)
+    const price = candles?.at(-1)?.c ?? null;
+    if (!candles || price === null) return [];
+    const closed = candles.at(-1)!.closed ? candles : candles.slice(0, -1);
+    const key = `${closed.length}|${closed.at(-1)?.t}|${closed.at(-1)?.c}`;
+    if (this.zones?.key !== key) this.zones = { key, model: buildZones(closed, this.opts.htf, DEFAULTS.levels.atrPeriod) };
+    const model = this.zones.model;
+    if (!model) return [];
+    const poc = lines.find((l) => l.kind === "POC");
+    const tick = this.opts.tickSize();
+    return selectZones(model, price, {
+      periodLevels: lines.filter((l) => l.kind !== "POC").map((l) => l.price),
+      nakedPoc: poc && !poc.touched ? poc.price : null,
+      fibZone: this.opts.fibZone?.() ?? null,
+    }).map((z) => (tick ? { ...z, lo: roundToTick(z.lo, tick), hi: roundToTick(z.hi, tick) } : z));
   }
 
   private loadPoc(key: string, levels: PeriodLevels): void {

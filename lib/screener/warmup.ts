@@ -11,6 +11,8 @@ export interface WarmupJob {
   weight: number;
   /** Resolves true when the symbol is warm, false when a request failed (it is tried again later). */
   run: () => Promise<boolean>;
+  /** Background work (the daily HTF Zones): waits behind every other job, even one added after it. */
+  low?: boolean;
 }
 
 export interface WarmupQueueOptions {
@@ -52,13 +54,15 @@ export class WarmupQueue {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Adds jobs at the end (a symbol already waiting or loading is not added twice). */
+  /** Adds jobs at the end, a normal job before any waiting low one (a symbol already waiting or loading is not added twice). */
   add(jobs: readonly WarmupJob[]): void {
     this.stopped = false;
     let added = 0;
     for (const job of jobs) {
       if (this.queued.has(job.symbol) || this.running.has(job.symbol)) continue;
-      this.queue.push(job);
+      const firstLow = job.low ? -1 : this.queue.findIndex((j) => j.low);
+      if (firstLow < 0) this.queue.push(job);
+      else this.queue.splice(firstLow, 0, job);
       this.queued.add(job.symbol);
       added++;
     }

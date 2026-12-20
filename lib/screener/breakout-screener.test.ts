@@ -5,14 +5,14 @@ import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
 import { openDb } from "@/lib/db/open";
 import { SignalJournal, type JournalEntry } from "@/lib/signals/journal";
-import type { Candle, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "./breakout-screener";
 import { ScreenerEngine, type EngineEvent } from "./engine";
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
-const TF_MS: Partial<Record<TF, number>> = { "5m": 300_000, "15m": 900_000 };
+const TF_MS: Partial<Record<TF | HtfTF, number>> = { "5m": 300_000, "15m": 900_000, "1d": DAY };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -26,7 +26,7 @@ const info = (symbol: string, onboardDate = NOW - 30 * DAY): SymbolInfo => ({ sy
  * `limit` candles of `tf` ending with the forming one: a calm range 99.5…100.5 around 100. A «hot» symbol's
  * forming 15m candle trades at 101 with ten times the usual volume: a long Breakout as soon as it is warm.
  */
-function history(tf: TF, limit: number, hot: boolean, now = Date.now()): Candle[] {
+function history(tf: TF | HtfTF, limit: number, hot: boolean, now = Date.now()): Candle[] {
   const step = TF_MS[tf]!;
   const formingT = Math.floor(now / step) * step;
   return Array.from({ length: limit }, (_, i) => {
@@ -38,7 +38,9 @@ function history(tf: TF, limit: number, hot: boolean, now = Date.now()): Candle[
 }
 
 function makeScreener(
-  server: FakeWsServer, hot: Set<string>, loads: { symbol: string; tf: TF; limit: number; at: number }[] = [], journal?: SignalJournal,
+  server: FakeWsServer, hot: Set<string>, loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [], journal?: SignalJournal,
+  /** The daily candles of the HTF Zones; throws to fail the request. Default: the calm range. */
+  daily?: (symbol: string, limit: number) => Candle[],
 ) {
   const ws = new WsManager<KlineRoute>({ baseUrl: "wss://fake.test", protocol: KLINE_PROTOCOL, createSocket: server.createSocket, log: quietLog });
   return new BreakoutScreener({
@@ -46,6 +48,7 @@ function makeScreener(
     loadKlines: async (symbol, tf, limit) => {
       loads.push({ symbol, tf, limit, at: Date.now() });
       await new Promise((r) => setTimeout(r, 150));
+      if (tf === "1d" && daily) return daily(symbol, limit);
       return history(tf, limit, hot.has(symbol));
     },
     weightLimit: () => 2400,
@@ -84,9 +87,102 @@ test("the Universe: ≥ 20M turnover and listed ≥ 3 days; kline streams in bat
   screener.stop();
 });
 
+test("a warm symbol loads its 365 daily candles for the HTF Zones once per UTC day, 60 s after the day opens", async () => {
+  const server = new FakeWsServer();
+  const loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [];
+  const screener = makeScreener(server, new Set(), loads);
+  screener.start();
+  screener.refreshUniverse([info("AUSDT")], () => 3e7, NOW, true);
+  screener.tick(Date.now(), () => 100); // not warm yet: no daily load
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(loads.filter((l) => l.tf === "1d")).toEqual([]);
+  screener.tick(Date.now(), () => 100);
+  await vi.advanceTimersByTimeAsync(2000);
+  screener.tick(Date.now(), () => 100);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(loads.filter((l) => l.tf === "1d").map((l) => `${l.symbol}:${l.limit}`)).toEqual(["AUSDT:365"]);
+  const nextDay = Math.floor(Date.now() / DAY) * DAY + DAY;
+  screener.tick(nextDay + 30_000, () => 100); // the closing kline may not be final yet
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(loads.filter((l) => l.tf === "1d")).toHaveLength(1);
+  screener.tick(nextDay + 61_000, () => 100);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(loads.filter((l) => l.tf === "1d")).toHaveLength(2);
+  screener.stop();
+});
+
+/**
+ * Daily candles with a resistance zone 101.2–101.55 of S 7 just above the breakout level H_N = 100.5 (the hand-computed
+ * case of `zones.test.ts` scaled by 0.1, plus a third pivot high: ATR 1, three reactions, the last one recent), the
+ * forming day last.
+ */
+function dailyWithZone(limit: number): Candle[] {
+  const scale = (p: number) => Math.round((101.2 + (p - 103.5) * 0.1) * 1e6) / 1e6;
+  const rows: [number, number, number, number][] = Array.from({ length: limit }, () => [103, 93, 98, 98]);
+  const at = limit - 25; // the 24 rows of the case are the last closed days
+  rows[at + 5] = [106, 96, 104, 98];
+  rows[at + 6] = [104, 94, 96, 104];
+  rows[at + 7] = [101, 91, 98, 96];
+  rows[at + 14] = [106.5, 96.5, 104.5, 98];
+  rows[at + 15] = [105, 95, 97, 104.5];
+  rows[at + 20] = [106, 96, 104, 98];
+  rows[at + 21] = [104, 94, 96, 104];
+  rows[at + 22] = [101, 91, 98, 96];
+  return history("1d", limit, false).map((k, i) => {
+    const [h, l, c, o] = rows[i].map(scale);
+    return { ...k, o, h, l, c };
+  });
+}
+
+test("the HTF Zones reach the Breakout Strength: −5 when a strong resistance zone stands right behind the level", async () => {
+  const strength = async (daily?: (symbol: string, limit: number) => Candle[]) => {
+    const screener = makeScreener(new FakeWsServer(), new Set(["AUSDT"]), [], undefined, daily);
+    screener.start();
+    screener.refreshUniverse([info("AUSDT")], () => 5e7, Date.now(), true);
+    await vi.advanceTimersByTimeAsync(2000);
+    screener.tick(Date.now(), () => 101); // warm: queues the daily load
+    await vi.advanceTimersByTimeAsync(2000);
+    screener.tick(Date.now(), () => 101);
+    const row = screener.rows().find((r) => r.symbol === "AUSDT");
+    screener.stop();
+    return row?.strength;
+  };
+  const flat = await strength((_, limit) => history("1d", limit, false));
+  const withZone = await strength((_, limit) => dailyWithZone(limit));
+  expect(flat).toBeTypeOf("number");
+  expect(withZone).toBe(flat! - 5);
+});
+
+test("a failed daily load is not tried again for 5 minutes; the strength goes without zones meanwhile", async () => {
+  const loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [];
+  let fail = true;
+  const screener = makeScreener(new FakeWsServer(), new Set(), loads, undefined, (_, limit) => {
+    if (fail) throw new Error("418");
+    return history("1d", limit, false);
+  });
+  screener.start();
+  screener.refreshUniverse([info("AUSDT")], () => 3e7, Date.now(), true);
+  await vi.advanceTimersByTimeAsync(2000);
+  const daily = () => loads.filter((l) => l.tf === "1d").length;
+  screener.tick(Date.now(), () => 100);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(daily()).toBe(1);
+  for (let i = 0; i < 290; i++) {
+    screener.tick(Date.now(), () => 100);
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(daily()).toBe(1);
+  fail = false;
+  await vi.advanceTimersByTimeAsync(15_000);
+  screener.tick(Date.now(), () => 100);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(daily()).toBe(2);
+  screener.stop();
+});
+
 test("warm-up loads 200 closed 15m + 300 closed 5m candles per symbol (limit 201 / 301), largest turnover first", async () => {
   const server = new FakeWsServer();
-  const loads: { symbol: string; tf: TF; limit: number; at: number }[] = [];
+  const loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [];
   const screener = makeScreener(server, new Set(), loads);
   screener.start();
   screener.refreshUniverse([info("AUSDT"), info("BUSDT"), info("CUSDT")], (s) => ({ AUSDT: 3e7, BUSDT: 9e7, CUSDT: 5e7 })[s] ?? 0, NOW, true);
@@ -140,7 +236,7 @@ test("after a restart, a Breakout is on the stream ≤ 60 s later (500 symbols, 
 
 test("a symbol whose series goes stale ends its rows instead of freezing them; a 50-candle page repairs it", async () => {
   const server = new FakeWsServer();
-  const loads: { symbol: string; tf: TF; limit: number; at: number }[] = [];
+  const loads: { symbol: string; tf: TF | HtfTF; limit: number; at: number }[] = [];
   const screener = makeScreener(server, new Set(["AUSDT"]), loads);
   screener.start();
   screener.refreshUniverse([info("AUSDT")], () => 5e7, NOW, true);
