@@ -1,67 +1,112 @@
 import { BYBIT_PROTOCOL } from "@/lib/exchange/bybit/ws-protocol";
 import { parseBybitSnapshot } from "@/lib/exchange/bybit/orderbook";
-import { BybitFixtureSocket } from "@/lib/fixtures/bybit-fixture-socket";
-import { WsManager, type WsSocket } from "@/lib/ws/ws-manager";
-import { BybitBookEngine, type BookFrame, type BookStatus, type BookView, type BybitSymbolAnswer } from "./book-engine";
+import { parseBinanceSnapshot } from "@/lib/exchange/binance/depth";
+import { BybitFixtureSocket, BinanceFixtureSocket } from "@/lib/fixtures/bybit-fixture-socket";
+import { BINANCE_PROTOCOL, WsManager, type WsProtocol, type WsSocket } from "@/lib/ws/ws-manager";
+import { BinanceBookEngine } from "./binance-engine";
+import { BybitBookEngine, type BookStatus, type BookView, type BybitSymbolAnswer } from "./book-engine";
+import { OrderBook, type BookFrame, type BookOptions } from "./order-book";
+import type { BookSource } from "@/lib/types";
 
 /** Messages to the book worker. */
 export type BookRequest =
-  | { type: "init"; wsBase: string; fixtures: boolean; speed: number; origin: string }
-  | { type: "open"; symbol: string }
+  | { type: "init"; bybitWsBase: string; binanceWsBase: string; fixtures: boolean; speed: number; origin: string }
+  | { type: "open"; symbol: string; options: BookOptions }
+  | { type: "configure"; options: BookOptions }
+  | { type: "rebuild" }
   | { type: "close" }
   | { type: "frame"; id: number; view: BookView };
 
 /** Messages from the book worker. */
 export type BookReply =
   | { type: "frame"; id: number; frame: BookFrame }
-  | { type: "status"; symbol: string; status: BookStatus };
+  | { type: "status"; symbol: string; status: BookStatus; source: BookSource };
 
 /**
- * The book side of the worker (PRD §6 «Агрегацию лучше считать в Web Worker»): owns the Bybit socket, the REST
- * snapshots and the book, and answers `frame` requests with the bins of a view. The same object runs on the page
- * when no Worker can be made.
+ * Binance's combined-stream endpoint on /public (PRD §2): SUBSCRIBE works on it as on `/public/ws`, and every message
+ * comes as `{ stream, data }`, which is how the depth and the RPI depth events (both `depthUpdate`) are told apart.
+ */
+const BINANCE_BOOK_PROTOCOL: WsProtocol = { ...BINANCE_PROTOCOL, url: (baseUrl) => `${baseUrl.replace(/\/$/, "")}/public/stream` };
+
+async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { signal, cache: "no-store" });
+  if (!res.ok) throw new Error(`${new URL(url).pathname} answered ${res.status}`);
+  return res.json();
+}
+
+/**
+ * The book side of the worker (PRD §6 «Агрегацию лучше считать в Web Worker»): owns the Bybit and Binance sockets,
+ * the REST snapshots and the books, and answers `frame` requests with the bins of a view. The same object runs on
+ * the page when no Worker can be made.
  */
 export function createBookHost(post: (reply: BookReply) => void): (request: BookRequest) => void {
-  let engine: BybitBookEngine | null = null;
-  let ws: WsManager<string> | null = null;
+  let book: OrderBook | null = null;
+  let sockets: WsManager<string>[] = [];
   let currentSymbol = "";
+  let lastStatus = "";
+  // posts the status and the source of the shown book when either changed
+  const report = () => {
+    if (!book) return;
+    const status = book.status();
+    const source = book.effectiveSource();
+    if (`${status}|${source}` === lastStatus) return;
+    lastStatus = `${status}|${source}`;
+    post({ type: "status", symbol: currentSymbol, status, source });
+  };
   return (request) => {
     if (request.type === "init") {
-      const { wsBase, fixtures, speed, origin } = request;
-      ws?.close();
-      ws = new WsManager<string>({
-        baseUrl: wsBase, protocol: BYBIT_PROTOCOL,
+      const { bybitWsBase, binanceWsBase, fixtures, speed, origin } = request;
+      for (const ws of sockets) ws.close();
+      book?.close();
+      const bybitWs = new WsManager<string>({
+        baseUrl: bybitWsBase, protocol: BYBIT_PROTOCOL,
         createSocket: (url): WsSocket => (fixtures ? new BybitFixtureSocket(speed) : new WebSocket(url)),
       });
-      engine?.close();
-      const manager = ws;
-      engine = new BybitBookEngine({
-        ws: manager,
-        fetchSymbol: async (symbol, signal) => {
-          const res = await fetch(`${origin}/api/bybit-symbol?symbol=${encodeURIComponent(symbol)}`, { signal, cache: "no-store" });
-          if (!res.ok) throw new Error(`/api/bybit-symbol answered ${res.status}`);
-          return (await res.json()) as BybitSymbolAnswer;
-        },
-        fetchSnapshot: async (bybitSymbol, signal) => {
-          const res = await fetch(`${origin}/api/depth?exchange=bybit&symbol=${encodeURIComponent(bybitSymbol)}`, { signal, cache: "no-store" });
-          if (!res.ok) throw new Error(`/api/depth answered ${res.status}`);
-          return parseBybitSnapshot(await res.json());
-        },
-        onChange: () => {
-          if (engine) post({ type: "status", symbol: currentSymbol, status: engine.status() });
-        },
+      const binanceWs = new WsManager<string>({
+        baseUrl: binanceWsBase, protocol: BINANCE_BOOK_PROTOCOL,
+        createSocket: (url): WsSocket => (fixtures ? new BinanceFixtureSocket(speed) : new WebSocket(url)),
       });
+      sockets = [bybitWs, binanceWs];
+      const onChange = () => report();
+      const bybit = new BybitBookEngine({
+        ws: bybitWs,
+        fetchSymbol: async (symbol, signal) =>
+          (await getJson(`${origin}/api/bybit-symbol?symbol=${encodeURIComponent(symbol)}`, signal)) as BybitSymbolAnswer,
+        fetchSnapshot: async (bybitSymbol, signal) =>
+          parseBybitSnapshot(await getJson(`${origin}/api/depth?exchange=bybit&symbol=${encodeURIComponent(bybitSymbol)}`, signal)),
+        onChange,
+      });
+      const binance = new BinanceBookEngine({
+        ws: binanceWs,
+        fetchSnapshot: async (symbol, kind, signal) =>
+          parseBinanceSnapshot(await getJson(`${origin}/api/depth?exchange=binance&symbol=${encodeURIComponent(symbol)}&kind=${kind}`, signal)),
+        onChange,
+      });
+      book = new OrderBook(bybit, binance);
       return;
     }
-    if (!engine) return;
-    if (request.type === "open") {
-      currentSymbol = request.symbol;
-      engine.open(request.symbol);
-    } else if (request.type === "close") {
-      currentSymbol = "";
-      engine.close();
-    } else {
-      post({ type: "frame", id: request.id, frame: engine.frame(request.view) });
+    if (!book) return;
+    switch (request.type) {
+      case "open":
+        currentSymbol = request.symbol;
+        lastStatus = "";
+        book.open(request.symbol, request.options);
+        report();
+        return;
+      case "configure":
+        lastStatus = "";
+        book.configure(request.options);
+        report();
+        return;
+      case "rebuild":
+        book.rebuild();
+        return;
+      case "close":
+        currentSymbol = "";
+        book.close();
+        return;
+      case "frame":
+        post({ type: "frame", id: request.id, frame: book.frame(request.view) });
     }
   };
 }

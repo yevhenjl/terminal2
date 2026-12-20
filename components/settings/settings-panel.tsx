@@ -77,6 +77,10 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         onChange={(bookScale) => onChange({ bookScale })}
       />
       <CheckboxField
+        label="Стакан: показывать RPI (Binance)" checked={settings.rpi}
+        onChange={(rpi) => onChange({ rpi })}
+      />
+      <CheckboxField
         label="VWAP сессии: полосы ±1σ, ±2σ, ±2,5σ" checked={settings.vwap.bands}
         onChange={(bands) => onChange({ vwap: { ...settings.vwap, bands } })}
       />

@@ -3,8 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { parseRecording } from "../lib/fixtures/recording";
 import { mockSettings } from "./support/settings";
 
-// PRD §6 «Карта скоплений»: the Bybit book strip right of the candles. No exchange mocks here: with FIXTURES=1 the
-// book worker gets snapshot A of fixtures/bybit/book-BTCUSDT.jsonl from /api/depth and its deltas from the replay.
+// PRD §6 «Карта скоплений»: the book strip right of the candles. No exchange mocks here: with FIXTURES=1 the book
+// worker gets snapshot A of fixtures/bybit/book-BTCUSDT.jsonl and of fixtures/binance/book-BTCUSDT.jsonl (recorded
+// together) from /api/depth and their streams from the replay.
 
 const chart = (page: Page) => page.getByTestId("candle-chart");
 const book = parseRecording(readFileSync("fixtures/bybit/book-BTCUSDT.jsonl", "utf8"));
@@ -18,7 +19,7 @@ async function bins(page: Page): Promise<[number, number, number][]> {
 }
 
 /**
- * The candles were recorded at another time than the book (≈45 300 vs ≈47 000), so the book is off screen at the
+ * The candles were recorded at another time than the books (≈45 300 vs ≈47 150), so the book is off screen at the
  * default zoom: dragging the price axis down squeezes the scale until the book's price is in view.
  */
 async function bringBookIntoView(page: Page) {
@@ -55,10 +56,98 @@ test("the strip shows the replayed Bybit book in bins of the visible range, bids
   // the replay keeps moving the book: a later frame differs
   const first = await chart(page).getAttribute("data-book-bins");
   await expect.poll(() => chart(page).getAttribute("data-book-bins"), { timeout: 20_000 }).not.toBe(first);
-  // the snapshot reached far below and above: its bounds are the coverage edges
-  const [covBid, covAsk] = ((await chart(page).getAttribute("data-book-coverage")) ?? ":").split(":").map(Number);
-  expect(covBid).toBeLessThan(bookMid * 0.9);
-  expect(covAsk).toBeGreaterThan(bookMid * 1.1);
+  // «Сумма» by default: both books live; each has its own coverage edges. Bybit's snapshot reaches far below and
+  // above, Binance's 1000 levels only a fraction of a percent
+  await expect(chart(page)).toHaveAttribute("data-book-source", "sum");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live", { timeout: 30_000 });
+  await expect(page.getByTestId("book-source-sum")).toHaveAttribute("aria-pressed", "true");
+  const cov = await coverage(page);
+  expect(cov.bybit[0]).toBeLessThan(bookMid * 0.9);
+  expect(cov.bybit[1]).toBeGreaterThan(bookMid * 1.1);
+  expect(cov.binance[0]).toBeGreaterThan(bookMid * 0.99);
+  expect(cov.binance[1]).toBeLessThan(bookMid * 1.01);
+});
+
+/** Coverage edges of the last frame per exchange: `[bid, ask]`. */
+async function coverage(page: Page): Promise<Record<string, [number, number]>> {
+  const text = (await chart(page).getAttribute("data-book-coverage")) ?? "";
+  return Object.fromEntries(text.split(" ").filter(Boolean).map((c) => {
+    const [exchange, bid, ask] = c.split(":");
+    return [exchange, [Number(bid), Number(ask)]];
+  }));
+}
+
+test("the strip header switches the Book Source between Bybit, Binance and «Сумма», and saves it", async ({ page }) => {
+  const puts = await mockSettings(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live", { timeout: 30_000 });
+  await bringBookIntoView(page);
+  await expect.poll(async () => (await bins(page)).some(([from]) => Math.abs(from / bookMid - 1) < 0.002), { timeout: 20_000 }).toBe(true);
+  const near = async () => {
+    const all = await bins(page);
+    return new Map(all.filter(([from]) => Math.abs(from / bookMid - 1) < 0.002).map(([from, bid, ask]) => [from, bid + ask]));
+  };
+  // the replay is over by now (×20): the books stand still, so the three sources can be compared bin by bin
+  await page.waitForTimeout(4000);
+  const sum = await near();
+
+  await page.getByTestId("book-source-binance").click();
+  await expect(chart(page)).toHaveAttribute("data-book-source", "binance");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "binance:live", { timeout: 30_000 });
+  await expect(page.getByTestId("book-source-binance")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => puts.at(-1)?.bookSource).toBe("binance");
+  expect(Object.keys(await coverage(page))).toEqual(["binance"]);
+  const binance = await near();
+
+  await page.getByTestId("book-source-bybit").click();
+  await expect(chart(page)).toHaveAttribute("data-book-source", "bybit");
+  // Bybit was closed while Binance alone was shown: it syncs again, from the start of its replay
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live", { timeout: 30_000 });
+  await expect.poll(() => puts.at(-1)?.bookSource).toBe("bybit");
+  expect(Object.keys(await coverage(page))).toEqual(["bybit"]);
+
+  await page.getByTestId("book-source-sum").click();
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live", { timeout: 30_000 });
+  await expect.poll(() => puts.at(-1)?.bookSource).toBe("sum");
+  // the Binance part of the sum is the Binance book: no bin of the sum holds less than it
+  for (const [from, usdt] of binance) expect(sum.get(from) ?? 0).toBeGreaterThanOrEqual(usdt - 1);
+});
+
+test("with «Показывать RPI» the Binance RPI book is kept as its own layer", async ({ page }) => {
+  await mockSettings(page, { rpi: true, bookSource: "binance" });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "binance:live", { timeout: 30_000 });
+  await expect(chart(page)).toHaveAttribute("data-book-rpi", "on", { timeout: 30_000 });
+});
+
+test("a hidden tab stops redrawing the strip; back in view the books are rebuilt from fresh snapshots", async ({ page }) => {
+  await mockSettings(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live", { timeout: 30_000 });
+  const setHidden = (hidden: boolean) => page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  // a glance at another tab rebuilds nothing
+  await setHidden(true);
+  await page.waitForTimeout(300);
+  await setHidden(false);
+  await page.waitForTimeout(300);
+  expect(await chart(page).getAttribute("data-book-rebuilt-at")).toBeNull();
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live");
+
+  await setHidden(true);
+  await page.waitForTimeout(300);
+  const lastFrame = await chart(page).getAttribute("data-book-frame-at");
+  await page.waitForTimeout(2000);
+  expect(await chart(page).getAttribute("data-book-frame-at")).toBe(lastFrame);
+  await setHidden(false);
+  await expect(chart(page)).toHaveAttribute("data-book-rebuilt-at", /\d+/);
+  // both books were dropped and are waiting for a fresh snapshot (the finished replay sends no more events, so in
+  // this test they stay there; the unit tests follow the rebuild to the end)
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:resyncing binance:resyncing", { timeout: 5_000 });
+  await expect.poll(async () => (await bins(page)).length).toBe(0);
 });
 
 test("B hides and shows the strip, and the choice is saved", async ({ page }) => {
@@ -82,7 +171,7 @@ test("B hides and shows the strip, and the choice is saved", async ({ page }) =>
 
 test("a symbol that is not on Bybit says so, and the previous symbol's bins are gone", async ({ page }) => {
   // the fixtures hold the book of BTCUSDT only: every other symbol maps to «absent»
-  await mockSettings(page);
+  await mockSettings(page, { bookSource: "bybit" });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
   await bringBookIntoView(page);
@@ -90,6 +179,16 @@ test("a symbol that is not on Bybit says so, and the previous symbol's bins are 
   await page.locator('[data-testid=asset-row][data-symbol=ETHUSDT]').click();
   await expect(chart(page)).toHaveAttribute("data-book-status", "absent", { timeout: 30_000 });
   expect(await bins(page)).toEqual([]);
+});
+
+test("«Сумма» of a symbol that is not on Bybit shows the Binance book alone", async ({ page }) => {
+  await mockSettings(page);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-source", "sum", { timeout: 30_000 });
+  await page.locator('[data-testid=asset-row][data-symbol=ETHUSDT]').click();
+  await expect(chart(page)).toHaveAttribute("data-book-source", "binance", { timeout: 30_000 });
+  await expect(page.getByTestId("book-source")).toHaveAttribute("data-shown", "binance");
+  await expect(page.getByTestId("book-source-sum")).toHaveText("Сумма → Binance");
 });
 
 test("the chart keeps ≥ 50 FPS with the strip on while it is zoomed and scrolled", async ({ page }) => {

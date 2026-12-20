@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseRecording } from "@/lib/fixtures/recording";
 import { parseBybitSnapshot } from "@/lib/exchange/bybit/orderbook";
-import { aggregateBins, barFraction, binIndex, binStep, formatUsdt, niceStep } from "./bins";
+import { aggregateBins, aggregateBooks, barFraction, binIndex, binStep, formatUsdt, niceStep } from "./bins";
 
 describe("niceStep", () => {
   it("rounds to the nearest of 1, 2, 2.5, 5 × 10^k", () => {
@@ -62,6 +62,19 @@ describe("aggregateBins", () => {
     expect(bins).toHaveLength(1);
     expect(bins[0].from).toBe(0.01);
     expect(bins[0].bidUsdt).toBeCloseTo(10, 9);
+  });
+});
+
+describe("aggregateBooks («Сумма»)", () => {
+  it("sums a Bybit book on another price unit and a Binance book clipped at its coverage into the same bins", () => {
+    // Bybit SHIB (qtyMultiplier 1/1000) and Binance 1000SHIB; Binance's snapshot reached down to 0.0105 only
+    const bybit = { bids: new Map([[0.00001, 1_000_000], [0.000011, 500_000]]), asks: new Map<number, number>() };
+    const binance = { bids: new Map([[0.0101, 2000], [0.0108, 1000]]), asks: new Map<number, number>() };
+    const { bins } = aggregateBooks(
+      [{ sides: bybit, priceDiv: 1 / 1000 }, { sides: binance, priceDiv: 1, clip: { bid: 0.0105, ask: null } }],
+      { from: 0.0095, to: 0.0115, step: 0.001 },
+    );
+    expect(bins.map((b) => [b.from, Number(b.bidUsdt.toFixed(6))])).toEqual([[0.01, 10 + 10.8], [0.011, 5.5]]);
   });
 });
 

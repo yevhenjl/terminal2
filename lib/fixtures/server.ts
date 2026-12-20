@@ -26,18 +26,19 @@ export function loadRecording(): Recording {
 }
 
 /**
- * The Bybit full order book recordings (`fixtures/bybit/book-*.jsonl`, `bun run fixtures:record-bybit-book`), kept
- * apart from the main recording: their REST snapshot and `orderbook.full.*` deltas only make sense together.
+ * The order book recordings (`fixtures/bybit/book-*.jsonl` and `fixtures/binance/book-*.jsonl`, `bun run
+ * fixtures:record-books`), kept apart from the main recording: their REST snapshots and book streams only make
+ * sense together. `FIXTURES_BOOK_DIR` replaces the two folders with its own list (comma-separated).
  */
 export function loadBookRecordings(): Recording[] {
-  const dir = resolve(process.env.FIXTURES_BOOK_DIR ?? "fixtures/bybit");
-  const key = `books:${dir}`;
+  const dirs = (process.env.FIXTURES_BOOK_DIR ?? "fixtures/bybit,fixtures/binance").split(",").map((d) => resolve(d.trim()));
+  const key = `books:${dirs.join(",")}`;
   let all = booksCache.get(key);
   if (!all) {
-    all = existsSync(dir)
+    all = dirs.flatMap((dir) => (existsSync(dir)
       ? readdirSync(dir).filter((f) => /^book-.+\.jsonl$/.test(f)).sort()
         .map((f) => parseRecording(readFileSync(resolve(dir, f), "utf8")))
-      : [];
+      : []));
     booksCache.set(key, all);
   }
   return all;

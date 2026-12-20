@@ -166,7 +166,7 @@ export class BybitBook {
   }
 }
 
-function setLevels(side: Map<number, number>, levels: RawLevel[]): void {
+export function setLevels(side: Map<number, number>, levels: RawLevel[]): void {
   for (const [price, size] of levels) {
     const p = Number(price);
     const q = Number(size);

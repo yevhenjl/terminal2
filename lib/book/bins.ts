@@ -65,33 +65,83 @@ export interface Aggregated {
   maxUsdt: number;
 }
 
+/** Book price ÷ `priceDiv` = chart price; `clip`: the snapshot's coverage bounds (book price), levels past them are left out. */
+export interface BookInput {
+  sides: BookSides;
+  priceDiv: number;
+  clip?: { bid: number | null; ask: number | null };
+  /**
+   * Binance's book with the RPI orders (`@rpiDepth`, PRD §2): what it holds above `sides` at a level is the RPI layer,
+   * summed into `rpiBidUsdt` / `rpiAskUsdt` (never below 0: the two books update at different rates).
+   */
+  rpi?: { sides: BookSides; clip?: { bid: number | null; ask: number | null } };
+}
+
 /**
  * Sums the book into bins (PRD §6): `N_b = Σ p_i·q_i` over the levels whose chart price falls in bin b, USDT, bids
  * and asks apart. Only the bins of the visible range are returned; the USDT of a level is its own price × size
  * (the same in either exchange's units).
  */
 export function aggregateBins(book: BookSides, opts: AggregateOptions): Aggregated {
-  const { step, priceDiv } = opts;
+  return aggregateBooks([{ sides: book, priceDiv: opts.priceDiv }], opts);
+}
+
+/**
+ * Several books summed into the same bins (the «Сумма» Book Source, PRD §6: «стаканы суммируются в USDT по ценовым
+ * корзинам»), each put on the chart's price scale by its own divisor.
+ */
+export function aggregateBooks(books: BookInput[], opts: { from: number; to: number; step: number }): Aggregated {
+  const { step } = opts;
   const lo = binIndex(Math.min(opts.from, opts.to), step);
   const hi = binIndex(Math.max(opts.from, opts.to), step);
-  const sums = new Map<number, { bid: number; ask: number }>();
-  const add = (side: ReadonlyMap<number, number>, isBid: boolean) => {
-    for (const [price, qty] of side) {
-      const b = binIndex(price / priceDiv, step);
-      if (b < lo || b > hi) continue;
-      let sum = sums.get(b);
-      if (!sum) sums.set(b, (sum = { bid: 0, ask: 0 }));
-      if (isBid) sum.bid += price * qty;
-      else sum.ask += price * qty;
-    }
+  type Sum = { bid: number; ask: number; rpiBid: number; rpiAsk: number };
+  const sums = new Map<number, Sum>();
+  const at = (b: number): Sum => {
+    let sum = sums.get(b);
+    if (!sum) sums.set(b, (sum = { bid: 0, ask: 0, rpiBid: 0, rpiAsk: 0 }));
+    return sum;
   };
-  add(book.bids, true);
-  add(book.asks, false);
+  const inside = (price: number, isBid: boolean, clip?: { bid: number | null; ask: number | null }) =>
+    !clip || (isBid ? clip.bid === null || price >= clip.bid : clip.ask === null || price <= clip.ask);
+  let withRpi = false;
+  for (const input of books) {
+    const add = (side: ReadonlyMap<number, number>, isBid: boolean) => {
+      for (const [price, qty] of side) {
+        if (!inside(price, isBid, input.clip)) continue;
+        const b = binIndex(price / input.priceDiv, step);
+        if (b < lo || b > hi) continue;
+        const sum = at(b);
+        if (isBid) sum.bid += price * qty;
+        else sum.ask += price * qty;
+      }
+    };
+    add(input.sides.bids, true);
+    add(input.sides.asks, false);
+    const rpi = input.rpi;
+    if (!rpi) continue;
+    withRpi = true;
+    const addRpi = (side: ReadonlyMap<number, number>, base: ReadonlyMap<number, number>, isBid: boolean) => {
+      for (const [price, qty] of side) {
+        const extra = qty - (base.get(price) ?? 0);
+        if (!(extra > 0) || !inside(price, isBid, rpi.clip) || !inside(price, isBid, input.clip)) continue;
+        const b = binIndex(price / input.priceDiv, step);
+        if (b < lo || b > hi) continue;
+        const sum = at(b);
+        if (isBid) sum.rpiBid += price * extra;
+        else sum.rpiAsk += price * extra;
+      }
+    };
+    addRpi(rpi.sides.bids, input.sides.bids, true);
+    addRpi(rpi.sides.asks, input.sides.asks, false);
+  }
   const bins: BookBin[] = [];
   let maxUsdt = 0;
   for (const b of [...sums.keys()].sort((x, y) => x - y)) {
-    const { bid, ask } = sums.get(b)!;
-    bins.push({ from: roundStep(b * step, step), to: roundStep((b + 1) * step, step), bidUsdt: bid, askUsdt: ask, isWall: false });
+    const { bid, ask, rpiBid, rpiAsk } = sums.get(b)!;
+    bins.push({
+      from: roundStep(b * step, step), to: roundStep((b + 1) * step, step), bidUsdt: bid, askUsdt: ask, isWall: false,
+      ...(withRpi && { rpiUsdt: rpiBid + rpiAsk, rpiBidUsdt: rpiBid, rpiAskUsdt: rpiAsk }),
+    });
     maxUsdt = Math.max(maxUsdt, bid, ask);
   }
   return { bins, maxUsdt };
