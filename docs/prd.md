@@ -1248,6 +1248,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | hints.evalThrottleMs | 1000 | 11 |
 | hints.maxVisible | 3 | 11 |
 | hints.autoHideSec | info 15, warning 30 | 11 |
+| hints.hysteresisFrac | 0.15 (условие отпускается на 15% ниже порога) | 11.2 |
+| hints.bookDesyncSec | 2 (стакан вне синхронизации дольше — H16) | 11.3 |
+| hints.historyMax | 200 | 11.1 |
 | backtest.kTp / kSl / horizonBars | 1 / 1 / 12; сетка: kTp {1, 1.5, 2}, kSl {0.75, 1}, horizon {6, 12, 24} | 12 |
 | backtest.feeBps | 5 на сторону (taker); вариант с входом maker: 2 + 5 | 12 |
 | backtest.slippageBps | 0.5 × спред + 1 (по умолчанию 3) | 12 |

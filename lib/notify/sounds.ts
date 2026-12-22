@@ -4,7 +4,8 @@ import type { SoundKind } from "./filter";
 export interface Tone { freq: number; at: number; dur: number }
 
 /**
- * The three signal sounds (PRD §10.4: different for long, short and Impulse), synthesized with Web Audio so
+ * The three signal sounds (PRD §10.4: different for long, short and Impulse) and, lower than them, the three hint
+ * sounds (PRD §13.1: different by severity: one, two or three beeps), synthesized with Web Audio so
  * nothing has to be fetched or decoded when a signal arrives: long rises, short falls, Impulse is three quick
  * high beeps. Each lasts under half a second.
  */
@@ -12,6 +13,9 @@ export const SOUNDS: Record<SoundKind, Tone[]> = {
   long: [{ freq: 660, at: 0, dur: 0.12 }, { freq: 990, at: 0.14, dur: 0.16 }],
   short: [{ freq: 990, at: 0, dur: 0.12 }, { freq: 660, at: 0.14, dur: 0.16 }],
   impulse: [{ freq: 1320, at: 0, dur: 0.07 }, { freq: 1320, at: 0.1, dur: 0.07 }, { freq: 1320, at: 0.2, dur: 0.07 }],
+  hintInfo: [{ freq: 523, at: 0, dur: 0.08 }],
+  hintWarning: [{ freq: 523, at: 0, dur: 0.08 }, { freq: 523, at: 0.13, dur: 0.08 }],
+  hintCritical: [{ freq: 392, at: 0, dur: 0.1 }, { freq: 392, at: 0.14, dur: 0.1 }, { freq: 392, at: 0.28, dur: 0.1 }],
 };
 
 /** The part of `AudioContext` the player uses, so tests can pass a fake. */

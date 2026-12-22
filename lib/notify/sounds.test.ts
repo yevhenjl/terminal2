@@ -31,9 +31,9 @@ test("silent until unlocked by a user gesture; the context is created only then"
   expect(create).toHaveBeenCalledTimes(1);
 });
 
-test("the three sounds differ; volume scales the level and 0 plays nothing", () => {
+test("the sounds differ; volume scales the level and 0 plays nothing", () => {
   const shapes = Object.values(SOUNDS).map((tones) => JSON.stringify(tones.map((t) => t.freq)));
-  expect(new Set(shapes).size).toBe(3);
+  expect(new Set(shapes).size).toBe(Object.keys(SOUNDS).length);
   const { ctx, started, peaks } = fakeContext();
   const player = new SoundPlayer(() => ctx);
   player.unlock();

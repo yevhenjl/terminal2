@@ -57,7 +57,11 @@ test("notification only when unfocused, sound only after the first click, M mute
   await installNotifyRecorders(page);
   const backend = await mockBackend(page, {
     assets: true,
-    settings: { favorites: ["SOLUSDT", "ETHUSDT"], notify: { ...defaultSettings().notify, favoritesOnly: true } },
+    settings: {
+      favorites: ["SOLUSDT", "ETHUSDT"], notify: { ...defaultSettings().notify, favoritesOnly: true },
+      // the scripted market socket is silent: the stale-data Hint (H16) would add its own tones
+      hints: { H16: { enabled: true, sound: false, minSeverity: "info" } },
+    },
   });
   await page.route("**/api/symbols*", (route) =>
     route.fulfill({ json: { symbols: SYMBOLS.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }),

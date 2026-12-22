@@ -1,8 +1,8 @@
 // View-only state (PRD §3): what the screen looked like, not what the trader configured.
 // Settings that the server needs live in the server `settings` table instead.
 
-export type PanelId = "settings" | "recommended";
-const PANELS: readonly PanelId[] = ["settings", "recommended"];
+export type PanelId = "settings" | "recommended" | "hints";
+const PANELS: readonly PanelId[] = ["settings", "recommended", "hints"];
 const LAST_PANEL = "scalp.view.lastPanel";
 
 /** The panel that was open when the trader last left, or null. */
@@ -59,6 +59,26 @@ export function writeTapeCollapsed(collapsed: boolean): void {
   try {
     if (collapsed) localStorage.setItem(TAPE_COLLAPSED, "1");
     else localStorage.removeItem(TAPE_COLLAPSED);
+  } catch {
+    // view state is best effort
+  }
+}
+
+const HINTS_HIDDEN = "scalp.view.hintsHidden";
+
+/** Whether the trader hid the hint cards with `H` (PRD §11.1); the bell shows it. */
+export function readHintsHidden(): boolean {
+  try {
+    return localStorage.getItem(HINTS_HIDDEN) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeHintsHidden(hidden: boolean): void {
+  try {
+    if (hidden) localStorage.setItem(HINTS_HIDDEN, "1");
+    else localStorage.removeItem(HINTS_HIDDEN);
   } catch {
     // view state is best effort
   }

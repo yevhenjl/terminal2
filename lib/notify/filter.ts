@@ -1,6 +1,6 @@
-import type { Settings, Signal } from "@/lib/types";
+import type { Settings, Severity, Signal } from "@/lib/types";
 
-export type SoundKind = "long" | "short" | "impulse";
+export type SoundKind = "long" | "short" | "impulse" | "hintInfo" | "hintWarning" | "hintCritical";
 
 /**
  * Whether a new Signal is worth a sound and a browser notification (PRD §10.4, §13.1, tickets 14 and 28):
@@ -19,6 +19,11 @@ export function shouldNotify(signal: Signal, notify: Settings["notify"], favorit
 /** Impulse has its own sound whatever its side; a Breakout sounds by its side. */
 export function soundKind(signal: Signal): SoundKind {
   return signal.kind === "impulse5m" ? "impulse" : signal.side;
+}
+
+/** A Hint sounds by its severity (PRD §13.1). */
+export function hintSound(severity: Severity): SoundKind {
+  return severity === "critical" ? "hintCritical" : severity === "warning" ? "hintWarning" : "hintInfo";
 }
 
 const SIDE = { long: "▲", short: "▼" } as const;

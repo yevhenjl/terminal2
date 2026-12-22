@@ -5,13 +5,14 @@ import { migrate, MIGRATIONS } from "./migrate";
 const tables = (db: Database.Database) =>
   (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
 
-test("migrate creates the settings, signals, rating_snapshots and liquidations tables on an empty database", () => {
+test("migrate creates the settings, signals, rating_snapshots, liquidations and hints tables on an empty database", () => {
   const db = new Database(":memory:");
   migrate(db);
   expect(tables(db)).toContain("settings");
   expect(tables(db)).toContain("signals");
   expect(tables(db)).toContain("rating_snapshots");
   expect(tables(db)).toContain("liquidations");
+  expect(tables(db)).toContain("hints");
 });
 
 test("migrate is idempotent: a second run changes nothing and keeps the data", () => {

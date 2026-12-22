@@ -22,6 +22,7 @@ import { OiFallback } from "./oi-fallback";
 import { loadFundingInfo } from "./funding-info";
 import { RatingEngine } from "@/lib/rating/rating-engine";
 import { RatingSnapshots } from "@/lib/rating/snapshots";
+import { HintJournal } from "@/lib/hints/journal";
 import { LiquidationStore } from "@/lib/liquidations/store";
 import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { consoleLogger } from "@/lib/log";
@@ -54,6 +55,7 @@ interface Runtime {
   focus: FocusStore;
   oiFallback: OiFallback | null;
   liquidations: LiquidationStore | null;
+  hints: HintJournal | null;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -70,6 +72,7 @@ function runtime(): Runtime {
     focus: new FocusStore(),
     oiFallback: null,
     liquidations: null,
+    hints: null,
   });
 }
 
@@ -138,6 +141,7 @@ export function screenerEngine(): ScreenerEngine {
         let journal: SignalJournal | null = null;
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
+      hintJournal: (hints) => hintJournal().record(hints),
       impulseMode: () => settings().impulseMode,
       oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
       breakout,
@@ -223,6 +227,11 @@ export function bybitOi(): BybitOiService {
 /** The `liquidations` table (PRD §8), written by the screener's tracker and read by `/api/liquidations`. */
 export function liquidationStore(): LiquidationStore {
   return (runtime().liquidations ??= new LiquidationStore(settingsDb()));
+}
+
+/** The `hints` table (PRD §11.4), written by the screener and, for the browser's own rules, by `/api/hints`. */
+export function hintJournal(): HintJournal {
+  return (runtime().hints ??= new HintJournal(settingsDb()));
 }
 
 /** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */

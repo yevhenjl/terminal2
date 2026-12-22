@@ -2,7 +2,7 @@ import { BookImbalance } from "@/components/terminal/book-imbalance";
 import { ContextStrip } from "@/components/terminal/context-strip";
 import { HeaderMarket } from "@/components/terminal/header-market";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
-import { Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
+import { Bell, BellOff, Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { usePriceLatency } from "@/lib/chart/use-live-ticker";
@@ -51,6 +51,10 @@ export interface TopBarProps {
   /** Higher-timeframe period levels (PRD §5): the switch «Уровни: 4ч · 1д · 1н · Выкл», `L` cycles it. */
   htfLevels?: Settings["htfLevels"];
   onHtfLevelsChange?: (value: Settings["htfLevels"]) => void;
+  /** The bell (PRD §11.1): opens the session's hints, `Shift+H`; crossed out while the cards are hidden with `H`. */
+  onToggleHints?: () => void;
+  hintsOpen?: boolean;
+  hintsHidden?: boolean;
   /** «Полоса контекста» BTC / ETH (PRD §4); a click opens the symbol. No strip when absent. */
   onOpenContext?: (symbol: string) => void;
 }
@@ -59,7 +63,7 @@ const HTF_OPTIONS: { value: Settings["htfLevels"]; label: string }[] = [
   { value: "4h", label: "4ч" }, { value: "1d", label: "1д" }, { value: "1w", label: "1н" }, { value: "off", label: "Выкл" },
 ];
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onOpenContext }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 1 s at home, ≤ 300 ms on a VPS from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -155,6 +159,16 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
           data-testid="sound-toggle" data-sound={soundOn ? "on" : "off"}
         >
           {soundOn ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
+        </button>
+      )}
+      {onToggleHints && (
+        <button
+          type="button" onClick={onToggleHints} aria-pressed={!!hintsOpen} aria-label="История подсказок (Shift+H)"
+          title={hintsHidden ? "История подсказок (Shift+H). Карточки скрыты, H — показать" : "История подсказок (Shift+H)"}
+          className={hintsHidden ? "text-yellow-500 hover:text-yellow-400" : "text-muted-foreground hover:text-foreground"}
+          data-testid="hints-button" data-hints={hintsHidden ? "hidden" : "shown"}
+        >
+          {hintsHidden ? <BellOff className="size-4" aria-hidden /> : <Bell className="size-4" aria-hidden />}
         </button>
       )}
       <button

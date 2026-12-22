@@ -4,6 +4,8 @@ import { AssetStore } from "@/lib/assets/asset-store";
 import { diffEvent, signalEvent, snapshotEvent, tickersEvent } from "@/lib/screener/events";
 import { ratingEvent } from "@/lib/rating/events";
 import { liquidationsEvent } from "@/lib/liquidations/events";
+import { hintEvent } from "@/lib/hints/events";
+import { HintHub } from "@/lib/hints/hub";
 import { LiquidationHub } from "@/lib/liquidations/hub";
 import { RatingStore } from "@/lib/rating/rating-store";
 import { SignalStore } from "@/lib/signals/signal-store";
@@ -19,6 +21,7 @@ export class ServerStream {
   readonly signals = new SignalStore();
   readonly ratings = new RatingStore();
   readonly liquidations = new LiquidationHub();
+  readonly hints = new HintHub();
   private source: EventSource | null = null;
   private users = 0;
 
@@ -59,6 +62,7 @@ export class ServerStream {
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
     on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
     on("liquidations", (raw) => liquidationsEvent.parse(raw), (e) => this.liquidations.push(e.rows));
+    on("hint", (raw) => hintEvent.parse(raw), (e) => this.hints.push(e.hints));
     on("signal", (raw) => signalEvent.parse(raw), (e) => this.signals.applySignal(e));
     source.onopen = () => this.assets.setConnected(true);
     source.onerror = () => {

@@ -1,0 +1,106 @@
+import { DEFAULTS } from "@/config/defaults";
+import type { Hint, Settings, Severity, TF } from "@/lib/types";
+import { hintText } from "./texts";
+
+const CFG = DEFAULTS.hints;
+
+export type HintPayload = Hint["payload"];
+
+/**
+ * A standalone hint rule (PRD §11.2). `evaluate` is pure: the numbers for the text while the condition holds, else
+ * null. `ctx.active` tells whether it held at the previous evaluation, for the hysteresis (`above`).
+ */
+export interface HintRule<Ctx> {
+  id: HintRuleId;
+  severity: Severity;
+  /** Seconds before the same Hint of the same symbol and timeframe may repeat; 0 = once each time the condition appears. */
+  cooldownSec: number;
+  scope: "client" | "server";
+  evaluate(ctx: Ctx & { active: boolean }): HintPayload | null;
+}
+
+/** What the settings and the API need to know about a rule of the catalogue (PRD §11.3). */
+export interface HintSpec {
+  severity: Severity;
+  scope: "client" | "server";
+  /** Name in the settings panel. */
+  title: string;
+  /** Default of the per-rule sound switch. */
+  sound: boolean;
+}
+
+/** The rules that exist so far; later tickets add theirs. H01–H05 are derived from Market Events (`derived.ts`). */
+export const HINT_CATALOG = {
+  H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
+  H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
+  // silent by default: a confirmed Breakout and an Impulse already have the sound of their Signal (PRD §13.1)
+  H03: { severity: "critical", scope: "server", title: "Пробой подтверждён", sound: false },
+  H04: { severity: "warning", scope: "server", title: "Ложный пробой", sound: true },
+  H05: { severity: "critical", scope: "server", title: "Импульс за 5 мин", sound: false },
+  H16: { severity: "critical", scope: "client", title: "Данные устарели", sound: true },
+} as const satisfies Record<string, HintSpec>;
+
+export type HintRuleId = keyof typeof HINT_CATALOG;
+export const HINT_RULE_IDS = Object.keys(HINT_CATALOG) as HintRuleId[];
+
+export const isHintRuleId = (id: string): id is HintRuleId => Object.hasOwn(HINT_CATALOG, id);
+
+const SEVERITIES: readonly Severity[] = ["info", "warning", "critical"];
+export const severityRank = (severity: Severity): number => SEVERITIES.indexOf(severity);
+
+/** The trader's settings of a rule, or its defaults: on, every severity shown. */
+export function hintRuleSettings(settings: Settings["hints"], id: string): Settings["hints"][string] {
+  return settings[id] ?? { enabled: true, sound: isHintRuleId(id) && HINT_CATALOG[id].sound, minSeverity: "info" };
+}
+
+/** `value > threshold`, let go only `hysteresisFrac` below it once the condition holds (PRD §11.2). */
+export const above = (value: number, threshold: number, active: boolean): boolean =>
+  value > (active ? threshold * (1 - CFG.hysteresisFrac) : threshold);
+
+/** What the client rules read about the chart in front of the trader; later rules add their inputs. */
+export interface ClientHintContext {
+  /** Since the exchange last sent the page market data, ms. */
+  dataAgeMs: number;
+  /** Since the shown order book lost its sync, ms; null while it is in sync, still loading or hidden. */
+  bookLostMs: number | null;
+}
+
+/** Client rules (PRD §11.2): evaluated in the browser for the chart's symbol and timeframe. */
+export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
+  {
+    id: "H16",
+    severity: HINT_CATALOG.H16.severity,
+    cooldownSec: 0,
+    scope: "client",
+    evaluate: ({ dataAgeMs, bookLostMs, active }) => {
+      if (above(dataAgeMs, DEFAULTS.ws.staleSec * 1000, active)) return { reason: "ws", ageSec: Math.floor(dataAgeMs / 1000) };
+      if (bookLostMs !== null && above(bookLostMs, CFG.bookDesyncSec * 1000, active)) {
+        return { reason: "book", ageSec: Math.floor(bookLostMs / 1000) };
+      }
+      return null;
+    },
+  },
+];
+
+export interface HintInput {
+  ruleId: HintRuleId;
+  severity?: Severity;
+  ts: number;
+  symbol: string;
+  tf?: TF;
+  /** Open time of the rule's own candle; its end caps where the marker goes. */
+  candleTime?: number;
+  /** The Market Event a derived Hint comes from. */
+  eventId?: string;
+  payload: HintPayload;
+}
+
+/** A Hint with its id and text. A derived Hint's id is made of its event, so one event can never give two. */
+export function makeHint({ ruleId, severity, ts: at, symbol, tf, candleTime, eventId, payload }: HintInput): Hint {
+  const ts = Math.round(at); // the measured clock offset can end in half a millisecond
+  return {
+    id: eventId === undefined ? `${ruleId}:${symbol}:${tf ?? ""}:${ts}` : `${ruleId}:${eventId}`,
+    ts, symbol, ruleId, severity: severity ?? HINT_CATALOG[ruleId].severity, text: hintText(ruleId, payload), payload,
+    ...(tf !== undefined && { tf }), ...(candleTime !== undefined && { candleTime }), ...(eventId !== undefined && { eventId }),
+  };
+}

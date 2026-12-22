@@ -77,6 +77,9 @@ test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» an
     await expect(page.getByTestId("symbol")).toHaveText("SOLUSDT");
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
+    // its Hint came while another chart was open: the card is there, and stays until it is clicked
+    const hint = page.locator('[data-testid="hint-toast"][data-rule="H05"]').first();
+    await expect(hint).toHaveText(/Импульс \+[\d.]+% за 5 мин, риск отката/);
 
     // `M` mutes, and the switch is saved on the server
     await page.locator("body").press("m");

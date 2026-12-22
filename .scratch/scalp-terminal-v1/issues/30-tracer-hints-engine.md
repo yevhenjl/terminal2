@@ -6,9 +6,9 @@ PRD: §3 (hints in two places), §11.1, §11.2, §11.3 (H01–H05, H16), §11.4.
 
 **Blocked by:** 04 Resilient data connections; 06 Server settings store; 12 Breakout 15m end-to-end
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] On `breakout-15m` fixture H01 appears before the breakout, H03 after the breakout candle closes
-- [ ] Same Hint never shown more often than its cooldown; derived Hints once per event
-- [ ] H16 appears ≤ 6 s after `context.setOffline` (Playwright)
-- [ ] Every Hint stored with `ts, symbol, tf, ruleId, severity, payload`
+- [x] On `breakout-15m` fixture H01 appears before the breakout, H03 after the breakout candle closes
+- [x] Same Hint never shown more often than its cooldown; derived Hints once per event
+- [x] H16 appears ≤ 6 s after `context.setOffline` (Playwright)
+- [x] Every Hint stored with `ts, symbol, tf, ruleId, severity, payload`

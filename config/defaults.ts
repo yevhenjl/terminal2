@@ -508,10 +508,24 @@ export const DEFAULTS = {
 
   hints: {
     evalThrottleMs: 1000,
+    // H16: how often the page looks whether its data has just gone stale
+    staleCheckMs: 250,
     maxVisible: 3,
     // No `critical` entry on purpose: a critical hint stays until clicked or until its
     // condition clears (§11)
     autoHideSec: { info: 15, warning: 30 } satisfies Partial<Record<Severity, number>>,
+    // Hysteresis (§11.2, 10–20%): a condition that holds is let go only this far below its threshold
+    hysteresisFrac: 0.15,
+    // H16: a book that lost its sync gets this long to come back (a normal resync takes well under a second)
+    bookDesyncSec: 2,
+    // The bell keeps this many hints of the session
+    historyMax: 200,
+    // Hints of symbols that are not on the chart, kept per symbol for when the trader opens it
+    keepPerSymbol: 20,
+    // The browser's own hints wait for the server (offline) and are sent again this often, at most this many
+    saveRetrySec: 5,
+    saveQueueMax: 500,
+    saveBatchMax: 100,
   },
 
   backtest: {
