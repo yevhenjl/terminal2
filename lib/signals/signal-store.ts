@@ -1,9 +1,10 @@
+import type { ReversalEvent, ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, WarmupStatus } from "@/lib/screener/events";
 import type { Side } from "@/lib/types";
 
 /**
  * The browser's copy of the Signal rows («Рекомендуемые», PRD §10.4–10.5): the `snapshot` sets them,
- * `diff` changes them, `signal` bumps a counter that the button's pulse keys on.
+ * `diff` changes them (`reversal` those of the Reversal Setups), `signal` bumps a counter that the button's pulse keys on.
  * Shaped for `useSyncExternalStore`, like `AssetStore`.
  */
 export class SignalStore {
@@ -12,6 +13,9 @@ export class SignalStore {
   /** Breakout rows by `SYMBOL:side`. */
   private readonly breakouts = new Map<string, BreakoutRow>();
   private breakoutCache: BreakoutRow[] | null = [];
+  /** Reversal Setups by symbol. */
+  private readonly reversals = new Map<string, ReversalRow>();
+  private reversalCache: ReversalRow[] | null = [];
   private warmupStatus: WarmupStatus = { ready: 0, total: 0 };
   private pulse = 0;
   private lastSignal: SignalEvent["signal"] | null = null;
@@ -33,6 +37,8 @@ export class SignalStore {
 
   getBreakouts = (): BreakoutRow[] => (this.breakoutCache ??= [...this.breakouts.values()]);
 
+  getReversals = (): ReversalRow[] => (this.reversalCache ??= [...this.reversals.values()]);
+
   getWarmup = (): WarmupStatus => this.warmupStatus;
 
   /** Grows by one with every new Signal; the button restarts its pulse animation on a change. */
@@ -40,13 +46,23 @@ export class SignalStore {
 
   getLastSignal = (): SignalEvent["signal"] | null => this.lastSignal;
 
-  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "warmup">>): void {
+  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "reversals" | "warmup">>): void {
     this.impulses.clear();
     for (const row of event.impulses) if (row.state !== "expired") this.impulses.set(row.symbol, row);
     this.breakouts.clear();
     for (const row of event.breakouts ?? []) if (row.state !== "expired") this.breakouts.set(breakoutKey(row), row);
+    this.reversals.clear();
+    for (const row of event.reversals ?? []) this.reversals.set(row.symbol, row);
+    this.reversalCache = null;
     this.warmupStatus = event.warmup ?? { ready: 0, total: 0 };
     this.changed();
+  }
+
+  applyReversals({ rows, removed }: Pick<ReversalEvent, "rows" | "removed">): void {
+    for (const symbol of removed) this.reversals.delete(symbol);
+    for (const row of rows) this.reversals.set(row.symbol, row);
+    this.reversalCache = null;
+    this.emit();
   }
 
   applyDiff(event: DiffEvent): void {

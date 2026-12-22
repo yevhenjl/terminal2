@@ -79,8 +79,9 @@ export const DEFAULTS = {
     topicsPerConnection: 300,
     // Window of the «изменение OI за 15 мин» column (PRD §10.2); a sample is kept every minute
     oiChangeMin: 15,
-    // Samples are kept for the longest window read from them: ΔOI 1 h of the scalp rating's s_flow (§10.6)
-    oiSampleKeepMin: 60,
+    // Samples are kept for the longest window read from them: ΔOI over the leg of a Reversal Setup, 12 candles and the
+    // forming one (§10.7); the scalp rating's s_flow reads 1 h (§10.6)
+    oiSampleKeepMin: 75,
     // Background loads (instruments) may wait; a chart request must not hang on a blackholed Bybit
     restTimeoutMs: 10_000,
     requestTimeoutMs: 3000,
@@ -458,16 +459,61 @@ export const DEFAULTS = {
       candle: 5,
       btc: 5,
     } satisfies ReversalWeights,
+    // The event (§10.7): an Impulse, or a 5m leg A → B of at least minLegAtr·ATR₅ that took at most maxLegBars candles
+    leg: { minAtr: 3, maxBars: 12, atrPeriod: 14 },
+    // «Истощение» from exhaustionMin on; back to «Тренд жив» below trendAliveBelow, or while the OI has grown by
+    // trendOiRisePct since A and the CVD makes new highs with the price. Between the two the state stays as it was
     exhaustionMin: 60,
-    // Trigger = structure break confirmed by a close on this timeframe
+    trendAliveBelow: 40,
+    trendOiRisePct: 1,
+    // Conditions of the components of E. `vwap`: 0 at fromSigmas, rising to the full weight at fullSigmas
+    vwap: { fromSigmas: 1.5, fullSigmas: 2.5 },
+    ema: { period: 20, minAtr: 3 },
+    // peak RVOL of the leg, and the part of the peak the last fadeBars closed candles after it may still have
+    climax: { minRvol: 4, rvolPeriod: 20, fadeFrac: 0.6, fadeBars: 2 },
+    takerShare: 0.5,
+    // ΔOI over A → B: full weight from −fallPct on; crowdedShare of it when the OI rose by risePct and the funding per
+    // 8 h is past funding8hPct on the side of the move
+    oiFunding: { fallPct: 1, risePct: 3, funding8hPct: 0.03, crowdedShare: 0.5 },
+    // a cascade (`liq.cascade`) within nearTopMin of B that fell below fadeFrac of its peak within fadeSec
+    liq: { fadeFrac: 0.2, fadeSec: 120, nearTopMin: 5 },
+    // B inside an HTF Zone of minStrength, within nearPct of the previous day's High / Low, or in this Fib zone of the leg before
+    level: { minStrength: 6, nearPct: 0.2, fib: [1.414, 1.618] as readonly [number, number] },
+    candle: { wickFrac: 0.5 },
+    btc: { minutes: 15, maxPct: 0.5 },
+    // Trigger = structure break confirmed by a close on this timeframe, at least minPullbackAtr·ATR₅ away from B. Without a
+    // higher low in the leg (a straight move) the level is the lowest Low of the last straightBars 1m candles up to the top.
+    // structureBars: how many 1m candles the structure is read from. A close counts for closeFreshSec
     triggerTf: "1m" as TF,
+    trigger: { minPullbackAtr: 0.3, straightBars: 3, structureBars: 300, closeFreshSec: 60 },
+    // «Отмена»: B passed by this much ATR₅ after the Trigger, or so many minutes in «Истощение» (since the last new B) without
+    // one. The row stays showMin; the same leg may start a new Setup reraiseSec after it, once it has gone past B again
+    cancel: { newExtremeAtr: 0.2, noTriggerMin: 30, showMin: 5, reraiseSec: 60 },
+    // A symbol that is no longer in Focus or a Candidate, or has no candles, keeps its Setup this long
+    keepMin: 5,
     // SL buffer = max(atr × ATR5, ticks × tickSize, spread)
     slBuffer: { atr: 0.25, ticks: 3, includeSpread: true },
     maxStopAtr: 2,
+    // Fib retracements of A → B for TP1…TP3; tpFallback takes over where the price is already past a take's own levels
+    tpFib: [0.382, 0.5, 0.618] as readonly [number, number, number],
+    tpFallback: [0.382, 0.5, 0.618, 0.786, 1] as readonly number[],
+    // A take behind an HTF Zone of minStrength is moved to so many ticks before it
+    tpZone: { minStrength: 6, ticksBefore: 2 },
+    // Bin of the leg's POC, a multiple of ATR5
+    pocBinAtr: 0.1,
     minRrNet: { tp1: 1.0, tp2: 1.5 },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],
     timeStopBars: 6,
+    // The plan is over this many 5m candles after the Trigger even when TP1 was taken
+    maxPlanBars: 24,
+    // On-demand 1m and aggTrade streams: Focus first, then Triggers, then by E; a symbol that has them keeps them until
+    // another one's E is keepSlotE points higher. The 1m history is asked for again after retrySec, then twice as long each time
+    onDemand: { keepSlotE: 5, retrySec: 10, retryMaxSec: 300 },
+    // H23 waits this long for the level of the Trigger (the 1m candles are only just being loaded)
+    hintLevelWaitSec: 10,
+    // After a restart the Setups of the last hours are taken back from the journal
+    restoreLookbackMin: 180,
     maxOnDemandStreams: 20,
   },
 

@@ -13,8 +13,8 @@ const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
 
 test("every text fits 80 characters, with small and large numbers; a tiny price keeps its digits", () => {
   const payloads = [
-    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long", wall: "bid", price: 0.00000123, side: "long", bps: 0.05, x: 3, min: 1, tf: "4h", from: 0.00000123, to: 0.00000125, s: 6, band: "lower" },
-    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short", wall: "ask", price: 123456.785, side: "short", bps: 123.456, x: 123.45, min: 3, tf: "1w", from: 123456.7, to: 123999.9, s: 10, band: "upper" },
+    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long", wall: "bid", price: 0.00000123, side: "long", bps: 0.05, x: 3, min: 1, tf: "4h", from: 0.00000123, to: 0.00000125, s: 6, band: "lower", move: "down", e: 60, entry: 0.00000123, sl: 0.00000122, tp1: 0.00000125, rr: -0.1234 },
+    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short", wall: "ask", price: 123456.785, side: "short", bps: 123.456, x: 123.45, min: 3, tf: "1w", from: 123456.7, to: 123999.9, s: 10, band: "upper", move: "up", e: 100, entry: 123456.78, sl: 123999.99, tp1: 122222.22, rr: 12.34 },
   ];
   for (const id of HINT_RULE_IDS) for (const p of payloads) expect(hintText(id, p).length).toBeLessThanOrEqual(80);
   for (const side of ["long", "short"]) for (const level of ["PH", "zone"]) expect(hintText("H22", { ...payloads[1], side, level }).length).toBeLessThanOrEqual(80);

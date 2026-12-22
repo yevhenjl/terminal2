@@ -1,0 +1,81 @@
+import { expect, test } from "vitest";
+import { breakEven, costShare, paysOff, tradePlan, type PlanInput } from "./plan";
+
+/** Leg 99.90 → 106.00, ATR₅ 0.60, tick 0.01, spread 2 bps, risk 10 USDT. */
+const input = (over: Partial<PlanInput> = {}): PlanInput => ({
+  side: "short", entry: 105, a: { t: 0, price: 99.9 }, b: { t: 600_000, price: 106 }, atr: 0.6, tickSize: "0.01", spreadBps: 2,
+  anchoredVwap: null, sessionVwap: null, poc: null, zones: [], riskUsdt: 10, ...over,
+});
+
+test("costs: two taker fees of 5 bps, the spread, and slippage of half the spread + 1 bp", () => {
+  expect(costShare(2)).toBeCloseTo(0.0014, 12); // 10 + 2 + 2
+  expect(costShare(null)).toBeCloseTo(0.0013, 12); // 10 + the default slippage of 3
+});
+
+test("a short by hand: SL, takes and size to the tick, R:R with the costs in it", () => {
+  const plan = tradePlan(input())!;
+  // buffer max(0.25 · 0.6 = 0.15; 3 · 0.01; 2 bps of 105 = 0.021)
+  expect(plan.sl).toBeCloseTo(106.15, 9);
+  // 106 − 6.1 · 0.382 = 103.6698; − 6.1 · 0.5 = 102.95; − 6.1 · 0.618 = 102.2302
+  expect(plan.tp.map((p) => Number(p.toFixed(6)))).toEqual([103.67, 102.95, 102.23]);
+  // c = 0.0014 · 105 = 0.147; risk per coin 1.15 + 0.147 = 1.297
+  expect(plan.sizeQty).toBeCloseTo(10 / 1.297, 9);
+  expect(plan.sizeUsdt).toBeCloseTo((10 / 1.297) * 105, 7);
+  expect(plan.rrNet[0]).toBeCloseTo((1.33 - 0.147) / 1.297, 9); // 0.912
+  expect(plan.rrNet[1]).toBeCloseTo((2.05 - 0.147) / 1.297, 9); // 1.467
+  expect(plan.rrNet[2]).toBeCloseTo((2.77 - 0.147) / 1.297, 9);
+  expect(plan).toMatchObject({ side: "short", entry: 105, riskUsdt: 10, timeStopBars: 6, wideStop: false });
+  // at the stop the position loses the risk, costs included
+  expect(plan.sizeQty * (plan.sl - 105 + 0.147)).toBeCloseTo(10, 9);
+});
+
+test("a long is the mirror", () => {
+  const plan = tradePlan(input({ side: "long", entry: 95, a: { t: 0, price: 100.1 }, b: { t: 1, price: 94 } }))!;
+  expect(plan.sl).toBeCloseTo(93.85, 9);
+  expect(plan.tp.map((p) => Number(p.toFixed(6)))).toEqual([96.33, 97.05, 97.77]);
+  expect(plan.rrNet[0]).toBeCloseTo((1.33 - 0.133) / (1.15 + 0.133), 9);
+  expect(breakEven(plan, 2)).toBeCloseTo(95 * 1.0014, 9);
+});
+
+test("the buffer is the largest of ATR, 3 ticks and the spread; the stop stands beyond the furthest wick", () => {
+  expect(tradePlan(input({ atr: 0.04 }))!.sl).toBeCloseTo(106.03, 9);
+  expect(tradePlan(input({ atr: 0.04, spreadBps: 20 }))!.sl).toBeCloseTo(106.21, 9);
+  expect(tradePlan(input({ extreme: 106.3 }))!.sl).toBeCloseTo(106.45, 9);
+});
+
+test("a stop further than 2·ATR₅ is marked wide", () => {
+  expect(tradePlan(input({ entry: 104.96 }))!.wideStop).toBe(false); // 1.19
+  expect(tradePlan(input({ entry: 104.9 }))!.wideStop).toBe(true); // 1.25 > 1.2
+});
+
+test("R:R floors: 1.0 at TP1 and 1.5 at TP2, after the costs", () => {
+  expect(paysOff({ rrNet: [1, 1.5, 2] })).toBe(true);
+  expect(paysOff({ rrNet: [0.99, 1.6, 2] })).toBe(false);
+  expect(paysOff({ rrNet: [1.1, 1.49, 2] })).toBe(false);
+  // 1.33 to TP1 against 1.15 to the stop would pay without the costs
+  expect(paysOff(tradePlan(input())!)).toBe(false);
+});
+
+test("the nearest level of each take wins: VWAP from A, session VWAP, POC, the start of the leg", () => {
+  expect(tradePlan(input({ anchoredVwap: 104.004, sessionVwap: 103.2, poc: 102.5 }))!.tp).toEqual([104, 103.2, 102.5]);
+  // levels the price has passed, or further than the Fib ones, do not count
+  expect(tradePlan(input({ anchoredVwap: 105.5, sessionVwap: 101, poc: 104 }))!.tp).toEqual([103.67, 102.95, 102.23]);
+  // a session VWAP between the entry and TP1 is not beyond TP1
+  expect(tradePlan(input({ sessionVwap: 104 }))!.tp).toEqual([103.67, 102.95, 102.23]);
+});
+
+test("a late trigger: a take whose levels are passed goes to the next Fib retracement; past A there is no plan", () => {
+  // 106 − 6.1 · 0.786 = 101.2054
+  expect(tradePlan(input({ entry: 103.5 }))!.tp).toEqual([102.95, 102.23, 99.9]);
+  expect(tradePlan(input({ entry: 102.6 }))!.tp).toEqual([102.23, 101.21, 99.9]);
+  expect(tradePlan(input({ entry: 101.5 }))).toBeNull();
+});
+
+test("a take behind a strong HTF Zone goes 2 ticks before it; a weak zone and one behind the takes change nothing", () => {
+  const zone = { lo: 102.5, hi: 103, role: "S" as const, strength: 6 };
+  expect(tradePlan(input({ zones: [zone] }))!.tp).toEqual([103.67, 103.02, 103.02]);
+  expect(tradePlan(input({ zones: [{ ...zone, strength: 5 }] }))!.tp).toEqual([103.67, 102.95, 102.23]);
+  expect(tradePlan(input({ zones: [{ ...zone, lo: 98, hi: 99 }] }))!.tp).toEqual([103.67, 102.95, 102.23]);
+  const above = { lo: 97, hi: 97.5, role: "R" as const, strength: 8 };
+  expect(tradePlan(input({ side: "long", entry: 95, a: { t: 0, price: 100.1 }, b: { t: 1, price: 94 }, zones: [above] }))!.tp).toEqual([96.33, 96.98, 96.98]);
+});

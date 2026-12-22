@@ -5,6 +5,7 @@ import { klinesWeight } from "@/lib/exchange/binance/klines";
 import { consoleLogger, type Logger } from "@/lib/log";
 import { periodLevels, periodStart } from "@/lib/levels/period";
 import { buildZones, countConfluences, zoneStrength, type ScoredZone } from "@/lib/levels/zones";
+import type { HtfLevels } from "@/lib/reversal/exhaustion";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
 import { BreakoutTracker, breakoutContext, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
@@ -62,9 +63,10 @@ interface SymbolData {
   /** Context of the closed 15m candles, rebuilt when they change. */
   ctx: BreakoutContext | null;
   ctxVersion: number;
-  /** HTF Zones of `levels.breakout.htf` with their strength, for the Breakout Strength ±5; built from the candles
-   * loaded once per HTF period (`periodT` = open time of the period they were loaded in). */
-  zones: { periodT: number; list: ScoredZone[] } | null;
+  /** HTF Zones of `levels.breakout.htf` with their strength, for the Breakout Strength ±5 and the Reversal Setups, and
+   * the previous period's High and Low; built from the candles loaded once per HTF period (`periodT` = open time of the
+   * period they were loaded in). */
+  htf: { periodT: number; levels: HtfLevels } | null;
   /** A failed HTF load is tried again from this time on (exchange ms). */
   zonesRetryAt: number;
 }
@@ -78,12 +80,15 @@ const symbolOfKey = (key: string) => key.split("@")[0];
  * Breakout 15m over the Universe (PRD §10.1, §10.3): picks the Universe from the list and the live turnover,
  * keeps 200 closed 15m and 300 closed 5m candles per symbol (warm-up by REST, then `kline_15m` / `kline_5m`),
  * and runs the Breakout state machine once a second for the symbols that are warm. Owned by the screener
- * engine, which feeds it the clock, the list, turnovers and prices.
+ * engine, which feeds it the clock, the list, turnovers and prices. Focus symbols outside the Universe get the candles
+ * too, for the Reversal Setups, but no Breakout.
  */
 export class BreakoutScreener {
   private readonly data = new Map<string, SymbolData>();
   private universe = new Set<string>();
-  /** Symbols that left the Universe → when; their candles stay for `keepDroppedMin`. */
+  /** Listed symbols in Focus. */
+  private followed: ReadonlySet<string> = new Set();
+  /** Symbols that left the Universe and Focus → when; their candles stay for `keepDroppedMin`. */
   private readonly dropped = new Map<string, number>();
   private readonly tracker = new BreakoutTracker();
   private readonly warmupQueue: WarmupQueue;
@@ -151,6 +156,22 @@ export class BreakoutScreener {
     return this.universe.has(symbol) && this.isWarm(symbol) ? this.data.get(symbol)!.m5.closed() : null;
   }
 
+  /** 5m candles of any tracked symbol, Focus included, as soon as they are in; null before that and during a gap. */
+  candles5m(symbol: string): { closed: readonly Candle[]; forming: Candle | null } | null {
+    const m5 = this.data.get(symbol)?.m5;
+    return m5?.need() === "none" ? { closed: m5.closed(), forming: m5.forming() } : null;
+  }
+
+  /** The daily zones, High and Low of a tracked symbol; null until they are loaded. */
+  htfLevels(symbol: string): HtfLevels | null {
+    return this.data.get(symbol)?.htf?.levels ?? null;
+  }
+
+  /** The listed Focus symbols: from the next `refreshUniverse` on they have candles, in the Universe or not. */
+  follow(symbols: ReadonlySet<string>): void {
+    this.followed = symbols;
+  }
+
   /**
    * Background REST work of a tracked symbol (the rating's daily 1h candles) on the warm-up queue, behind every
    * warm-up job. The key starts with `SYMBOL@`, so the job leaves with the symbol. False when it is already queued.
@@ -178,10 +199,12 @@ export class BreakoutScreener {
 
   /**
    * Universe membership from the list and the 24h turnovers (PRD §10.1), at most every `universe.refreshSec`
-   * unless `force`: TRADING USDT-M crypto perpetuals (the list), turnover ≥ 20M, listed ≥ 3 days.
+   * unless `force` or a followed symbol has no candles yet: TRADING USDT-M crypto perpetuals (the list), turnover ≥ 20M,
+   * listed ≥ 3 days.
    */
   refreshUniverse(listed: readonly SymbolInfo[], turnover: (symbol: string) => number, nowMs: number, force = false): void {
-    if (!this.started || (!force && nowMs - this.universeAt < UNIVERSE.refreshSec * 1000)) return;
+    const isNew = [...this.followed].some((symbol) => !this.data.has(symbol));
+    if (!this.started || (!force && !isNew && nowMs - this.universeAt < UNIVERSE.refreshSec * 1000)) return;
     this.universeAt = nowMs;
     const next = new Set<string>();
     for (const s of listed) {
@@ -189,8 +212,9 @@ export class BreakoutScreener {
       if (s.onboardDate !== undefined && nowMs - s.onboardDate < UNIVERSE.minListingDays * DAY_MS) continue;
       next.add(s.symbol);
     }
-    for (const symbol of this.universe) if (!next.has(symbol)) this.dropped.set(symbol, nowMs);
-    for (const symbol of next) this.dropped.delete(symbol);
+    const wanted = new Set([...next, ...this.followed]);
+    for (const symbol of this.data.keys()) if (!wanted.has(symbol) && !this.dropped.has(symbol)) this.dropped.set(symbol, nowMs);
+    for (const symbol of wanted) this.dropped.delete(symbol);
     for (const [symbol, at] of this.dropped) {
       if (nowMs - at >= UNIVERSE.keepDroppedMin * 60_000) {
         this.dropped.delete(symbol);
@@ -198,7 +222,7 @@ export class BreakoutScreener {
       }
     }
     this.universe = next;
-    const tracked = [...next, ...this.dropped.keys()];
+    const tracked = [...wanted, ...this.dropped.keys()];
     for (const symbol of tracked) if (!this.data.has(symbol)) this.data.set(symbol, this.emptyData());
     this.resubscribe(tracked.sort());
     this.warmupQueue.retain((key) => this.data.has(symbolOfKey(key)));
@@ -216,6 +240,7 @@ export class BreakoutScreener {
       // a symbol that went cold (a gap, a failed reload) ends its rows: they must not freeze on old numbers
       if (input || withRows.has(symbol)) events.push(...this.tracker.step(symbol, input, nowMs));
     }
+    for (const symbol of this.followed) if (!this.universe.has(symbol)) this.queueZones(symbol, nowMs);
     for (const symbol of withRows) {
       if (!this.universe.has(symbol)) events.push(...this.tracker.step(symbol, null, nowMs));
     }
@@ -223,7 +248,7 @@ export class BreakoutScreener {
   }
 
   private emptyData(): SymbolData {
-    return { m15: new CandleSeries(TF15_MS, LIMITS["15m"]), m5: new CandleSeries(TF5_MS, LIMITS["5m"]), ctx: null, ctxVersion: -1, zones: null, zonesRetryAt: 0 };
+    return { m15: new CandleSeries(TF15_MS, LIMITS["15m"]), m5: new CandleSeries(TF5_MS, LIMITS["5m"]), ctx: null, ctxVersion: -1, htf: null, zonesRetryAt: 0 };
   }
 
   private isWarm(symbol: string): boolean {
@@ -254,7 +279,7 @@ export class BreakoutScreener {
       rvol: formingRvol,
       lastClosed: { candle: last, rvol: candleRvol(last, closed.slice(-n - 1, -1).map((c) => c.qv), nowMs) },
       oiChg3Pct: this.oi(symbol),
-      zones: d.zones?.list ?? null,
+      zones: d.htf?.levels.zones ?? null,
     };
   }
 
@@ -267,7 +292,7 @@ export class BreakoutScreener {
     const d = this.data.get(symbol);
     if (!d || !this.isWarm(symbol) || this.warmupQueue.has(zonesKey(symbol)) || this.warmupQueue.has(symbol)) return;
     const periodOf = (t: number) => periodStart(ZONES.htf, t - ZONES.reloadDelaySec * 1000);
-    if ((d.zones && d.zones.periodT >= periodOf(nowMs)) || nowMs < d.zonesRetryAt) return;
+    if ((d.htf && d.htf.periodT >= periodOf(nowMs)) || nowMs < d.zonesRetryAt) return;
     const limit = DEFAULTS.levels.historyBars[ZONES.htf];
     this.warmupQueue.add([{
       symbol: zonesKey(symbol),
@@ -280,7 +305,7 @@ export class BreakoutScreener {
         try {
           const candles = await this.opts.loadKlines(symbol, ZONES.htf, limit);
           const target = this.data.get(symbol);
-          if (target) target.zones = { periodT: periodOf(at), list: scoredZones(candles, ZONES.htf, at) };
+          if (target) target.htf = { periodT: periodOf(at), levels: htfLevels(candles, ZONES.htf, at) };
         } catch (error) {
           const target = this.data.get(symbol);
           if (target) target.zonesRetryAt = Math.max(nowMs, this.nowMs) + ZONES.retrySec * 1000;
@@ -362,6 +387,11 @@ export class BreakoutScreener {
       this.warmupQueue.add([this.job(update.symbol)]);
     }
   }
+}
+
+function htfLevels(candles: readonly Candle[], htf: HtfTF, nowMs: number): HtfLevels {
+  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
+  return { zones: scoredZones(candles, htf, nowMs), ph: p?.ph ?? null, pl: p?.pl ?? null };
 }
 
 /**

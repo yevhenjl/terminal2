@@ -9,6 +9,7 @@ import { liquidationsEvent } from "@/lib/liquidations/events";
 import { hintEvent } from "@/lib/hints/events";
 import { HintHub } from "@/lib/hints/hub";
 import { LiquidationHub } from "@/lib/liquidations/hub";
+import { reversalEvent } from "@/lib/reversal/events";
 import { RatingStore } from "@/lib/rating/rating-store";
 import { SignalStore } from "@/lib/signals/signal-store";
 
@@ -65,6 +66,7 @@ export class ServerStream {
     on("tickers", (raw) => tickersEvent.parse(raw), (e) => this.assets.applyTickers(e));
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
     on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
+    on("reversal", (raw) => reversalEvent.parse(raw), (e) => this.signals.applyReversals(e));
     on("liquidations", (raw) => liquidationsEvent.parse(raw), (e) => this.liquidations.push(e.rows));
     on("hint", (raw) => hintEvent.parse(raw), (e) => this.hints.push(e.hints, e.ended));
     on("alerts", (raw) => alertsEvent.parse(raw), (e) => this.alerts.set(e.alerts));

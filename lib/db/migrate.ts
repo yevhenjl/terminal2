@@ -112,6 +112,24 @@ export const MIGRATIONS: readonly Migration[] = [
     );
     CREATE INDEX alerts_fired_ts ON alerts (fired_ts)`,
   },
+  {
+    id: 7,
+    // Reversal Setups (PRD §3, §10.7): a line when one begins and at every change of its state; `state` is `ended` when it
+    // is over without a «Отмена». `reversal_id` is the Setup's own id, `payload` the row as sent, plus what a restart needs.
+    sql: `CREATE TABLE reversals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      reversal_id TEXT NOT NULL,
+      ts          INTEGER NOT NULL,
+      symbol      TEXT NOT NULL,
+      side        TEXT NOT NULL,
+      state       TEXT NOT NULL,
+      e           REAL NOT NULL,
+      payload     TEXT NOT NULL
+    );
+    CREATE INDEX reversals_ts ON reversals (ts);
+    CREATE INDEX reversals_symbol_ts ON reversals (symbol, ts);
+    CREATE INDEX reversals_reversal_id ON reversals (reversal_id)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

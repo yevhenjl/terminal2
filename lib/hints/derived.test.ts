@@ -7,7 +7,9 @@ import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Candle, Hint, HtfTF, Signal, TF } from "@/lib/types";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
-import { breakoutHint, derivedHolds, impulseHint } from "./derived";
+import type { ReversalRow } from "@/lib/reversal/events";
+import type { ReversalMemo } from "@/lib/reversal/tracker";
+import { breakoutHint, derivedHolds, impulseHint, reversalHint } from "./derived";
 import { HintJournal } from "./journal";
 
 const MIN = 60_000;
@@ -140,4 +142,45 @@ test("a critical Hint holds while its Signal says the same", () => {
   const h05 = impulseHint({ type: "raised", row: impulse, signal }, 1)!;
   expect(derivedHolds(h05, [{ ...impulse, state: "tail" }], [])).toBe(true);
   expect(derivedHolds(h05, [], [])).toBe(false);
+});
+
+const plan = {
+  side: "short" as const, entry: 104.8, sl: 106.17, tp: [103.68, 102.95, 102.23] as [number, number, number], rrNet: [0.64, 1.12, 1.6] as [number, number, number],
+  sizeQty: 6.6, sizeUsdt: 691, riskUsdt: 10, timeStopBars: 6, wideStop: true, anchorA: { t: 0, price: 99.9 }, anchorB: { t: 1, price: 106 },
+};
+const reversal = (over: Partial<ReversalRow> = {}): ReversalRow => ({
+  id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: {}, reasons: [], calibrated: false, side: "short",
+  a: plan.anchorA, b: plan.anchorB, level: 105.05, oneMinute: "ok", noData: [], since: 1, ...over,
+});
+const changed = (row: ReversalRow) => ({ type: "state" as const, row, memo: {} as ReversalMemo });
+
+test("a Reversal Setup gives H23 when its level is known, H24 with the plan, H25 when a new extreme takes the plan away", () => {
+  const at = 1_000_000;
+  expect(reversalHint({ type: "announce", row: reversal() }, at)).toMatchObject({
+    id: "H23:r1:exhaustion", severity: "warning", tf: "5m", candleTime: 900_000, text: "Истощение роста: E 79, ждите слом структуры у 105.05",
+  });
+  expect(reversalHint({ type: "announce", row: reversal({ side: "long", level: null }) }, at)!.text).toBe("Истощение падения: E 79, ждите слом структуры");
+  // the 1m candle that closed at 960 s
+  expect(reversalHint(changed(reversal({ state: "trigger", plan })), at)).toMatchObject({
+    ruleId: "H24", severity: "info", tf: "1m", candleTime: 900_000, text: "Триггер шорта: вход 104.8, SL 106.17, TP1 103.68, R:R 0.6",
+  });
+  expect(reversalHint(changed(reversal({ state: "cancelled", plan, b: { t: 1, price: 106.2 } })), at)).toMatchObject({
+    ruleId: "H25", severity: "warning", text: "План шорта отменён: новый экстремум 106.2",
+  });
+});
+
+test("no Hint for a Setup that begins, waits in vain or whose plan runs out", () => {
+  expect(reversalHint(changed(reversal({ state: "trendAlive" })), 1)).toBeNull();
+  expect(reversalHint(changed(reversal()), 1)).toBeNull(); // H23 comes with `announce`
+  expect(reversalHint(changed(reversal({ state: "cancelled" })), 1)).toBeNull();
+  expect(reversalHint({ type: "ended", row: reversal({ state: "trigger", plan }), memo: {} as ReversalMemo, outcome: "tp3" }, 1)).toBeNull();
+});
+
+test("H24 is critical once the backtest has confirmed the module, and then holds as long as the Trigger", () => {
+  const row = reversal({ state: "trigger", plan, calibrated: true });
+  const h24 = reversalHint(changed(row), 1)!;
+  expect(h24.severity).toBe("critical");
+  expect(derivedHolds(h24, [], [], [row])).toBe(true);
+  expect(derivedHolds(h24, [], [], [{ ...row, state: "cancelled" }])).toBe(false);
+  expect(derivedHolds(h24, [], [], [])).toBe(false);
 });

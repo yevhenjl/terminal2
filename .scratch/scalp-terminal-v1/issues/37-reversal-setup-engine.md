@@ -6,9 +6,9 @@ PRD: §10.7 (all but chart rendering and manual calculator), §10.6 step 2 and o
 
 **Blocked by:** 13 Candidates and Focus; 19 Session and anchored VWAP; 25 HTF Zones and Zone Strength; 28 SR wired through the screener; 29 Liquidations; 30 Tracer: hints engine and signal-derived Hints
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] On a pump-and-fade fixture states go Trend Alive → Exhaustion → Trigger at the right minutes
-- [ ] SL, TPs and size match hand calculation to 1 tick; R:R includes costs
-- [ ] New high after Trigger cancels the plan ≤ 1 s
-- [ ] On-demand stream cap respected with Focus priority
+- [x] On a pump-and-fade fixture states go Trend Alive → Exhaustion → Trigger at the right minutes
+- [x] SL, TPs and size match hand calculation to 1 tick; R:R includes costs
+- [x] New high after Trigger cancels the plan ≤ 1 s
+- [x] On-demand stream cap respected with Focus priority

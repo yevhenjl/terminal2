@@ -1,0 +1,180 @@
+import { DEFAULTS } from "@/config/defaults";
+import { reversalHint } from "@/lib/hints/derived";
+import { consoleLogger, type Logger } from "@/lib/log";
+import type { Hint, Side } from "@/lib/types";
+import type { ReversalEvent, ReversalRow } from "./events";
+import type { ReversalEntry } from "./journal";
+import { OneMinuteFeed, pickStreams, type OneMinuteFeedOptions } from "./one-minute-feed";
+import { reversalLine, ReversalTracker, type ReversalChange, type ReversalInput } from "./tracker";
+
+const CFG = DEFAULTS.reversal;
+
+export interface ReversalEngineOptions extends Pick<OneMinuteFeedOptions, "ws" | "loadKlines"> {
+  /** OI change in percent over so many minutes (Bybit, OI fallback); null = unknown. */
+  oiChangePct: (symbol: string, minutes: number) => number | null;
+  /** Median spread now, bps; null = unknown. */
+  spreadBps: (symbol: string, now: number) => number | null;
+  funding8hPct: (symbol: string) => number | null;
+  /** «Риск на сделку» from the settings. */
+  riskUsdt: () => number;
+  /** Exchange time, ms. */
+  now: () => number;
+  /** Appends to the `reversals` table. */
+  journal?: (entries: ReversalEntry[]) => void;
+  /** The last line of every Setup since a time, read once at start. */
+  loadLatest?: (sinceTs: number) => Pick<ReversalEntry, "state" | "payload">[];
+  log?: Logger;
+}
+
+/** What the screener hands over about one symbol; the engine adds the 1m candles, OI, funding, spread and risk. */
+export type ReversalMarket = Pick<
+  ReversalInput, "closed5m" | "forming5m" | "price" | "impulse" | "levels" | "liquidations" | "cascadeUsdt" | "btcChg15mPct" | "tickSize"
+>;
+
+export interface ReversalContext {
+  ts: number;
+  /** Listed symbols on the trader's charts. */
+  focus: ReadonlySet<string>;
+  candidates: readonly string[];
+  /** Null while the symbol has no 5m candles or no price. */
+  market: (symbol: string) => ReversalMarket | null;
+}
+
+export interface ReversalStep {
+  event: ReversalEvent;
+  hints: Hint[];
+}
+
+/**
+ * The Reversal Setups of the server (PRD §10.7, ADR-0002): once a second the state machine for Focus and the Candidates,
+ * the 1m and trade streams for those that wait for a Trigger or have a plan, the journal, and what `/api/stream` sends.
+ */
+export class ReversalEngine {
+  private readonly tracker = new ReversalTracker();
+  private readonly feed: OneMinuteFeed;
+  /** Rows as last sent, by symbol. */
+  private readonly sent = new Map<string, string>();
+  private listener: ((step: ReversalStep) => void) | null = null;
+  private readonly failing = new Set<string>();
+  private started = false;
+  private readonly log: Logger;
+
+  constructor(private readonly opts: ReversalEngineOptions) {
+    this.log = opts.log ?? consoleLogger;
+    this.feed = new OneMinuteFeed({ ws: opts.ws, loadKlines: opts.loadKlines, log: this.log, onPrice: (symbol, price) => this.onPrice(symbol, price) });
+  }
+
+  /** What a trade changed between two seconds: a plan cancelled by a new extreme does not wait. */
+  listen(listener: (step: ReversalStep) => void): void {
+    this.listener = listener;
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    if (this.tracker.symbols().length > 0) return; // stopped and started within one process
+    try {
+      const now = this.opts.now();
+      const lines = this.opts.loadLatest?.(now - CFG.restoreLookbackMin * 60_000) ?? [];
+      this.tracker.restore(lines.flatMap(({ payload }) => {
+        const line = reversalLine.safeParse(payload);
+        if (!line.success) return [];
+        const { memo, outcome, ...row } = line.data;
+        return [{ row, memo, ...(outcome !== undefined && { outcome }) }];
+      }), now);
+    } catch (error) {
+      this.log.warn("reversal: journal unreadable, open Setups not taken back", { error: String(error) });
+    }
+  }
+
+  stop(): void {
+    this.started = false;
+    this.feed.stop();
+  }
+
+  rows(): ReversalRow[] {
+    return this.tracker.rows();
+  }
+
+  /** The plan's side while the Setup is in «Триггер», for the Scalp Rating (PRD §10.6 step 2). */
+  side(symbol: string): Side | null {
+    const row = this.tracker.row(symbol);
+    return row?.state === "trigger" ? row.side : null;
+  }
+
+  /** One second. */
+  tick({ ts, focus, candidates, market }: ReversalContext): ReversalStep | null {
+    const followed = new Set([...focus, ...candidates]);
+    const changes: ReversalChange[] = [];
+    for (const symbol of new Set([...followed, ...this.tracker.symbols()])) {
+      try {
+        changes.push(...this.tracker.step(symbol, this.input(symbol, ts, market), followed.has(symbol), ts));
+        this.failing.delete(symbol);
+      } catch (error) {
+        // once per outage of a symbol, not every second
+        if (!this.failing.has(symbol)) this.log.warn("reversal: step failed", { symbol, error: String(error) });
+        this.failing.add(symbol);
+      }
+    }
+    const waiting = this.tracker.rows().filter((r) => r.state === "exhaustion" || r.state === "trigger");
+    this.feed.follow(pickStreams(
+      waiting.map((r) => ({ symbol: r.symbol, focus: focus.has(r.symbol), trigger: r.state === "trigger", e: r.e })),
+      new Set(this.feed.symbols()), CFG.maxOnDemandStreams,
+    ));
+    return this.publish(changes, ts);
+  }
+
+  /** A price between two seconds, from the trades' stream or the `!miniTicker@arr` frame. */
+  onPrice(symbol: string, price: number): void {
+    if (this.side(symbol) === null) return;
+    const ts = this.opts.now();
+    const step = this.publish(this.tracker.onPrice(symbol, price, ts), ts);
+    if (step) this.listener?.(step);
+  }
+
+  private input(symbol: string, ts: number, market: ReversalContext["market"]): ReversalInput | null {
+    const m = market(symbol);
+    if (!m) return null;
+    return {
+      ...m,
+      oneMinute: this.feed.state(symbol),
+      candles1m: this.feed.candles(symbol),
+      funding8hPct: this.opts.funding8hPct(symbol),
+      oiChangeSince: (t) => this.opts.oiChangePct(symbol, Math.max(1, Math.round((ts - t) / 60_000))),
+      spreadBps: this.opts.spreadBps(symbol, ts),
+      riskUsdt: this.opts.riskUsdt(),
+    };
+  }
+
+  /** Journal lines, Hints, and the rows that changed since they were last sent; null when nothing did. */
+  private publish(changes: readonly ReversalChange[], ts: number): ReversalStep | null {
+    const entries = changes.flatMap((change): ReversalEntry[] => {
+      if (change.type === "announce") return [];
+      const { row, memo } = change;
+      const ended = change.type === "ended";
+      return [{
+        reversalId: row.id, ts, symbol: row.symbol, side: row.side, state: ended ? "ended" : row.state, e: row.e,
+        payload: { ...row, memo, ...(ended && { outcome: change.outcome }) },
+      }];
+    });
+    if (entries.length > 0) {
+      try {
+        this.opts.journal?.(entries);
+      } catch (error) {
+        this.log.warn("reversal: journal write failed", { error: String(error) });
+      }
+    }
+    const rows: ReversalRow[] = [];
+    const now = new Map(this.tracker.rows().map((r) => [r.symbol, r]));
+    for (const [symbol, row] of now) {
+      const json = JSON.stringify(row);
+      if (this.sent.get(symbol) === json) continue;
+      this.sent.set(symbol, json);
+      rows.push(row);
+    }
+    const removed = [...this.sent.keys()].filter((symbol) => !now.has(symbol));
+    for (const symbol of removed) this.sent.delete(symbol);
+    const hints = changes.map((c) => reversalHint(c, ts)).filter((h) => h !== null);
+    return rows.length > 0 || removed.length > 0 || hints.length > 0 ? { event: { ts, rows, removed }, hints } : null;
+  }
+}

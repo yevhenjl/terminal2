@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { activeCount, minutesAgo, signalBadges, SignalStore, sortBreakouts, sortImpulses } from "./signal-store";
 
@@ -93,4 +94,17 @@ test("`onSignal` listeners get every new Signal; one that throws does not stop t
   expect(got).toEqual(["a"]);
   expect(warn).toHaveBeenCalled();
   warn.mockRestore();
+});
+
+test("Reversal Setups: the snapshot sets them, `reversal` changes them, one per symbol", () => {
+  const store = new SignalStore();
+  const reversal = (symbol: string, state: ReversalRow["state"]) => ({ symbol, state }) as ReversalRow;
+  store.applySnapshot({ impulses: [], reversals: [reversal("A", "trendAlive"), reversal("B", "exhaustion")] });
+  const impulses = store.getImpulses();
+  store.applyReversals({ rows: [reversal("A", "exhaustion"), reversal("C", "trendAlive")], removed: ["B"] });
+  expect(store.getReversals().map((r) => [r.symbol, r.state])).toEqual([["A", "exhaustion"], ["C", "trendAlive"]]);
+  expect(store.getReversals()).toBe(store.getReversals());
+  expect(store.getImpulses()).toBe(impulses);
+  store.applySnapshot({ impulses: [] });
+  expect(store.getReversals()).toEqual([]);
 });

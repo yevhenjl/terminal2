@@ -12,6 +12,8 @@ const signed = (value: number | string | undefined, digits: number): string =>
 
 const htf = (value: number | string | undefined): string => HTF_LABEL[value as HtfTF] ?? "";
 
+const sideOf = (p: HintPayload): string => (p.side === "long" ? "лонга" : "шорта");
+
 /** Russian texts of the hints (PRD §11.3), at most 80 characters each; the numbers come from the rule's payload. */
 const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
   H01: (p) => `Внимание! Возможен пробой вверх (${num(p.level)}, ${num(p.dist, 2)}%)`,
@@ -43,6 +45,9 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
       ? `Снятие ликвидности под ${label}, возврат над уровень: возможен разворот`
       : `Снятие ликвидности над ${label}, возврат под уровень: возможен разворот`;
   },
+  H23: (p) => `Истощение ${p.move === "up" ? "роста" : "падения"}: E ${num(p.e, 0)}, ждите слом структуры${p.level === undefined ? "" : ` у ${num(p.level)}`}`,
+  H24: (p) => `Триггер ${sideOf(p)}: вход ${num(p.entry)}, SL ${num(p.sl)}, TP1 ${num(p.tp1)}, R:R ${num(p.rr, 1)}`,
+  H25: (p) => `План ${sideOf(p)} отменён: новый экстремум ${num(p.price)}`,
   H26: (p) => `Цена за VWAP ${p.band === "lower" ? "-" : "+"}2.5σ (${signed(p.pct, 2)}%), растяжение`,
   H27: (p) => p.tf === undefined
     ? `Алерт ${p.symbol}: цена ${num(p.price)} ${p.side === "long" ? "▲" : "▼"}`

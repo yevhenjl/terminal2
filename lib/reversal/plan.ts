@@ -1,0 +1,114 @@
+// The Trade Plan (PRD §10.7 «План сделки»): entry, stop, three takes, R:R after costs and size. A pure function: the
+// server plans a Trigger with it, the browser a dragged line or a manual plan (tickets 38, 39), the backtest its trades.
+// Nothing here is executed anywhere.
+
+import { DEFAULTS } from "@/config/defaults";
+import { roundToTick } from "@/lib/fib/levels";
+import type { ScoredZone } from "@/lib/levels/zones";
+import type { ReversalPlan, Side } from "@/lib/types";
+import type { Point } from "./leg";
+
+const CFG = DEFAULTS.reversal;
+
+export interface PlanInput {
+  /** Side of the trade: short after a rise. */
+  side: Side;
+  /** Close of the trigger candle. */
+  entry: number;
+  a: Point;
+  b: Point;
+  /** The furthest price of the candles after B when it is beyond B. */
+  extreme?: number;
+  atr: number;
+  tickSize: string;
+  /** Median spread, bps; null = unknown. */
+  spreadBps: number | null;
+  /** Take candidates beside the Fib levels; null = unknown. */
+  anchoredVwap: number | null;
+  sessionVwap: number | null;
+  poc: number | null;
+  zones: readonly ScoredZone[];
+  riskUsdt: number;
+}
+
+/** Costs of the round trip as a share of the price: two taker fees, the spread and the slippage. */
+export function costShare(spreadBps: number | null): number {
+  const { spreadMult, plusBps, defaultBps } = DEFAULTS.backtest.slippageBps;
+  const slippage = spreadBps === null ? defaultBps : spreadMult * spreadBps + plusBps;
+  return (2 * DEFAULTS.fee.takerBps + (spreadBps ?? 0) + slippage) / 10_000;
+}
+
+/** R:R after costs of each take, and the size that loses `riskUsdt` at the stop, costs included. */
+export function planNumbers({ side, entry, sl, tp, cost, riskUsdt }: {
+  side: Side; entry: number; sl: number; tp: readonly [number, number, number]; cost: number; riskUsdt: number;
+}): Pick<ReversalPlan, "rrNet" | "sizeQty" | "sizeUsdt" | "riskUsdt"> {
+  const d = side === "long" ? 1 : -1;
+  const costs = cost * entry;
+  const risk = Math.abs(sl - entry) + costs;
+  const rr = (price: number) => (d * (price - entry) - costs) / risk;
+  const sizeQty = riskUsdt / risk;
+  return { rrNet: [rr(tp[0]), rr(tp[1]), rr(tp[2])], sizeQty, sizeUsdt: sizeQty * entry, riskUsdt };
+}
+
+/** The plan pays its costs: R:R ≥ 1.0 at TP1 and ≥ 1.5 at TP2; else it is grey, «не окупает издержки». */
+export const paysOff = ({ rrNet: [tp1, tp2] }: Pick<ReversalPlan, "rrNet">): boolean => tp1 >= CFG.minRrNet.tp1 && tp2 >= CFG.minRrNet.tp2;
+
+/** Where the stop goes after TP1: the entry moved by the costs, so that the rest of the position loses nothing. */
+export const breakEven = ({ side, entry }: Pick<ReversalPlan, "side" | "entry">, spreadBps: number | null): number =>
+  entry * (1 + (side === "long" ? 1 : -1) * costShare(spreadBps));
+
+/** Null when the price has come back past A: nothing of the leg is left to take. */
+export function tradePlan(x: PlanInput): ReversalPlan | null {
+  const d = x.side === "long" ? 1 : -1;
+  const tick = Number(x.tickSize);
+  const at = (price: number) => roundToTick(price, x.tickSize);
+  const entry = at(x.entry);
+
+  const far = x.extreme === undefined ? x.b.price : d * (x.b.price - x.extreme) > 0 ? x.extreme : x.b.price;
+  const { atr, ticks, includeSpread } = CFG.slBuffer;
+  const spread = includeSpread && x.spreadBps !== null ? (x.spreadBps / 10_000) * entry : 0;
+  const sl = at(far - d * Math.max(atr * x.atr, ticks * tick, spread));
+
+  const tp = takes(x, entry, at);
+  if (!tp) return null;
+  return {
+    side: x.side, entry, sl, tp, ...planNumbers({ side: x.side, entry, sl, tp, cost: costShare(x.spreadBps), riskUsdt: x.riskUsdt }),
+    timeStopBars: CFG.timeStopBars, wideStop: Math.abs(sl - entry) > CFG.maxStopAtr * x.atr, anchorA: x.a, anchorB: x.b,
+  };
+}
+
+/**
+ * TP1: the nearer of Fib 0.382 and the VWAP from A; TP2: of Fib 0.5 and the session VWAP; TP3: of Fib 0.618, the POC of the
+ * leg and the price it started from (A). Each has to lie beyond the take before it. When the price is already past all
+ * levels of a take, the next Fib retracement stands in. Then every take behind a strong HTF Zone goes 2 ticks before the
+ * zone, so two of them can share a price.
+ */
+function takes(x: PlanInput, entry: number, at: (price: number) => number): [number, number, number] | null {
+  const d = x.side === "long" ? 1 : -1;
+  const tick = Number(x.tickSize);
+  const fib = (k: number) => x.b.price - k * (x.b.price - x.a.price);
+  const own = [
+    [fib(CFG.tpFib[0]), x.anchoredVwap],
+    [fib(CFG.tpFib[1]), x.sessionVwap],
+    [fib(CFG.tpFib[2]), x.poc, x.a.price],
+  ];
+  const out: number[] = [];
+  let last = entry;
+  for (const levels of own) {
+    // half a tick of slack: both prices are on the tick grid, but not exactly in floats
+    const nearest = (prices: readonly (number | null)[]) => prices.filter((p) => p !== null).map(at)
+      .filter((p) => d * (p - last) > tick / 2).sort((p, q) => d * (p - q)).at(0);
+    const next = nearest(levels) ?? nearest(CFG.tpFallback.map(fib));
+    if (next === undefined) return null;
+    out.push(next);
+    last = next;
+  }
+  const { minStrength, ticksBefore } = CFG.tpZone;
+  const ahead = x.zones.filter((z) => z.strength >= minStrength).map((z) => (d > 0 ? z.lo : z.hi))
+    .filter((edge) => d * (edge - entry) > 0).sort((p, q) => d * (p - q)).at(0);
+  if (ahead !== undefined) {
+    const before = at(d * (ahead - entry) > ticksBefore * tick ? ahead - d * ticksBefore * tick : entry + d * tick);
+    return out.map((p) => (d * (p - ahead) >= 0 ? before : p)) as [number, number, number];
+  }
+  return out as [number, number, number];
+}

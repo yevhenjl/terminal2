@@ -5,7 +5,7 @@ import { migrate, MIGRATIONS } from "./migrate";
 const tables = (db: Database.Database) =>
   (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
 
-test("migrate creates the settings, signals, rating_snapshots, liquidations, hints and alerts tables on an empty database", () => {
+test("migrate creates the settings, signals, rating_snapshots, liquidations, hints, alerts and reversals tables on an empty database", () => {
   const db = new Database(":memory:");
   migrate(db);
   expect(tables(db)).toContain("settings");
@@ -14,6 +14,7 @@ test("migrate creates the settings, signals, rating_snapshots, liquidations, hin
   expect(tables(db)).toContain("liquidations");
   expect(tables(db)).toContain("hints");
   expect(tables(db)).toContain("alerts");
+  expect(tables(db)).toContain("reversals");
 });
 
 test("migrate is idempotent: a second run changes nothing and keeps the data", () => {
