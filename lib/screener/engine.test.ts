@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
+import Database from "better-sqlite3";
+import { migrate } from "@/lib/db/migrate";
+import { LiquidationStore } from "@/lib/liquidations/store";
+import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
@@ -53,6 +57,29 @@ describe("ScreenerEngine", () => {
     expect(server.live).toHaveLength(1);
     expect(loadListed).toHaveBeenCalledTimes(1);
     engine.stop();
+  });
+
+  test("a liquidation reaches the listeners as `liquidations` within a second, once", async () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [], loadTickers: async () => [], now: () => Date.now(), log: quietLog,
+      liquidations: new LiquidationTracker({ ws, store: () => new LiquidationStore(db), log: quietLog }),
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    engine.start();
+    await advance(100);
+    expect(server.subscriptionsOf("market")).toContain("!forceOrder@arr");
+    const T = Date.now();
+    server.push("market", { e: "forceOrder", E: T, o: { s: "BTCUSDT", S: "SELL", q: "2", ap: "45000", z: "2", T } });
+    await advance(3000);
+    expect(events.flatMap((e) => (e.type === "liquidations" ? [e.data.rows] : []))).toEqual([
+      [{ symbol: "BTCUSDT", t: Math.floor(T / 60_000) * 60_000, side: "long", usdt: 90_000, count: 1 }],
+    ]);
+    engine.stop();
+    expect(server.subscriptionsOf("market")).not.toContain("!forceOrder@arr");
   });
 
   test("lists only the listed symbols: TradFi, stablecoins and quarterlies never get a row", async () => {

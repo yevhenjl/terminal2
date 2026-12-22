@@ -6,6 +6,8 @@ import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
+import type { LiquidationsEvent } from "@/lib/liquidations/events";
+import type { LiquidationTracker } from "@/lib/liquidations/tracker";
 import type { RatingSignal } from "@/lib/rating/score";
 import type { Candle, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
@@ -35,6 +37,8 @@ export interface ScreenerEngineOptions {
   breakout?: BreakoutScreener;
   /** Scalp Rating of the Universe (PRD §10.6); needs `breakout` for the Universe and its 5m candles. */
   rating?: RatingEngine;
+  /** Liquidations of the whole market (PRD §8), summed per symbol, minute and side. */
+  liquidations?: LiquidationTracker;
   log?: Logger;
 }
 
@@ -43,7 +47,8 @@ export type EngineEvent =
   | { type: "tickers"; data: TickersEvent }
   | { type: "diff"; data: DiffEvent }
   | { type: "signal"; data: SignalEvent }
-  | { type: "rating"; data: RatingEvent };
+  | { type: "rating"; data: RatingEvent }
+  | { type: "liquidations"; data: LiquidationsEvent };
 
 interface SymbolState {
   ring: PriceRing;
@@ -114,6 +119,7 @@ export class ScreenerEngine {
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
     if (this.opts.breakout) this.opts.rating?.start();
+    this.opts.liquidations?.start();
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -124,6 +130,7 @@ export class ScreenerEngine {
     this.coldStarted = false; // a later start fills the buffer again
     this.opts.breakout?.stop();
     this.opts.rating?.stop();
+    this.opts.liquidations?.stop();
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -249,6 +256,8 @@ export class ScreenerEngine {
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
     this.publishSignals(ts, impulseEvents, breakoutEvents);
     this.ratingStep(ts);
+    const liquidations = this.opts.liquidations?.tick(ts);
+    if (liquidations) this.publish({ type: "liquidations", data: liquidations });
   }
 
   /** The Scalp Rating every `rating.recalcSec` (PRD §10.6), published as `rating`. */

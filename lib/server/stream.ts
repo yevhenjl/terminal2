@@ -28,7 +28,8 @@ export const SSE_PING = ": ping\n\n";
 
 /**
  * The `/api/stream` response (PRD §3, §10.5): `snapshot` on connect, `tickers` once a second from
- * the engine, `diff` (Signal rows that changed) and `signal` (a new Signal) when there are any, and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
+ * the engine, `diff` (Signal rows that changed) and `signal` (a new Signal) when there are any,
+ * `rating` every few seconds, `liquidations` (minute totals that grew) at most once a second, and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
  * carries the engine's `ts`, exchange time corrected by the measured clock offset.
  */
 export function createStreamResponse({ engine, signal }: StreamOptions): Response {

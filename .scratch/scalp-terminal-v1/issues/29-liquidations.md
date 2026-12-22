@@ -6,8 +6,8 @@ PRD: §2 (`!forceOrder@arr`), §8 «Ликвидации». Original task: T17 (
 
 **Blocked by:** 06 Server settings store; 07 Asset list with live prices from the server stream
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Liquidation markers on fixture sit on the right candles with right sizes
-- [ ] Rows older than 7 days are pruned
-- [ ] Cascade threshold unit-tested
+- [x] Liquidation markers on fixture sit on the right candles with right sizes
+- [x] Rows older than 7 days are pruned
+- [x] Cascade threshold unit-tested
