@@ -1091,13 +1091,15 @@ export function CandleChart({
   }, [levelPrice, levelSide]);
 
   // Right-edge labels (PRD §5 «Отрисовка»): the period levels sit at the right edge of the candle area, left of the
-  // order book strip while it is shown; the Fib labels move further left while the levels are on, so they never overlap
+  // order book strip while it is shown; the Fib labels and the heatmap's «история с …» move further left while the
+  // levels are on, so they never run into them
   const htfOn = htfLevels !== "off";
   useEffect(() => {
     const strip = bookShow ? DEFAULTS.book.strip.widthPx : 0;
     htfRef.current?.setLabelInset(strip);
-    heatmapRef.current?.setLabelInset(strip);
-    fibRef.current?.setLabelInset(strip + (htfOn ? DEFAULTS.levels.style.labelColumnPx : 0));
+    const beside = strip + (htfOn ? DEFAULTS.levels.style.labelColumnPx : 0);
+    fibRef.current?.setLabelInset(beside);
+    heatmapRef.current?.setLabelInset(beside);
   }, [bookShow, htfOn]);
 
   // Higher-timeframe period levels (PRD §5 Layer 1): their own HTF kline stream and REST history while shown; a switch

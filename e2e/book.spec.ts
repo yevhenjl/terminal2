@@ -191,7 +191,7 @@ test("«Сумма» of a symbol that is not on Bybit shows the Binance book alo
   await expect(page.getByTestId("book-source")).toHaveAttribute("data-shown", "binance");
   await expect(page.getByTestId("book-source-sum")).toHaveText("Σ → Binance");
   await expect(page.getByTestId("book-source-sum")).toHaveAccessibleName("Сумма → Binance");
-  // the longest header still is one line inside the strip: neither over its bars and status lines nor over the candles
+  // the longest header still is one line within the strip's width, above its status lines
   const header = (await page.getByTestId("book-source").boundingBox())!;
   expect(header.width).toBe(160);
   for (const source of ["bybit", "binance", "sum"]) {

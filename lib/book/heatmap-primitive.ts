@@ -27,7 +27,7 @@ const LABEL_PAD = 2;
 
 /**
  * Left edge of the text «история с HH:MM»: at the start of the history, or further left when it would run under what
- * takes `inset` px at the right edge of the pane (the order book strip with its source switch).
+ * takes `inset` px at the right edge of the pane (the order book strip with its source switch, the period level labels).
  */
 export function historyLabelX(historyX: number, textWidth: number, paneWidth: number, inset: number): number {
   return Math.max(LABEL_PAD, Math.min(historyX + LABEL_PAD, paneWidth - inset - textWidth - 2 * LABEL_PAD));
@@ -78,7 +78,7 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
     this.params?.requestUpdate();
   }
 
-  /** Width at the right edge of the pane the history label keeps clear of: the order book strip while it is shown. */
+  /** Width at the right edge of the pane the history label keeps clear of: the order book strip and the period level labels while shown. */
   setLabelInset(px: number): void {
     if (px === this.labelInset) return;
     this.labelInset = px;

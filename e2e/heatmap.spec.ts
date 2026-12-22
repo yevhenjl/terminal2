@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { DEFAULTS } from "../config/defaults";
 import { parseRecording } from "../lib/fixtures/recording";
 import { mockSettings } from "./support/settings";
 
@@ -86,10 +87,11 @@ test("keeps a column a second with Δ = 0.05% of the price, and draws the histor
   // drawn under that candle, with «история с HH:MM» at its left edge
   await expect.poll(async () => (await chart(page).getAttribute("data-heatmap-drawn")) ?? "", { timeout: 10_000 }).toMatch(/^[1-9]\d*:label$/);
   // the history starts at the last candle, right by the strip: its label stays clear of the source switch above the strip
+  // and of the column of the period level labels («1д PH»), which are on by default
   await expect.poll(async () => (await chart(page).getAttribute("data-heatmap-label")) ?? "").toMatch(/^[\d.]+:[\d.]+$/);
   const labelRight = Number((await chart(page).getAttribute("data-heatmap-label"))!.split(":")[1]);
   const chartX = (await chart(page).boundingBox())!.x;
-  expect(chartX + labelRight).toBeLessThanOrEqual((await page.getByTestId("book-source").boundingBox())!.x);
+  expect(chartX + labelRight).toBeLessThanOrEqual((await page.getByTestId("book-source").boundingBox())!.x - DEFAULTS.levels.style.labelColumnPx);
 
   await page.keyboard.press("t");
   await expect(chart(page)).toHaveAttribute("data-heatmap", "off");
