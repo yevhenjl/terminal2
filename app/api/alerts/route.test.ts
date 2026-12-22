@@ -20,10 +20,10 @@ test("create, read, change, report as fired, delete", async () => {
   const { alert: made } = await created.json();
   expect(made).toEqual({ ...alert, note: "хай", id: expect.any(String), createdTs: 1000, active: true });
   expect(await list()).toEqual([made]);
-  const changed = await PATCH(request("PATCH", { id: made.id, price: 46_000, trigger: "close", tf: "15m" }));
+  const changed = await PATCH(request("PATCH", { id: made.id, seen: 45_500, price: 46_000, trigger: "close", tf: "15m" }));
   expect((await changed.json()).alert).toEqual({ ...made, price: 46_000, trigger: "close", tf: "15m" });
   await PATCH(request("PATCH", { id: made.id, trigger: "tick" }));
-  const fired = await PATCH(request("PATCH", { id: made.id, fired: { after: 0, side: "long", price: 46_001 } }));
+  const fired = await PATCH(request("PATCH", { id: made.id, fired: { after: 0, level: 46_000, side: "long", price: 46_001 } }));
   expect((await fired.json()).alert).toMatchObject({ active: false, firedTs: 1000 });
   expect(await list()).toHaveLength(1); // over, but not forgotten
   expect((await DELETE(request("DELETE", undefined, `?id=${made.id}`))).status).toBe(204);

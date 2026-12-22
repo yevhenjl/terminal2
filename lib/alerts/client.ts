@@ -21,8 +21,8 @@ export async function createAlert(input: NewAlert): Promise<PriceAlert> {
   return alertResponse.parse(await (await request("POST", input)).json()).alert;
 }
 
-export async function changeAlert(id: string, change: AlertChange): Promise<void> {
-  await request("PATCH", { id, ...change });
+export async function changeAlert(id: string, change: AlertChange, seen?: number): Promise<void> {
+  await request("PATCH", { id, ...change, seen });
 }
 
 export async function reportFiring(id: string, fired: FiringReport): Promise<void> {

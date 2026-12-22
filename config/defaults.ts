@@ -528,10 +528,14 @@ export const DEFAULTS = {
     retentionDays: 30,
     // A page that was closed shows what fired in the last hours when it opens
     missedHours: 24,
-    // The table, or the last closed candle of a close alert, is read again this long after a failure
+    // The table is read or written again this long after a failure; the last closed candle of a close alert too, then
+    // twice as long each time, up to `retryMaxSec`
     retrySec: 10,
-    // The page's report that it saw a crossing first
-    report: { attempts: 3, retrySec: 2 },
+    retryMaxSec: 300,
+    // The server's last price tells which side a new alert starts on only while it is this fresh
+    priceFreshSec: 2,
+    // The page's report that it saw a crossing first: tried for a minute, longer than a restart of the server
+    report: { attempts: 12, retrySec: 5 },
     // «Не сохранено» over the chart
     errorSec: 10,
     // `grabPx`: how near its line the pointer has to be to drag it or open its menu

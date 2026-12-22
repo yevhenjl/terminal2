@@ -18,6 +18,9 @@ export interface HintView {
 /** A fired alert speaks to the trader on whatever chart is open: they set it to be called back to its symbol. */
 const isForEveryChart = (hint: Hint): boolean => hint.ruleId === "H27";
 
+/** A firing's id, the Hint's `eventId`, begins with the id of its alert. */
+const alertIdOf = (hint: Hint): string | undefined => hint.eventId?.split(":")[0];
+
 interface Entry {
   hint: Hint;
   /** Local time it reached the page: the card's lifetime counts from here. */
@@ -61,6 +64,8 @@ export class HintCenter {
     const here = hint.symbol === this.symbol || isForEveryChart(hint);
     const list = here ? this.history : (this.aside.get(hint.symbol) ?? []);
     if (list.some((e) => e.hint.id === hint.id)) return;
+    // a repeating Price Alert has one card, the last one: the older ones would each want a click
+    if (hint.ruleId === "H27") for (const e of list) if (e.hint.ruleId === "H27" && alertIdOf(e.hint) === alertIdOf(hint)) e.closed = true;
     list.push({ hint, at: Date.now(), closed: false });
     if (!here) {
       this.aside.set(hint.symbol, list.slice(-CFG.keepPerSymbol));

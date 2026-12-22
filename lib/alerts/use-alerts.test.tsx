@@ -73,7 +73,7 @@ test("a trade of the shown symbol crosses: sound, notification, H27, the line is
   shown[0].click();
   expect(onOpen).toHaveBeenCalledWith("BTCUSDT");
   await flush();
-  expect(requests).toEqual([{ method: "PATCH", url: "/api/alerts", body: { id: "a", fired: { after: 0, side: "long", price: 100.5 } } }]);
+  expect(requests).toEqual([{ method: "PATCH", url: "/api/alerts", body: { id: "a", fired: { after: 0, level: 100, side: "long", price: 100.5 } } }]);
   // the server's own word of the same firing
   act(() => board.fired({ ts: Date.now(), id: "a:0", side: "long", price: 100.6, alert: alert("a", { active: false, firedTs: Date.now() }) }));
   expect(play).toHaveBeenCalledTimes(1);
@@ -97,12 +97,12 @@ test("the report is tried again when the server does not answer, not when it ref
   act(() => board.set([alert("a"), alert("b", { price: 200 })]));
   trade(99);
   trade(101);
-  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(requests).toHaveLength(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(requests).toHaveLength(12);
   answer = () => Response.json({ error: "no such alert" }, { status: 404 });
   trade(201);
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(13);
   vi.restoreAllMocks();
 });
 
@@ -122,6 +122,29 @@ test("create, change and remove: at once on the chart, in their order on the ser
     ["PATCH", { id: "new", price: 124 }], ["PATCH", { id: "new", repeat: true }], ["DELETE", "/api/alerts?id=new"],
   ]);
   expect(result.current.error).toBeNull();
+});
+
+test("the page's price goes along with a new or moved alert", async () => {
+  const { result, trade } = setup();
+  trade(105);
+  act(() => { result.current.create(102); result.current.change("x", { price: 1 }); });
+  await flush();
+  expect(requests.map((r) => r.body)).toMatchObject([{ price: 102, seen: 105 }, { id: "x", price: 1, seen: 105 }]);
+});
+
+test("two refused changes in a row leave what the server has; the reason stays when a later change is saved", async () => {
+  const { result } = setup();
+  act(() => board.set([alert("a")]));
+  answer = () => Response.json({ error: "database is locked" }, { status: 500 });
+  act(() => { result.current.change("a", { price: 90 }); result.current.change("a", { repeat: true }); });
+  expect(result.current.items).toMatchObject([{ price: 90, repeat: true }]);
+  await flush();
+  expect(result.current.items).toEqual([alert("a")]);
+  answer = () => Response.json({ alert: alert("a") });
+  act(() => result.current.change("a", { kind: "crossUp" }));
+  await flush();
+  expect(result.current.items).toMatchObject([{ kind: "crossUp", price: 100 }]);
+  expect(result.current.error).toBe("database is locked");
 });
 
 test("a refused change is taken back and the reason shown for 10 s", async () => {

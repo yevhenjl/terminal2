@@ -92,7 +92,7 @@ test("`A` at the cursor, right click, drag, the menu, delete", async ({ page }) 
   const moved = (await drawn(page))[0];
   expect(priceOf(moved)).toBeLessThan(priceOf(first));
   expect(priceOf(moved)).toBeGreaterThan(priceOf(second));
-  expect(server.patches[0]).toEqual({ id: "a1", price: priceOf(moved) });
+  expect(server.patches[0]).toMatchObject({ id: "a1", price: priceOf(moved) });
   expect(await timeAxis()).toBe(axis);
 
   // A click on the line opens its menu; every choice is saved at once
@@ -107,23 +107,21 @@ test("`A` at the cursor, right click, drag, the menu, delete", async ({ page }) 
   await expect.poll(async () => (await drawn(page))[0]).toBe(`${priceOf(moved)}:crossUp:15m:repeat`);
   await expect.poll(() => server.alerts[0]).toMatchObject({ kind: "crossUp", trigger: "close", tf: "15m", repeat: true });
 
-  // Another symbol has its own alerts; back on BTC they are there, after a reload too
+  // A right click on a line opens its menu too
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+  await page.mouse.click(x, lower, { button: "right" });
+  await editor.getByRole("button", { name: "Удалить" }).click();
+  await expect.poll(() => drawn(page)).toHaveLength(1);
+  await expect.poll(() => server.alerts.map((a) => a.id)).toEqual(["a1"]);
+
+  // Another symbol has its own alerts; back on BTC it is there, after a reload too
   await page.locator('[data-testid="asset-row"][data-symbol="ETHUSDT"]').click();
   await expect(chart(page)).toHaveAttribute("data-key", "ETHUSDT|5m");
   await expect.poll(() => drawn(page)).toEqual([]);
   await page.reload();
   await page.locator('[data-testid="asset-row"][data-symbol="BTCUSDT"]').click();
-  await expect.poll(() => drawn(page)).toHaveLength(2);
-
-  await expect(async () => {
-    await page.mouse.click(x, lower, { button: "right" });
-    await expect(editor).toBeVisible({ timeout: 500 });
-  }).toPass();
-  await editor.getByRole("button", { name: "Удалить" }).click();
   await expect.poll(() => drawn(page)).toHaveLength(1);
-  await expect.poll(() => server.alerts.map((a) => a.id)).toEqual(["a1"]);
 });
 
 test("a trade crosses the level: Hint, sound, notification, the line is gone and the server is told", async ({ page }) => {
@@ -154,7 +152,7 @@ test("a trade crosses the level: Hint, sound, notification, the line is gone and
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("45000");
   await expect.poll(() => drawn(page)).toEqual(["45010:cross:tick:repeat"]);
-  await expect.poll(() => server.patches).toEqual([{ id: "once", fired: { after: 0, side: "long", price: 45_001 } }]);
+  await expect.poll(() => server.patches).toEqual([{ id: "once", fired: { after: 0, level: 45_000, side: "long", price: 45_001 } }]);
   expect((await tonesPlayed(page)).slice(before)).toEqual(ALERT_TONES);
   expect(await notificationTitles(page)).toContain("BTCUSDT ▲");
 

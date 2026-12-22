@@ -93,38 +93,28 @@ export function useAlerts({ symbol, ticker, notify, player, clockOffsetMs, onOpe
     return () => clearTimeout(timer);
   }, [error]);
 
-  const save = useCallback((run: () => Promise<void>, undo: () => void) => {
-    queue.current = queue.current.then(run).then(() => setError(null), (reason: unknown) => {
-      undo();
+  const save = useCallback((run: () => Promise<void>, settled: (saved: boolean) => void = () => {}) => {
+    queue.current = queue.current.then(run).then(() => settled(true), (reason: unknown) => {
+      settled(false);
       setError(reason instanceof Error ? reason.message : String(reason));
     });
   }, []);
 
-  const create = useCallback((price: number) => save(async () => {
-    board.put(await createAlert({ symbol, price, kind: "cross", trigger: "tick", repeat: false }));
-  }, () => {}), [board, save, symbol]);
+  const create = useCallback((price: number) => {
+    const seen = ticker.snapshot().lastPrice ?? undefined;
+    save(async () => board.created(await createAlert({ symbol, price, kind: "cross", trigger: "tick", repeat: false, seen })));
+  }, [board, save, symbol, ticker]);
 
-  /** Shows the change at once; when the server refuses it, what was there before is back. */
-  const edit = useCallback((id: string, next: (alert: PriceAlert) => PriceAlert | null, run: () => Promise<void>) => {
-    const before = board.get().find((a) => a.id === id);
-    if (!before) return;
-    const after = next(before);
-    if (after) board.put(after);
-    else board.remove(id);
-    save(run, () => {
-      const shown = board.get().find((a) => a.id === id);
-      // unless a later change is on the screen by now
-      if (after ? shown === after : !shown) board.put(before);
-    });
-  }, [board, save]);
+  const change = useCallback((id: string, patch: AlertChange) => {
+    const seen = ticker.snapshot().lastPrice ?? undefined;
+    save(() => changeAlert(id, patch, seen).catch((reason: unknown) => {
+      // deleted in another tab, or its row expired: there is nothing to put back
+      if (reason instanceof AlertRequestError && reason.status === 404) board.gone(id);
+      throw reason;
+    }), board.edit(id, patch));
+  }, [board, save, ticker]);
 
-  const change = useCallback((id: string, patch: AlertChange) => edit(id, (alert) => ({ ...alert, ...patch }), () => changeAlert(id, patch).catch((reason: unknown) => {
-    // deleted in another tab, or its row expired: there is nothing to put back
-    if (reason instanceof AlertRequestError && reason.status === 404) board.remove(id);
-    throw reason;
-  })), [board, edit]);
-
-  const remove = useCallback((id: string) => edit(id, () => null, () => deleteAlert(id)), [edit]);
+  const remove = useCallback((id: string) => save(() => deleteAlert(id), board.edit(id, null)), [board, save]);
 
   return { items, error, create, change, remove };
 }
@@ -133,7 +123,7 @@ export function useAlerts({ symbol, ticker, notify, player, clockOffsetMs, onOpe
 async function report({ alert, side, price }: AlertFiring, after: number): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await reportFiring(alert.id, { after, side, price });
+      return await reportFiring(alert.id, { after, level: alert.price, side, price });
     } catch (error) {
       const refused = error instanceof AlertRequestError && error.status !== null && error.status < 500;
       if (refused || attempt >= attempts) return console.warn("alerts: firing not reported", error);

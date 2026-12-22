@@ -40,6 +40,52 @@ test("what fired while the page was closed is told once when it opens, not again
   expect(reloaded.told).toHaveLength(1);
 });
 
+test("several firings of one moment: the ones a broken stream left out are told, those told are not repeated", () => {
+  const { board, told } = setup();
+  board.connected([alert("a"), alert("b")], []);
+  board.fired(firing("a", 10));
+  board.connected([], [firing("a", 10), firing("b", 10)]);
+  expect(told).toEqual([["a:0"], ["b:0"]]);
+  const reloaded = setup();
+  reloaded.board.connected([], [firing("a", 10), firing("b", 10)]);
+  expect(reloaded.told).toEqual([]);
+});
+
+test("the server never heard of a firing: the next one, which it gives the same id, is told under its own", () => {
+  const { board, told, ids } = setup();
+  board.connected([alert("a")], []);
+  board.firedHere([firing("a", 1000)]);
+  board.connected([alert("a")], []); // the report was lost, the alert is still armed
+  expect(ids()).toEqual(["a"]);
+  const later = 1000 + 3 * 3_600_000;
+  board.fired(firing("a", later));
+  board.connected([], [firing("a", later)]);
+  expect(told).toEqual([["a:0"], [`a:0:${later}`]]);
+});
+
+test("changes on their way stay on top of the server's list, and go when refused", () => {
+  const { board } = setup();
+  board.connected([alert("a"), alert("b")], []);
+  const moved = board.edit("a", { price: 90 });
+  const removed = board.edit("b", null);
+  board.set([alert("a"), alert("b")]); // another tab's change
+  expect(board.get()).toMatchObject([{ id: "a", price: 90 }]);
+  board.fired(firing("b", 5));
+  removed(false);
+  moved(true);
+  expect(board.get()).toMatchObject([{ id: "a", price: 90 }]);
+});
+
+test("a late answer to a new alert does not bring it back once it is over", () => {
+  const { board, ids } = setup();
+  board.created(alert("a"));
+  expect(ids()).toEqual(["a"]);
+  board.set([alert("a"), alert("b")]);
+  board.fired(firing("b", 5));
+  board.created(alert("b"));
+  expect(ids()).toEqual(["a"]);
+});
+
 test("the stream's events reach the board", () => {
   const listeners = new Map<string, (message: { data: string }) => void>();
   class FakeEventSource {

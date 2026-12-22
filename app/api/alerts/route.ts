@@ -35,8 +35,12 @@ export async function PATCH(request: Request) {
   await connection();
   const body = alertPatch.safeParse(await request.json().catch(() => undefined));
   if (!body.success) return invalid(body.error.issues);
-  const { id, fired, ...change } = body.data;
-  return answer(() => Response.json({ alert: fired ? alertWatcher().report(id, fired) : alertWatcher().change(id, change) }));
+  if ("fired" in body.data) {
+    const { id, fired } = body.data;
+    return answer(() => Response.json({ alert: alertWatcher().report(id, fired) }));
+  }
+  const { id, seen, ...change } = body.data;
+  return answer(() => Response.json({ alert: alertWatcher().change(id, change, seen) }));
 }
 
 /** `DELETE /api/alerts?id=`. */

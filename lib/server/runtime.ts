@@ -136,7 +136,9 @@ export function screenerEngine(): ScreenerEngine {
         const limit = 2; // the last closed one and the forming one
         const result = await fetchBinance("/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) });
         if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
-        return parseKlineRows(await result.response.json(), result.fetchedAt);
+        // closed by the exchange's clock when it was asked: a close alert must not take a candle's last moment for its close
+        const askedAt = fixturesEnabled() ? result.fetchedAt : result.sentAt + clock.exchangeNow() - Date.now();
+        return parseKlineRows(await result.response.json(), askedAt);
       },
       now: () => clock.exchangeNow(),
     });

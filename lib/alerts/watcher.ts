@@ -43,7 +43,11 @@ type ClosedCandle = Pick<Candle, "t" | "c">;
  */
 export class AlertWatcher {
   private readonly active = new Map<string, StoredAlert>();
-  private readonly prices = new Map<string, number>();
+  /** The last price of every symbol, and when it came. */
+  private readonly prices = new Map<string, { last: number; at: number }>();
+  /** Firings the table did not take, by alert id; written again until it does. */
+  private readonly unsaved = new Map<string, { firing: AlertFiring; watched: StoredAlert }>();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The last closed candle by `SYMBOL|tf`, for the timeframes that close alerts wait for. */
   private readonly closes = new Map<string, ClosedCandle | null>();
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -77,6 +81,9 @@ export class AlertWatcher {
     this.started = false;
     if (this.loadTimer) clearTimeout(this.loadTimer);
     this.loadTimer = null;
+    this.saveUnsaved();
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.offReconnected?.();
     this.offReconnected = null;
     this.watchCloses();
@@ -98,23 +105,24 @@ export class AlertWatcher {
     return this.opts.store().firings(this.opts.now() - CFG.missedHours * 3_600_000);
   }
 
-  create(input: NewAlert): PriceAlert {
+  create({ seen, ...input }: NewAlert): PriceAlert {
     this.load();
     if (this.active.size >= CFG.maxActive) throw new AlertError(409, `не больше ${CFG.maxActive} активных алертов`);
     const now = Math.round(this.opts.now());
     const alert = withTf({ ...input, id: randomUUID(), createdTs: now, active: true });
     this.opts.store().prune(now);
-    this.put(alert);
+    this.put(alert, { seen });
     return alert;
   }
 
-  change(id: string, change: AlertChange): PriceAlert {
+  /** `seen`: the price the page shows, see `events.ts`. */
+  change(id: string, change: AlertChange, seen?: number): PriceAlert {
     const known = this.find(id);
     const alert = withTf({ ...known.alert, ...change });
     if (alert.trigger === "close" && alert.tf === undefined) throw new AlertError(400, "tf is required for trigger «close»");
     if (alert.active && !known.alert.active && this.active.size >= CFG.maxActive) throw new AlertError(409, `не больше ${CFG.maxActive} активных алертов`);
     const sameLevel = known.alert.active && alert.price === known.alert.price && alert.trigger === known.alert.trigger && alert.tf === known.alert.tf;
-    this.put(alert, sameLevel ? known : undefined);
+    this.put(alert, { seen, keep: sameLevel ? known : undefined });
     return alert;
   }
 
@@ -122,30 +130,34 @@ export class AlertWatcher {
     this.load();
     if (!this.opts.store().remove(id)) throw new AlertError(404, "no such alert");
     this.active.delete(id);
+    this.unsaved.delete(id);
     this.watchCloses();
     this.listener?.onChanged();
   }
 
-  /** A page saw the crossing in the trades before the next frame came; one that has already fired stays as it is. */
-  report(id: string, { after, side, price }: FiringReport): PriceAlert {
+  /** A page saw the crossing in the trades before the next frame came; one that has already fired, or was moved meanwhile, stays as it is. */
+  report(id: string, { after, level, side, price }: FiringReport): PriceAlert {
     const known = this.find(id);
     const { alert } = known;
-    if (alert.trigger === "tick" && (alert.firedTs ?? 0) === after && wants(alert, side) && mayFire(alert, this.opts.now())) this.fire(known, side, price);
+    const same = alert.active && alert.trigger === "tick" && alert.price === level && (alert.firedTs ?? 0) === after;
+    if (same && wants(alert, side) && mayFire(alert, this.opts.now())) this.fire(known, side, price);
     return known.alert;
   }
 
   /** One `!miniTicker@arr` frame. */
   onPrices(ticks: readonly { symbol: string; last: number }[]): void {
-    for (const { symbol, last } of ticks) this.prices.set(symbol, last);
+    const at = this.opts.now();
+    const now = new Map(ticks.map((t) => [t.symbol, t.last]));
+    for (const [symbol, last] of now) this.prices.set(symbol, { last, at });
     for (const watched of [...this.active.values()]) {
-      const price = this.prices.get(watched.alert.symbol);
+      const price = now.get(watched.alert.symbol);
       if (watched.alert.trigger === "tick" && price !== undefined) this.step(watched, price);
     }
   }
 
   private find(id: string): StoredAlert {
     this.load();
-    const known = this.active.get(id) ?? this.opts.store().get(id);
+    const known = this.active.get(id) ?? this.unsaved.get(id)?.watched ?? this.opts.store().get(id);
     if (!known) throw new AlertError(404, "no such alert");
     return known;
   }
@@ -168,17 +180,24 @@ export class AlertWatcher {
   }
 
   /** Stores the alert and watches it; `keep`: its level is the same, so is the side the price was on. */
-  private put(alert: PriceAlert, keep?: StoredAlert): void {
+  private put(alert: PriceAlert, { seen, keep }: { seen?: number; keep?: StoredAlert }): void {
     const watched: StoredAlert = { alert, cross: keep?.cross ?? NO_SIDE };
     if (!keep) {
-      const seen = alert.trigger === "tick" ? this.prices.get(alert.symbol) : this.closes.get(closeKey(alert))?.c;
-      if (seen !== undefined) watched.cross = cross(NO_SIDE, alert.price, seen).state;
+      const price = alert.trigger === "tick" ? (seen ?? this.freshPrice(alert.symbol)) : this.closes.get(closeKey(alert))?.c;
+      if (price !== undefined) watched.cross = cross(NO_SIDE, alert.price, price).state;
     }
     this.opts.store().save(watched);
+    this.unsaved.delete(alert.id);
     if (alert.active) this.active.set(alert.id, watched);
     else this.active.delete(alert.id);
     this.watchCloses();
     this.listener?.onChanged();
+  }
+
+  /** An old price could be on the other side of the level by now, and the next one would look like a crossing. */
+  private freshPrice(symbol: string): number | undefined {
+    const known = this.prices.get(symbol);
+    return known && this.opts.now() - known.at <= CFG.priceFreshSec * 1000 ? known.last : undefined;
   }
 
   private step(watched: StoredAlert, price: number, candleTime?: number): void {
@@ -200,15 +219,29 @@ export class AlertWatcher {
       this.watchCloses();
     }
     // the trader hears of it even when the database does not
-    this.write(() => this.opts.store().saveFiring(firing, watched.cross));
+    this.unsaved.set(firing.alert.id, { firing, watched });
+    this.saveUnsaved();
     this.listener?.onFired(firing);
   }
 
-  private write(run: () => void): void {
+  private saveUnsaved(): void {
+    for (const [id, { firing, watched }] of [...this.unsaved]) {
+      if (this.write(() => this.opts.store().saveFiring(firing, watched.cross))) this.unsaved.delete(id);
+    }
+    if (this.unsaved.size === 0 || this.saveTimer || !this.started) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.saveUnsaved();
+    }, CFG.retrySec * 1000);
+  }
+
+  private write(run: () => void): boolean {
     try {
       run();
+      return true;
     } catch (error) {
       this.log.warn("alerts: write failed", { error: String(error) });
+      return false;
     }
   }
 
@@ -240,7 +273,7 @@ export class AlertWatcher {
    * The last closed candle over REST: it tells a new alert which side the price closed on last, and catches the close that
    * came while the server or its connection was down.
    */
-  private async loadClose(key: string): Promise<void> {
+  private async loadClose(key: string, retrySec: number = CFG.retrySec): Promise<void> {
     clearTimeout(this.retries.get(key));
     this.retries.delete(key);
     try {
@@ -249,7 +282,7 @@ export class AlertWatcher {
     } catch (error) {
       if (!this.closes.has(key) || this.retries.has(key)) return;
       this.log.info("alerts: last closed candle not loaded, retrying", { key, error: String(error) });
-      this.retries.set(key, setTimeout(() => void this.loadClose(key), CFG.retrySec * 1000));
+      this.retries.set(key, setTimeout(() => void this.loadClose(key, Math.min(retrySec * 2, CFG.retryMaxSec)), retrySec * 1000));
     }
   }
 

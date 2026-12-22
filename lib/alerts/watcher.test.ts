@@ -119,17 +119,17 @@ test("a page's report fires the alert once: the second one, a late one and the s
   const { watcher, fired, price } = setup();
   price(99);
   const { id } = watcher.create(tick({ kind: "crossUp" }));
-  expect(watcher.report(id, { after: 0, side: "short", price: 99 }).active).toBe(true); // not the direction it waits for
-  expect(watcher.report(id, { after: 0, side: "long", price: 100.1 })).toMatchObject({ active: false, firedTs: T0 });
-  expect(watcher.report(id, { after: 0, side: "long", price: 100.1 })).toMatchObject({ active: false, firedTs: T0 });
+  expect(watcher.report(id, { after: 0, level: 100, side: "short", price: 99 }).active).toBe(true); // not the direction it waits for
+  expect(watcher.report(id, { after: 0, level: 100, side: "long", price: 100.1 })).toMatchObject({ active: false, firedTs: T0 });
+  expect(watcher.report(id, { after: 0, level: 100, side: "long", price: 100.1 })).toMatchObject({ active: false, firedTs: T0 });
   price(101);
   expect(fired.map((f) => f.id)).toEqual([`${id}:0`]);
   const repeating = watcher.create(tick({ price: 200, repeat: true }));
-  watcher.report(repeating.id, { after: 0, side: "long", price: 200 });
+  watcher.report(repeating.id, { after: 0, level: 200, side: "long", price: 200 });
   vi.setSystemTime(T0 + 10 * MIN);
-  watcher.report(repeating.id, { after: 0, side: "long", price: 200 }); // a page that missed the first one
+  watcher.report(repeating.id, { after: 0, level: 200, side: "long", price: 200 }); // a page that missed the first one
   expect(fired).toHaveLength(2);
-  expect(() => watcher.report("none", { after: 0, side: "long", price: 1 })).toThrow("no such alert");
+  expect(() => watcher.report("none", { after: 0, level: 100, side: "long", price: 1 })).toThrow("no such alert");
 });
 
 test("a close alert looks at closed candles of its own timeframe, never at the price inside one", async () => {
@@ -172,24 +172,54 @@ test("REST down: a close alert keeps asking, and fires on the stream meanwhile o
   let down = true;
   const { watcher, fired, loadCandles } = setup(() => (down ? Promise.reject(new Error("502")) : [candle(T0 - 5 * MIN, 99)]));
   const { id } = watcher.create(tick({ trigger: "close", tf: "5m" }));
-  await vi.advanceTimersByTimeAsync(25_000);
-  expect(loadCandles).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(loadCandles).toHaveBeenCalledTimes(3); // at once, after 10 s and after 20 more
   down = false;
   await vi.advanceTimersByTimeAsync(10_000);
   kline(T0, 101);
   expect(fired.map((f) => f.alert.id)).toEqual([id]);
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(600_000);
   expect(loadCandles).toHaveBeenCalledTimes(4);
 });
 
-test("a firing reaches the trader even when the database refuses the write", () => {
+test("a firing reaches the trader even when the database refuses the write; it is written later, and stays one", async () => {
   const { watcher, fired, price } = setup();
   price(99);
-  watcher.create(tick());
-  db.exec("DROP TABLE alerts");
+  const { id } = watcher.create(tick());
+  db.exec("CREATE TRIGGER busy BEFORE UPDATE ON alerts BEGIN SELECT RAISE(ABORT, 'busy'); END");
   price(101);
   expect(fired).toHaveLength(1);
   expect(log.warn).toHaveBeenCalledWith("alerts: write failed", expect.anything());
+  expect(watcher.report(id, { after: 0, level: 100, side: "long", price: 101 }).active).toBe(false);
+  expect(fired).toHaveLength(1);
+  expect(new AlertStore(db).get(id)!.alert.active).toBe(true);
+  db.exec("DROP TRIGGER busy");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(new AlertStore(db).get(id)!.alert).toMatchObject({ active: false, firedTs: T0 });
+});
+
+test("a report about a level the alert has left does not fire it", () => {
+  const { watcher, fired, price } = setup();
+  price(99);
+  const { id } = watcher.create(tick());
+  watcher.change(id, { price: 110 });
+  expect(watcher.report(id, { after: 0, level: 100, side: "long", price: 100.1 })).toMatchObject({ active: true, price: 110 });
+  expect(fired).toEqual([]);
+});
+
+test("the side of a new or moved alert is the page's price, else the server's while it is fresh", () => {
+  const { watcher, fired, price } = setup();
+  price(99);
+  watcher.create(tick({ price: 102, seen: 105 })); // the market ran within the second
+  expect(watcher.list()[0]).not.toHaveProperty("seen");
+  vi.setSystemTime(T0 + 2001);
+  const stale = watcher.create(tick({ price: 103 }));
+  const moved = watcher.create(tick({ price: 200, seen: 105 }));
+  watcher.change(moved.id, { price: 104 }, 105);
+  price(105);
+  expect(fired).toEqual([]);
+  price(102.5);
+  expect(fired.map((f) => f.alert.id)).toEqual([stale.id, moved.id]);
 });
 
 test("every change is announced, a tick alert has no timeframe, and there is a limit", () => {

@@ -39,22 +39,24 @@ export type AlertsEvent = z.infer<typeof alertsEvent>;
 /** What the `snapshot` says about alerts: the active ones, and what fired lately, for a page that was not there. */
 export const alertsSnapshot = { alerts: z.array(priceAlert).default([]), firings: z.array(alertFiring).default([]) };
 
+/** The price the page shows: it tells which side of the level the alert starts on. The server's own is up to a second old. */
+const seen = price.optional();
 const input = z.object({ symbol: symbolSchema, price, kind, trigger, tf: tf.optional(), repeat: z.boolean(), note: note.optional() });
 /** `POST /api/alerts`. */
-export const newAlert = input.refine((a) => a.trigger === "tick" || a.tf !== undefined, { path: ["tf"], message: "tf is required for trigger «close»" });
+export const newAlert = input.extend({ seen }).refine((a) => a.trigger === "tick" || a.tf !== undefined, { path: ["tf"], message: "tf is required for trigger «close»" });
 export type NewAlert = z.infer<typeof newAlert>;
 
 const change = input.omit({ symbol: true }).extend({ active: z.boolean() }).partial();
 export type AlertChange = z.infer<typeof change>;
 
-/** The browser saw the crossing first (`@aggTrade`). `after`: the alert's `firedTs` it knew, 0 for none. */
-const report = z.object({ after: z.number(), side, price });
+/** The browser saw the crossing first (`@aggTrade`). `after`: the alert's `firedTs` it knew, 0 for none; `level`: its price. */
+const report = z.object({ after: z.number(), level: price, side, price });
 export type FiringReport = z.infer<typeof report>;
 
 /** `PATCH /api/alerts`: a change of the alert, or the browser's report that it fired. */
 export const alertPatch = z.union([
   z.object({ id: z.string(), fired: report }),
-  change.extend({ id: z.string(), fired: z.undefined().optional() }),
+  change.extend({ id: z.string(), seen }).strict(), // so a malformed `fired` is refused, not dropped
 ]);
 
 export const alertsResponse = z.object({ alerts: z.array(priceAlert) });
