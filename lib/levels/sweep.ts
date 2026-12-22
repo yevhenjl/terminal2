@@ -8,17 +8,18 @@ export interface SweepLevel {
   price: number;
 }
 
+/** The price is on the inner side of the level, or exactly on it. */
+export const isInside = (price: number, level: SweepLevel): boolean => (level.edge === "high" ? price <= level.price : price >= level.price);
+
 /**
- * True when the newest of the last three closed candles completes a sweep: its wick, or the whole close of the candle
- * before it, went beyond the level, and it closed back. The candle before the sweep must have closed on the inner side,
- * so a price that comes down to a level from beyond it is no sweep.
+ * True when the newest of the closed candles completes a sweep: its wick, or the whole close of the candle before it,
+ * went beyond the level, and it closed back. Every other candle given must have closed on the inner side: a price that
+ * lives beyond a level and only tests it from there sweeps nothing.
  */
-export function isSwept(candles: readonly Pick<Candle, "h" | "l" | "c">[], { edge, price }: SweepLevel): boolean {
-  const [before, prev, last] = candles.slice(-3);
-  if (!last) return false;
-  const sign = edge === "high" ? 1 : -1;
-  const inside = (c: Pick<Candle, "c">) => sign * (c.c - price) <= 0;
-  const beyond = (c: Pick<Candle, "h" | "l">) => sign * ((edge === "high" ? c.h : c.l) - price) > 0;
-  if (!inside(last)) return false;
-  return inside(prev) ? beyond(last) : inside(before);
+export function isSwept(candles: readonly Pick<Candle, "h" | "l" | "c">[], level: SweepLevel): boolean {
+  const last = candles.at(-1);
+  const prev = candles.at(-2);
+  if (!last || !prev || candles.length < 3) return false;
+  if (!isInside(last.c, level) || !candles.slice(0, -2).every((c) => isInside(c.c, level))) return false;
+  return !isInside(prev.c, level) || !isInside(level.edge === "high" ? last.h : last.l, level);
 }

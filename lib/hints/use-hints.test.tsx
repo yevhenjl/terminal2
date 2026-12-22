@@ -34,10 +34,10 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 let n = 0;
 const push = () => act(() => hub.push([makeHint({ ruleId: "H01", ts: Date.now(), symbol: "BTCUSDT", tf: "15m", eventId: `e${++n}`, payload: { side: "long", level: 1, dist: 0.1 } })]));
-function setup(over: Partial<Settings> = {}) {
+function setup(over: Partial<Settings> = {}, clockOffsetMs = 0) {
   const play = vi.fn();
   const data = { at: Date.now(), filled: 0, funding: null as number | null };
-  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs: 0, lastDataAt: () => data.at, filledBetween: () => data.filled, nextFundingAt: () => data.funding }), {
+  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs, lastDataAt: () => data.at, filledBetween: () => data.filled, nextFundingAt: () => data.funding }), {
     initialProps: { ...defaultSettings(), ...over },
   });
   return { ...hook, play, data };
@@ -144,8 +144,8 @@ test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while th
 });
 
 test("the chart rules read the chart in front of the trader, and only while its data is fresh", () => {
-  const { result, data, unmount } = setup();
-  const T = Math.floor(Date.now() / 300_000) * 300_000;
+  const { result, data, unmount } = setup({}, 300_000);
+  const T = Math.floor((Date.now() + 300_000) / 300_000) * 300_000;
   const candle = { t: T, o: 100, h: 106, l: 100, c: 105, v: 1, qv: 100, takerBuyQv: 50, trades: 1, closed: false };
   const chart = { symbol: "BTCUSDT", tf: "5m" as const, candles: [candle], fibZone: [104, 106] as const, levels: null, vwap: null };
   const second = (read: Parameters<typeof result.current.chartReader>[0], age = 0) => act(() => {
@@ -162,7 +162,11 @@ test("the chart rules read the chart in front of the trader, and only while its 
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H16"]);
   second(() => chart);
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H08", "H16"]);
+  // the charge is near by the exchange's clock, which runs 5 minutes ahead of ours here
   data.funding = Date.now() + 100_000;
+  second(() => chart);
+  expect(result.current.history[0].ruleId).toBe("H08");
+  data.funding = Date.now() + 400_000;
   second(() => chart);
   expect(result.current.history[0].ruleId).toBe("H18");
   unmount();

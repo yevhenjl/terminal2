@@ -551,6 +551,10 @@ export const DEFAULTS = {
     imbalance: { bandPct: 0.5, min: 0.4, holdSec: 10 },
     // H19: spread above mult × its median over medianMin minutes, one sample a second; silent until minSamples of them
     spread: { mult: 3, medianMin: 60, minSamples: 300 },
+    // H15 / H22 speak of a candle that has just closed: only this long after its close
+    closeFreshSec: 60,
+    // H22: so many closes before the sweep on the inner side of the level
+    sweep: { insideBars: 6 },
     // H12: projected volume of the candle against the SMA of the smaPeriod candles before it
     volume: { mult: 3, smaPeriod: 20 },
     // H15: the newest closed candle against the rest of the last `bars`

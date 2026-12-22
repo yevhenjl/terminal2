@@ -449,7 +449,7 @@ export function CandleChart({
       const container = containerRef.current;
       const candles = shownRef.current;
       if (!feedLiveRef.current || container?.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || candles.length === 0) return null;
-      // without the tickSize the zones are not rounded yet, and would be other levels a moment later
+      // without the tickSize the zones are not rounded yet
       const model = tickSizeRef.current?.symbol === symbol && htfModelRef.current?.symbol === symbol ? htfModelRef.current : null;
       return {
         symbol, tf, candles, fibZone: fibZoneRef.current, vwap: sessionVwapRef.current,

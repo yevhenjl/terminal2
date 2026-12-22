@@ -7,8 +7,8 @@ import { rvol } from "@/lib/indicators/core";
 import { cvdDivergence } from "@/lib/indicators/delta";
 import { choppiness, efficiencyRatio } from "@/lib/indicators/scalp";
 import { shouldProject } from "@/lib/indicators/volume";
-import { isSwept, type SweepLevel } from "@/lib/levels/sweep";
-import type { Hint, Settings, Severity, Side, TF } from "@/lib/types";
+import { isInside, isSwept, type SweepLevel } from "@/lib/levels/sweep";
+import type { Candle, Hint, Settings, Severity, Side, TF } from "@/lib/types";
 import { closedTail, type ChartReading } from "./chart-reading";
 import type { SpreadReading } from "./spread-watch";
 import { hintText } from "./texts";
@@ -68,7 +68,8 @@ export const HINT_CATALOG = {
   // info rules are silent by default: PRD §13.1 has sounds for warning and critical
   H06: { severity: "info", scope: "client", title: "Цена у плотности", sound: false },
   H07: { severity: "warning", scope: "client", title: "Плотность снята", sound: true },
-  H08: { severity: "warning", scope: "client", title: "Цена в зоне Fib 1.414–1.618", sound: true },
+  // with the grid on the last candle it comes several times an hour: a card, no sound
+  H08: { severity: "warning", scope: "client", title: "Цена в зоне Fib 1.414–1.618", sound: false },
   H09: { severity: "info", scope: "server", title: "OI растёт вместе с ценой", sound: false },
   H10: { severity: "warning", scope: "server", title: "Рост на закрытии шортов", sound: true },
   H11: { severity: "critical", scope: "server", title: "Каскад ликвидаций", sound: true },
@@ -83,7 +84,7 @@ export const HINT_CATALOG = {
   H20: { severity: "warning", scope: "server", title: "BTC двигается", sound: true },
   H21: { severity: "info", scope: "client", title: "Цена у зоны старшего ТФ", sound: false },
   H22: { severity: "warning", scope: "client", title: "Снятие ликвидности", sound: true },
-  H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP", sound: false },
+  H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;
@@ -176,7 +177,7 @@ const withLevels = (ctx: ClientHintContext, levels: readonly (readonly [string, 
 function zoneLevels({ chart }: ClientHintContext): [string, Levels][] {
   const levels = chart?.levels;
   if (!levels) return [];
-  return levels.zones.map((zone) => [`${levels.htf}:${zone.lo}-${zone.hi}`, { ...levels, ph: null, pl: null, zones: [zone] }]);
+  return levels.zones.map((zone) => [`${levels.htf}:${zone.key}`, { ...levels, ph: null, pl: null, zones: [zone] }]);
 }
 
 /** The period levels of the chart, each on its own. */
@@ -190,13 +191,34 @@ function periodLevels({ chart }: ClientHintContext): [string, Levels][] {
   ];
 }
 
+type WatchedLevel = SweepLevel & { level: string; s?: number };
+
 /** What H22 watches of a context narrowed to one level: beyond a resistance the stops are above it, beyond a support below. */
-function sweepLevel({ ph, pl, zones: [zone] }: Levels): (SweepLevel & { level: string; s?: number }) | null {
+function sweepLevel({ ph, pl, zones: [zone] }: Levels): WatchedLevel | null {
   if (ph !== null) return { edge: "high", price: ph, level: "PH" };
   if (pl !== null) return { edge: "low", price: pl, level: "PL" };
   if (!zone || zone.strength < CFG.zone.minStrength) return null;
   return zone.role === "R" ? { edge: "high", price: zone.hi, level: "zone", s: zone.strength }
     : { edge: "low", price: zone.lo, level: "zone", s: zone.strength };
+}
+
+/** The last `n` closed candles, only right after the newest of them closed: later its news is old. */
+function justClosed(chart: ChartReading | null, n: number, nowMs: number): Candle[] | null {
+  const candles = chart && closedTail(chart, n);
+  return candles && nowMs - candles.at(-1)!.t - tfMs(chart.tf) <= CFG.closeFreshSec * 1000 ? candles : null;
+}
+
+/** The levels the newest closed candle swept, one a side: PH / PL before the zones around them, the strongest zone first. */
+function sweptLevels(ctx: ClientHintContext): Map<string, ClientHintContext> {
+  const candles = justClosed(ctx.chart, CFG.sweep.insideBars + 2, ctx.nowMs);
+  if (!candles) return new Map();
+  const sides = new Set<string>();
+  return withLevels(ctx, [...periodLevels(ctx), ...zoneLevels(ctx)].filter(([, one]) => {
+    const level = sweepLevel(one);
+    if (!level || sides.has(level.edge) || !isSwept(candles, level)) return false;
+    sides.add(level.edge);
+    return true;
+  }));
 }
 
 /** Client rules (PRD §11.2): evaluated in the browser for the chart's symbol and timeframe. */
@@ -255,12 +277,12 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
   bookRule("H19", ({ spread, active }) =>
     spread !== null && spread.medianBps > 0 && above(spread.bps, CFG.spread.mult * spread.medianBps, active)
       ? { bps: round(spread.bps, 3), median: round(spread.medianBps, 3) } : null),
-  chartRule("H15", ({ chart }) => {
-    const candles = chart && closedTail(chart, CFG.divergence.bars);
+  chartRule("H15", ({ chart, nowMs }) => {
+    const candles = justClosed(chart, CFG.divergence.bars, nowMs);
     const kind = candles && cvdDivergence(candles);
     // `side`: where the divergence points, against the new extreme
     return kind ? { side: kind === "high" ? "short" : "long", candle: candles.at(-1)!.t } : null;
-  }, { oncePerRun: true, variant: candleVariant }),
+  }),
   chartRule("H17", ({ chart, active }) => {
     const { erBars, chopPeriod, chopThreshold } = DEFAULTS.rating;
     const candles = chart && closedTail(chart, Math.max(erBars, chopPeriod) + 1);
@@ -274,7 +296,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     const left = nextFundingAt === null ? 0 : nextFundingAt - nowMs;
     return left > 0 && left < CFG.funding.soonMin * 60_000 ? { min: Math.ceil(left / 60_000) } : null;
   }, {
-    anyTf: true, oncePerRun: true,
+    anyTf: true,
     // once per charge, whenever the page was opened: with the interval as a cooldown a late first Hint would silence the next
     split: (ctx) => new Map(ctx.nextFundingAt === null ? [] : [[String(ctx.nextFundingAt), ctx]]),
   }),
@@ -289,13 +311,12 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
   }, { anyTf: true, oncePerRun: true, split: (ctx) => withLevels(ctx, zoneLevels(ctx)) }),
   chartRule("H22", ({ chart }) => {
     const level = chart?.levels && sweepLevel(chart.levels);
-    const candles = level && closedTail(chart, 3);
-    if (!candles || !isSwept(candles, level)) return null;
+    if (!level || !isInside(priceOf(chart), level)) return null;
     return {
       side: level.edge === "high" ? "short" : "long", level: level.level, tf: chart.levels!.htf, price: level.price,
-      ...(level.s !== undefined && { s: level.s }), candle: candles.at(-1)!.t,
+      ...(level.s !== undefined && { s: level.s }), candle: closedTail(chart, 1)!.at(-1)!.t,
     };
-  }, { oncePerRun: true, variant: candleVariant, split: (ctx) => withLevels(ctx, [...periodLevels(ctx), ...zoneLevels(ctx)]) }),
+  }, { split: sweptLevels }),
   chartRule("H26", ({ chart, active, held }) => {
     const vwap = chart?.vwap;
     if (!vwap || vwap.sigma <= 0 || vwap.minutes < CFG.vwap.minSessionMin) return null;

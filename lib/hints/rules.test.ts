@@ -23,9 +23,9 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");
 });
 
-test("rule defaults: on, every severity; H03 and H05 are silent (their Signal sounds), info rules too", () => {
+test("rule defaults: on, every severity; H03 and H05 are silent (their Signal sounds), H08 and info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H09", "H12", "H13", "H14", "H17", "H18", "H21", "H26"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H08", "H09", "H12", "H13", "H14", "H17", "H18", "H21", "H26"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");
