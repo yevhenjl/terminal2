@@ -105,9 +105,10 @@ test("M2 smoke on fixtures: Fib, VWAP, book, heatmap, HTF levels, Scalp Rating, 
     await expect.poll(async () => (await bins(page)).some(([from]) => Math.abs(from / bookMid - 1) < 0.002)).toBe(true);
     const strip = await bins(page);
     const far = strip.filter(([from]) => Math.abs(from / bookMid - 1) > 0.002);
-    expect(far.every(([from, bid, ask]) => (from < bookMid ? bid > 0 || ask === 0 : ask > 0 || bid === 0))).toBe(true);
+    expect(far.every(([from, bid, ask]) => (from < bookMid ? ask === 0 : bid === 0))).toBe(true);
     for (const pct of ["0.5", "1"]) {
-      await expect(page.getByTestId(`book-imbalance-${pct}`)).toHaveAttribute("data-value", /^-?[01](\.\d+)?$/);
+      await expect(page.getByTestId(`book-imbalance-${pct}`)).toHaveAttribute("data-value", /\d/);
+      expect(Math.abs(Number(await page.getByTestId(`book-imbalance-${pct}`).getAttribute("data-value")))).toBeLessThanOrEqual(1);
     }
 
     // Walls (§6): within ±3% of the price, never less than 25 000 USDT, and one that held 30 s is confirmed
@@ -149,7 +150,8 @@ test("M2 smoke on fixtures: Fib, VWAP, book, heatmap, HTF levels, Scalp Rating, 
 
     // Price Alerts (§13.4): «Алерт здесь» puts a line on the chart and a row in the server's table
     const box = (await chart(page).boundingBox())!;
-    await page.mouse.click(box.x + 200, box.y + 100, { button: "right" });
+    // low on the candles: the Hint cards stand in the top left corner
+    await page.mouse.click(box.x + 300, box.y + 330, { button: "right" });
     await page.getByTestId("alert-here").click();
     await expect.poll(() => drawnAlerts(page)).toHaveLength(1);
     const [line] = await drawnAlerts(page);
