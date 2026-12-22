@@ -147,3 +147,10 @@
   50% { transform: scale(1.25); box-shadow: 0 0 0 6px oklch(0.795 0.184 86.047 / 0%); }
 }
 .signal-pulse { animation: signal-pulse 600ms ease-out 3; }
+
+/* Critical hint card: the border pulses with a 2 s period while the card is up (PRD §11.1) */
+@keyframes hint-critical {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(255 77 79 / 60%); }
+  50% { box-shadow: 0 0 0 4px rgb(255 77 79 / 0%); }
+}
+.hint-critical { animation: hint-critical 2s ease-in-out infinite; }

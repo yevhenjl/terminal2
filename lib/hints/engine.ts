@@ -1,0 +1,62 @@
+import type { Hint, TF } from "@/lib/types";
+import { makeHint, type HintRule } from "./rules";
+
+interface RuleState {
+  /** The condition held at the last evaluation. */
+  active: boolean;
+  /** The Hint raised in the current run of the condition, or null (it came back within the cooldown). */
+  hint: Hint | null;
+  raisedAt: number;
+}
+
+export interface HintStep {
+  raised: Hint[];
+  /** Hints whose condition stopped holding. */
+  ended: Hint[];
+}
+
+/**
+ * Evaluates rule Hints (PRD §11.2), in the browser and in the screener alike. One state per rule, symbol and timeframe:
+ * a Hint repeats no sooner than the rule's cooldown, also when its condition went away and came back. Pure state: time
+ * comes in as `nowMs`.
+ */
+export class HintEngine<Ctx> {
+  private readonly states = new Map<string, RuleState>();
+
+  constructor(private readonly rules: readonly HintRule<Ctx>[]) {}
+
+  step(at: { symbol: string; tf?: TF }, ctx: Ctx, nowMs: number, enabled: (ruleId: string) => boolean = () => true): HintStep {
+    const out: HintStep = { raised: [], ended: [] };
+    for (const rule of this.rules) {
+      const key = `${rule.id}|${at.symbol}|${at.tf ?? ""}`;
+      const state = this.states.get(key);
+      const payload = enabled(rule.id) ? rule.evaluate({ ...ctx, active: state?.active ?? false }) : null;
+      if (payload === null) {
+        if (state) this.end(state, out.ended);
+        continue;
+      }
+      const due = !state || (rule.cooldownSec > 0 ? nowMs - state.raisedAt >= rule.cooldownSec * 1000 : !state.active);
+      if (!due) {
+        state.active = true;
+        continue;
+      }
+      const hint = makeHint({ ruleId: rule.id, severity: rule.severity, ts: nowMs, ...at, payload });
+      this.states.set(key, { active: true, hint, raisedAt: nowMs });
+      out.raised.push(hint);
+    }
+    return out;
+  }
+
+  /** Nothing is evaluated for these any more (the chart moved on): every Hint still holding ends; cooldowns stay. */
+  release(): Hint[] {
+    const ended: Hint[] = [];
+    for (const state of this.states.values()) this.end(state, ended);
+    return ended;
+  }
+
+  private end(state: RuleState, ended: Hint[]): void {
+    if (state.hint) ended.push(state.hint);
+    state.active = false;
+    state.hint = null;
+  }
+}

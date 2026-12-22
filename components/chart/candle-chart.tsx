@@ -51,9 +51,13 @@ import { candleLiquidations, liquidationMarkers } from "@/lib/liquidations/marke
 import { serverStream } from "@/lib/stream/server-stream";
 import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
+import { HintMarkerTooltip } from "@/components/hints/hint-marker-tooltip";
+import type { BookStatus } from "@/lib/book/book-engine";
+import { HintHoverStore } from "@/lib/hints/marker-hover";
+import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import type { BookSource, Candle, HtfTF, Settings, Side, TF } from "@/lib/types";
+import type { BookSource, Candle, Hint, HtfTF, Settings, Side, TF } from "@/lib/types";
 
 const COUNTDOWN_TICK_MS = 250;
 
@@ -95,7 +99,15 @@ export interface CandleChartProps {
    * its largest prints as circles and labels each Wall with what was filled at it over the last minute.
    */
   tape?: TapeStore;
+  /** Hints of the session, newest first (PRD §11.1): the symbol's own are markers on their candles. */
+  hints?: readonly Hint[];
+  /** Scroll the chart to the candle of this moment (ms) of this symbol; a new object scrolls again. */
+  scrollTo?: { symbol: string; t: number } | null;
+  /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
+  onBookStatus?: (key: string | null, status: BookStatus) => void;
 }
+
+const NO_HINTS: readonly Hint[] = [];
 
 export interface BookSettings {
   show: boolean;
@@ -141,6 +153,7 @@ const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
   symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape,
+  hints = NO_HINTS, scrollTo = null, onBookStatus,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -154,9 +167,15 @@ export function CandleChart({
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
-  const liqMarkersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const liqFeedRef = useRef<LiquidationFeed | null>(null);
-  const drawLiquidationsRef = useRef<() => void>(() => {});
+  const drawMarkersRef = useRef<() => void>(() => {});
+  const hintsRef = useRef<readonly Hint[]>(hints);
+  const hintMarksRef = useRef<HintMark[]>([]);
+  const [hintHover] = useState(() => new HintHoverStore());
+  // A scroll asked for and not done yet: the candles of its symbol may still be loading
+  const scrollRef = useRef<{ symbol: string; t: number } | null>(null);
+  const applyScrollRef = useRef<() => void>(() => {});
   // the tape of the shown symbol, read by the book frame handler for the Walls' fills
   const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
@@ -207,7 +226,7 @@ export function CandleChart({
   const bookFrameRef = useRef<BookFrame | null>(null);
   const [stripHover] = useState(() => new StripHoverStore());
   const refreshPriceLineRef = useRef<() => void>(() => {});
-  const callbacks = useRef({ onStatus, onLastCandle, onData });
+  const callbacks = useRef({ onStatus, onLastCandle, onData, onBookStatus });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
   const [cache] = useState(() => new SeriesCache());
 
@@ -228,7 +247,7 @@ export function CandleChart({
   /* eslint-enable react-hooks/refs, react-hooks/purity */
 
   useEffect(() => {
-    callbacks.current = { onStatus, onLastCandle, onData };
+    callbacks.current = { onStatus, onLastCandle, onData, onBookStatus };
     tapeRef.current = tape;
     clockOffsetRef.current = clockOffsetMs;
     tfRef.current = tf;
@@ -279,10 +298,10 @@ export function CandleChart({
     const bubblesPrimitive = new TapeBubblesPrimitive();
     seriesRef.current.attachPrimitive(bubblesPrimitive);
     bubblesRef.current = bubblesPrimitive;
-    liqMarkersRef.current = createSeriesMarkers<Time>(seriesRef.current, []);
+    markersRef.current = createSeriesMarkers<Time>(seriesRef.current, []);
     return () => {
       chart.remove();
-      liqMarkersRef.current = null;
+      markersRef.current = null;
       bubblesRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
@@ -349,7 +368,7 @@ export function CandleChart({
   // Liquidations of the symbol (PRD §8): the stored minutes and the live ones from `/api/stream`, whatever the timeframe
   useEffect(() => {
     const stream = serverStream();
-    const feed = new LiquidationFeed({ symbol, hub: stream.liquidations, onChange: () => drawLiquidationsRef.current() });
+    const feed = new LiquidationFeed({ symbol, hub: stream.liquidations, onChange: () => drawMarkersRef.current() });
     liqFeedRef.current = feed;
     feed.start();
     const release = stream.retain();
@@ -360,7 +379,7 @@ export function CandleChart({
     };
   }, [symbol]);
 
-  // Their markers, summed per candle
+  // Markers of the candles, one set so that those of one candle stack: liquidations summed per candle, then the hints
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -371,21 +390,70 @@ export function CandleChart({
       if (!feed) return;
       // after a switch the shown candles are the previous symbol's until the new ones arrive
       const candles = container.dataset.key === `${symbol}|${tf}` ? shownRef.current : [];
-      // called on every kline event: nothing to do unless a candle or a liquidation was added
-      const state = `${feed.version()}:${candles.length}:${candles[0]?.t}:${candles.at(-1)?.t}`;
+      // called on every kline event: nothing to do unless a candle, a liquidation or a hint was added
+      const state = `${feed.version()}:${inputId(hintsRef.current)}:${candles.length}:${candles[0]?.t}:${candles.at(-1)?.t}`;
       if (state === drawn) return;
       drawn = state;
       const sums = candleLiquidations(feed.minutes(), candles, candleMs);
-      liqMarkersRef.current?.setMarkers(liquidationMarkers(sums));
+      const marks = hintMarks(hintsRef.current, symbol, candles, candleMs);
+      hintMarksRef.current = marks;
+      // the library wants them in time order; the sort is stable, so a candle's liquidations stay next to it
+      markersRef.current?.setMarkers(
+        [...liquidationMarkers(sums), ...hintMarkers(marks)].sort((a, b) => (a.time as number) - (b.time as number)),
+      );
       // Read by the e2e tests: the markers themselves are drawn on the canvas
       container.dataset.liquidations = sums.map((s) => `${s.t}:${s.side}:${Math.round(s.usdt)}:${s.tier}`).join(" ");
+      container.dataset.hints = marks.map((m) => `${m.t}:${m.ruleId}`).join(" ");
     };
-    drawLiquidationsRef.current = draw;
+    drawMarkersRef.current = draw;
     draw();
     return () => {
-      drawLiquidationsRef.current = () => {};
+      drawMarkersRef.current = () => {};
     };
   }, [symbol, tf]);
+
+  useEffect(() => {
+    hintsRef.current = hints;
+    drawMarkersRef.current();
+  }, [hints]);
+
+  // Hover over a hint marker shows its text (PRD §11.1)
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const onMove = ({ point, hoveredInfo }: MouseEventParams<Time>) => {
+      const mark = point && hintMarksRef.current.find((m) => m.id === hoveredInfo?.objectId);
+      hintHover.set(mark ? { x: point.x, y: point.y, hints: mark.hints } : null);
+    };
+    chart.subscribeCrosshairMove(onMove);
+    return () => {
+      chart.unsubscribeCrosshairMove(onMove);
+      hintHover.set(null);
+    };
+  }, [hintHover]);
+
+  // Scroll to the candle of a hint picked in the history (PRD §11.1): at once, or when the symbol's candles arrive
+  useEffect(() => {
+    const apply = () => {
+      const target = scrollRef.current;
+      const container = containerRef.current;
+      const timeScale = chartRef.current?.timeScale();
+      const range = timeScale?.getVisibleLogicalRange();
+      if (!target || !container || !timeScale || !range) return;
+      if (container.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || target.symbol !== symbol) return;
+      scrollRef.current = null;
+      const index = Math.max(0, shownRef.current.findLastIndex((c) => c.t <= target.t));
+      const half = (range.to - range.from) / 2;
+      timeScale.setVisibleLogicalRange({ from: index - half, to: index + half });
+      container.dataset.scrolledTo = String(shownRef.current[index]?.t ?? "");
+    };
+    applyScrollRef.current = apply;
+    return () => { applyScrollRef.current = () => {}; };
+  }, [symbol, tf]);
+  useEffect(() => {
+    scrollRef.current = scrollTo;
+    applyScrollRef.current();
+  }, [scrollTo]);
 
   // Volume pane: bars, SMA20 and the projection of the forming candle, or delta, or CVD (PRD §8)
   useEffect(() => {
@@ -789,6 +857,7 @@ export function CandleChart({
     }
     bookFrameRef.current = null;
     setImbalance(null);
+    callbacks.current.onBookStatus?.(null, "idle");
     if (!bookActive) {
       bookClient.close();
       return;
@@ -828,6 +897,7 @@ export function CandleChart({
       primitive.setStatus(status);
       container.dataset.bookStatus = status;
       container.dataset.bookSource = source;
+      callbacks.current.onBookStatus?.(`${symbol}|${source}`, status);
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === source ? prev : { symbol, source }));
     });
     bookClient.onFrame((frame) => {
@@ -1049,7 +1119,7 @@ export function CandleChart({
       renderOiRef.current();
       rebuildFibRef.current();
       rebuildVwapRef.current();
-      drawLiquidationsRef.current();
+      drawMarkersRef.current();
     };
     const setForming = (candle: Candle | undefined) => {
       formingRef.current = candle ?? null;
@@ -1073,7 +1143,7 @@ export function CandleChart({
       rebuildVwapRef.current();
       container.dataset.bars = "0";
       container.dataset.key = "";
-      drawLiquidationsRef.current();
+      drawMarkersRef.current();
       setForming(undefined);
     }
 
@@ -1085,6 +1155,7 @@ export function CandleChart({
         show(candles, "network");
         timeScale.setVisibleLogicalRange(defaultLogicalRange(candles.length, reserveRef.current()));
         const last = candles[candles.length - 1];
+        applyScrollRef.current();
         setForming(last);
         if (last) callbacks.current.onLastCandle?.(last);
       },
@@ -1105,7 +1176,7 @@ export function CandleChart({
         shownRef.current = feed.candles() ?? shownRef.current;
         drawVolumeRef.current(false);
         rebuildFibRef.current();
-        drawLiquidationsRef.current();
+        drawMarkersRef.current();
         container.dataset.bars = String(feed.candles()?.length ?? 0);
         setForming(candle);
         callbacks.current.onLastCandle?.(candle);
@@ -1138,6 +1209,7 @@ export function CandleChart({
         />
       )}
       {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} />}
+      <HintMarkerTooltip store={hintHover} />
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
@@ -1233,12 +1305,12 @@ const ANCHOR_TEXT: Record<VwapAnchorState, string> = {
   manual: "от свечи", leg: "от колена", noLeg: "колено не найдено", tooOld: `якорь старше ${Math.round(DEFAULTS.vwap.oneMinuteBars / 60)} ч`, loading: "загрузка",
 };
 
-/** Identity of a candle array for the rebuild check: candle arrays are replaced, never changed in place. */
-const ids = new WeakMap<readonly Candle[], number>();
+/** Identity of an array for the rebuild checks: the candle and hint arrays are replaced, never changed in place. */
+const ids = new WeakMap<readonly unknown[], number>();
 let nextId = 1;
-function inputId(candles: readonly Candle[]): number {
-  let id = ids.get(candles);
-  if (id === undefined) { id = nextId++; ids.set(candles, id); }
+function inputId(items: readonly unknown[]): number {
+  let id = ids.get(items);
+  if (id === undefined) { id = nextId++; ids.set(items, id); }
   return id;
 }
 

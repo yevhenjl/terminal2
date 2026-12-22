@@ -6,10 +6,12 @@ import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
+import { breakoutHint, impulseHint } from "@/lib/hints/derived";
+import type { HintEvent } from "@/lib/hints/events";
 import type { LiquidationsEvent } from "@/lib/liquidations/events";
 import type { LiquidationTracker } from "@/lib/liquidations/tracker";
 import type { RatingSignal } from "@/lib/rating/score";
-import type { Candle, Signal } from "@/lib/types";
+import type { Candle, Hint, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
@@ -29,6 +31,8 @@ export interface ScreenerEngineOptions {
   loadColdStart?: (symbol: string) => Promise<Candle[]>;
   /** Appends to the `signals` journal (PRD §10.4); called at most once a second. */
   journal?: (entries: JournalEntry[]) => void;
+  /** Stores server Hints (the `hints` table, PRD §11.4); called at most once a second. */
+  hintJournal?: (hints: readonly Hint[]) => void;
   /** «Импульс» mode from the server settings, read every second. */
   impulseMode?: () => ImpulseMode;
   /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown. */
@@ -48,7 +52,8 @@ export type EngineEvent =
   | { type: "diff"; data: DiffEvent }
   | { type: "signal"; data: SignalEvent }
   | { type: "rating"; data: RatingEvent }
-  | { type: "liquidations"; data: LiquidationsEvent };
+  | { type: "liquidations"; data: LiquidationsEvent }
+  | { type: "hint"; data: HintEvent };
 
 interface SymbolState {
   ring: PriceRing;
@@ -338,7 +343,7 @@ export class ScreenerEngine {
     return this.opts.breakout?.warmup() ?? { ready: 0, total: 0 };
   }
 
-  /** Journal, `diff` (rows that changed and rows that left) and one `signal` per new Signal or Breakout step. */
+  /** Journal, `diff` (rows that changed and rows that left), one `signal` per new Signal or Breakout step, and the Hints derived from them. */
   private publishSignals(ts: number, events: ImpulseEvent[], breakoutEvents: BreakoutEvent[]): void {
     const journal: JournalEntry[] = [];
     const signals: SignalEvent[] = [];
@@ -417,6 +422,21 @@ export class ScreenerEngine {
       });
     }
     for (const signal of published) this.publish({ type: "signal", data: signal });
+    // after the `diff`: the page already has the Signal row a Hint speaks of
+    this.publishHints(ts, [
+      ...events.map((e) => impulseHint(e, ts)), ...breakoutEvents.map((e) => breakoutHint(e, ts)),
+    ].filter((h) => h !== null));
+  }
+
+  /** Stores the Hints and sends one `hint` each; the page picks the ones of the symbols on its charts. */
+  private publishHints(ts: number, hints: readonly Hint[]): void {
+    if (hints.length === 0) return;
+    try {
+      this.opts.hintJournal?.(hints);
+    } catch (error) {
+      this.log.warn("screener: hints write failed", { error: String(error) });
+    }
+    for (const hint of hints) this.publish({ type: "hint", data: { ts, hint } });
   }
 
   /** The tracker's rows with the OI and RVOL columns filled in. */

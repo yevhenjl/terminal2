@@ -1,0 +1,31 @@
+import { expect, test, vi } from "vitest";
+import { openDb } from "@/lib/db/open";
+import { HintJournal } from "@/lib/hints/journal";
+import { makeHint } from "@/lib/hints/rules";
+
+vi.mock("next/server", () => ({ connection: async () => {} }));
+const journal = new HintJournal(openDb(":memory:"));
+vi.mock("@/lib/server/runtime", () => ({ hintJournal: () => journal }));
+
+const { POST } = await import("./route");
+const post = (body: unknown) =>
+  POST(new Request("http://localhost/api/hints", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }));
+const h16 = makeHint({ ruleId: "H16", ts: 1000, symbol: "BTCUSDT", tf: "5m", payload: { reason: "ws", ageSec: 5 } });
+
+test("stores a client Hint with ts, symbol, tf, ruleId, severity and payload, once however often it is sent", async () => {
+  expect((await post({ hints: [h16] })).status).toBe(204);
+  expect((await post({ hints: [h16] })).status).toBe(204);
+  expect(journal.recent()).toEqual([
+    { id: h16.id, ts: 1000, symbol: "BTCUSDT", tf: "5m", ruleId: "H16", severity: "critical", payload: { reason: "ws", ageSec: 5 } },
+  ]);
+});
+
+test("refuses a malformed body, an unknown rule and a rule of the server", async () => {
+  const before = journal.recent().length;
+  expect((await post("not json")).status).toBe(400);
+  expect((await post({ hints: [] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "x", ruleId: "toString" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "y", ruleId: "H03" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "z", symbol: "btc; drop" }] })).status).toBe(400);
+  expect(journal.recent()).toHaveLength(before);
+});

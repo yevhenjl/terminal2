@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
 import { StaleFrame } from "@/components/chart/stale-frame";
+import { HintHistory } from "@/components/hints/hint-history";
+import { HintToasts } from "@/components/hints/hint-toasts";
 import { RecommendedButton } from "@/components/recommended/recommended-button";
 import { RecommendedPanel } from "@/components/recommended/recommended-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
@@ -15,6 +17,8 @@ import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { isStale } from "@/lib/chart/stale";
 import { useFocusReport } from "@/lib/focus/use-focus-report";
+import { hintMoment } from "@/lib/hints/markers";
+import { useHints } from "@/lib/hints/use-hints";
 import { useSignalNotifications } from "@/lib/notify/use-signal-notifications";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
@@ -23,7 +27,7 @@ import type { SoundKind } from "@/lib/notify/filter";
 import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useRating, useSignals } from "@/lib/stream/use-server-stream";
-import type { Candle, Settings, Side, Signal, TF } from "@/lib/types";
+import type { Candle, Hint, Settings, Side, Signal, TF } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { nextHtfLevels } from "@/lib/levels/period";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
@@ -256,6 +260,33 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     return () => clearInterval(timer);
   }, []);
 
+  // Hints of the chart (PRD §11): cards, markers, history behind the bell
+  const hints = useHints({ symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt });
+  const { evaluate: evaluateHints, toggleHidden: toggleHintsHidden } = hints;
+  const onLastCandle = useCallback((candle: Candle) => {
+    setLastCandle(candle);
+    if (candle.closed) evaluateHints();
+  }, [evaluateHints]);
+  useEffect(() => { if (stale) evaluateHints(); }, [stale, evaluateHints]); // H16 comes with the frame, not up to 1 s later
+  const toggleHints = useCallback(() => showPanel(panel === "hints" ? null : "hints"), [panel, showPanel]);
+  // A click in the history opens the Hint's symbol and scrolls to its candle, on the timeframe that is shown
+  const [scrollTo, setScrollTo] = useState<{ symbol: string; t: number } | null>(null);
+  const showHint = (hint: Hint) => {
+    openSymbol(hint.symbol);
+    setScrollTo({ symbol: hint.symbol, t: hintMoment(hint) });
+  };
+  // `H` hides and shows the cards, `Shift+H` opens and closes the history (PRD §4)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyH" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      if (e.shiftKey) toggleHints();
+      else toggleHintsHidden();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleHints, toggleHintsHidden]);
+
   // Hotkeys 1–4 pick the timeframe (PRD §4)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -290,7 +321,8 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}
         vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
         heatmapOn={settings.heatmap[tf]} onToggleHeatmap={toggleHeatmap}
-        htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels} onOpenContext={openSymbol}
+        htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels}
+        onToggleHints={toggleHints} hintsOpen={panel === "hints"} hintsHidden={hints.hidden} onOpenContext={openSymbol}
       />
       {loadFailed && (
         <div className="shrink-0 bg-yellow-500/10 px-4 py-1 text-xs text-yellow-500" data-testid="settings-load-failed">
@@ -301,12 +333,17 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart
-            symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={setLastCandle} onData={markData}
+            symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
             htfLevels={settings.htfLevels} tape={tape}
+            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus}
           />
+          <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}
+          {panel === "hints" && (
+            <HintHistory history={hints.history} hidden={hints.hidden} onToggleHidden={toggleHintsHidden} onSelect={showHint} onClose={closePanel} />
+          )}
           {panel === "recommended" && (
             <RecommendedPanel
               impulses={impulses} breakouts={breakouts} warmup={warmup} rating={rating} activeSymbol={symbol}

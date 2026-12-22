@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import type { SoundKind } from "@/lib/notify/filter";
 import { notificationPermission, requestNotificationPermission, type Permission } from "@/lib/notify/notifier";
 import { DEFAULTS } from "@/config/defaults";
-import type { Settings } from "@/lib/types";
+import { HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings } from "@/lib/hints/rules";
+import { SEVERITY_STYLE } from "@/lib/hints/style";
+import type { Settings, Severity } from "@/lib/types";
 
 export interface SettingsPanelProps {
   settings: Settings;
@@ -87,6 +89,7 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
       />
 
       <NotifySettings notify={settings.notify} onChange={(notify) => onChange({ notify })} onTestSound={onTestSound} />
+      <HintSettings hints={settings.hints} onChange={(hints) => onChange({ hints })} />
 
       {saveError && (
         <p role="alert" className="text-xs text-red-500">Не сохранено: {saveError}</p>
@@ -190,9 +193,9 @@ function NotifySettings({ notify, onChange, onTestSound }: {
         onCommit={(volume) => set({ volume })}
       />
       {onTestSound && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           Проверить:
-          {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"]] as [SoundKind, string][]).map(([kind, text]) => (
+          {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"], ["hintWarning", "подсказка"], ["hintCritical", "критичная"]] as [SoundKind, string][]).map(([kind, text]) => (
             <button
               key={kind} type="button" onClick={() => onTestSound(kind, volumeDraft === null ? notify.volume : volumeDraft / 100)}
               className="rounded-md border border-input px-2 py-1 text-foreground"
@@ -202,6 +205,49 @@ function NotifySettings({ notify, onChange, onTestSound }: {
           ))}
         </div>
       )}
+    </fieldset>
+  );
+}
+
+const SEVERITIES: Severity[] = ["info", "warning", "critical"];
+
+/**
+ * «Подсказки» (PRD §11.1), a row per rule: on / off, its sound, and the least severity that gets a card and a sound (a
+ * lesser one only goes to the bell and the marker). A rule the trader never touched keeps following its defaults.
+ */
+function HintSettings({ hints, onChange }: { hints: Settings["hints"]; onChange: (hints: Settings["hints"]) => void }) {
+  return (
+    <fieldset className="flex flex-col gap-2 border-t border-border pt-3 text-xs" data-testid="hint-settings">
+      <legend className="font-semibold">Подсказки на графике</legend>
+      <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-2 gap-y-1.5">
+        <span aria-hidden />
+        <span className="text-muted-foreground">Вкл</span>
+        <span className="text-muted-foreground">Звук</span>
+        <span className="text-muted-foreground">Карточка от</span>
+        {HINT_RULE_IDS.map((id) => {
+          const rule = hintRuleSettings(hints, id);
+          const set = (patch: Partial<typeof rule>) => onChange({ ...hints, [id]: { ...rule, ...patch } });
+          return (
+            <Fragment key={id}>
+              <span><span className="font-mono text-muted-foreground">{id}</span> {HINT_CATALOG[id].title}</span>
+              <input
+                type="checkbox" checked={rule.enabled} onChange={(e) => set({ enabled: e.target.checked })}
+                className="justify-self-center" aria-label={`${id}: включена`}
+              />
+              <input
+                type="checkbox" checked={rule.sound} disabled={!rule.enabled} onChange={(e) => set({ sound: e.target.checked })}
+                className="justify-self-center" aria-label={`${id}: звук`}
+              />
+              <select
+                value={rule.minSeverity} disabled={!rule.enabled} onChange={(e) => set({ minSeverity: e.target.value as Severity })}
+                className="h-6 rounded-md border border-input bg-transparent px-1" aria-label={`${id}: минимальная важность`}
+              >
+                {SEVERITIES.map((s) => <option key={s} value={s}>{SEVERITY_STYLE[s].label}</option>)}
+              </select>
+            </Fragment>
+          );
+        })}
+      </div>
     </fieldset>
   );
 }

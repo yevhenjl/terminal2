@@ -117,3 +117,14 @@ test("SR weights: a changed weight saves the whole `srWeights`; all zero is not 
   fireEvent.click(screen.getByRole("button", { name: "По умолчанию" }));
   expect(second.onChange).toHaveBeenLastCalledWith({ srWeights: base });
 });
+
+test("hints: a rule starts from its defaults; a change saves the whole `hints` map", () => {
+  const h01 = { enabled: false, sound: true, minSeverity: "info" as const };
+  const { onChange } = setup({ settings: { ...defaultSettings(), hints: { H01: h01 } } });
+  expect((screen.getByLabelText("H01: включена") as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByLabelText("H03: звук") as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByLabelText("H16: звук"));
+  expect(onChange).toHaveBeenLastCalledWith({ hints: { H01: h01, H16: { enabled: true, sound: false, minSeverity: "info" } } });
+  fireEvent.change(screen.getByLabelText("H04: минимальная важность"), { target: { value: "critical" } });
+  expect(onChange).toHaveBeenLastCalledWith({ hints: { H01: h01, H04: { enabled: true, sound: true, minSeverity: "critical" } } });
+});

@@ -71,6 +71,25 @@ export const MIGRATIONS: readonly Migration[] = [
     ) WITHOUT ROWID;
     CREATE INDEX liquidations_ts ON liquidations (ts)`,
   },
+  {
+    id: 5,
+    // Hints (PRD §11.4, T30): every Hint raised, the server's and the browser's, to check later how often each rule was
+    // right. `id` is the Hint's own, so a repeated write changes nothing; `tf` is NULL for a rule without a timeframe;
+    // `event_id` links a derived Hint to its Market Event. The text is a template over `payload` and is not stored.
+    sql: `CREATE TABLE hints (
+      id       TEXT PRIMARY KEY,
+      ts       INTEGER NOT NULL,
+      symbol   TEXT NOT NULL,
+      tf       TEXT,
+      rule_id  TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      event_id TEXT,
+      payload  TEXT NOT NULL
+    );
+    CREATE INDEX hints_ts ON hints (ts);
+    CREATE INDEX hints_symbol_ts ON hints (symbol, ts);
+    CREATE INDEX hints_rule_ts ON hints (rule_id, ts)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */
