@@ -8,6 +8,8 @@ interface RuleState {
   /** The Hint raised in the current run of the condition, or null (it came back within the cooldown). */
   hint: Hint | null;
   raisedAt: number;
+  /** `HintRule.left` was so at some moment since then. */
+  left?: boolean;
 }
 
 export interface HintStep {
@@ -15,6 +17,9 @@ export interface HintStep {
   /** Hints whose condition stopped holding, or that a repeat replaced. */
   ended: Hint[];
 }
+
+/** When a rule last raised a Hint, by the key and level of its state. */
+export interface RaisedAt { key: string; level: string; at: number }
 
 const stateKey = (ruleId: string, symbol: string, tf: TF | undefined) => `${ruleId}|${symbol}|${tf ?? ""}`;
 
@@ -31,10 +36,20 @@ export class HintEngine<Ctx> {
 
   /** Hints raised before a restart: their cooldowns go on. */
   restore(raised: readonly Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[]): void {
-    for (const { ruleId, symbol, tf, ts } of raised) {
-      const key = stateKey(ruleId, symbol, tf);
-      if (ts > (this.states.get(key)?.get("")?.raisedAt ?? -Infinity)) this.states.set(key, new Map([["", { held: null, hint: null, raisedAt: ts }]]));
+    this.recall(raised.map(({ ruleId, symbol, tf, ts }) => ({ key: stateKey(ruleId, symbol, tf), level: "", at: ts })));
+  }
+
+  /** What `raisedSince` gave before a reload of the page. */
+  recall(raised: readonly RaisedAt[]): void {
+    for (const { key, level, at } of raised) {
+      const levels = this.states.get(key) ?? new Map<string, RuleState>();
+      if (at > (levels.get(level)?.raisedAt ?? -Infinity)) this.states.set(key, levels.set(level, { held: null, hint: null, raisedAt: at }));
     }
+  }
+
+  raisedSince(sinceMs: number): RaisedAt[] {
+    return [...this.states].flatMap(([key, levels]) =>
+      [...levels].flatMap(([level, { raisedAt: at }]) => (at >= sinceMs ? [{ key, level, at }] : [])));
   }
 
   step(at: { symbol: string; tf?: TF }, ctx: Ctx, nowMs: number, enabled: (ruleId: string) => boolean = () => true): HintStep {
@@ -61,6 +76,9 @@ export class HintEngine<Ctx> {
   ): void {
     const state = this.states.get(key)?.get(level);
     const held = state?.held ?? null;
+    // our clock ran ahead when it was raised and was put right since: the cooldown must not wait for that moment
+    if (state) state.raisedAt = Math.min(state.raisedAt, nowMs);
+    if (state && ctx && !state.left) state.left = rule.left?.(ctx, state.raisedAt);
     const payload = ctx && rule.evaluate({ ...ctx, active: held !== null, held });
     if (ctx === null || payload === null) {
       if (state) this.end(state, out.ended);
@@ -69,7 +87,8 @@ export class HintEngine<Ctx> {
     // another variant took over (the other side is liquidated now): what the Hint says is no longer so
     if (state && held && rule.variant && rule.variant(held) !== rule.variant(payload)) this.end(state, out.ended);
     // the hysteresis only keeps a Hint; a repeat has to reach the full threshold like the first one
-    const fresh = !isDue(rule, state, held, tf, nowMs) ? null
+    const due = isDue(rule, state, held, tf, nowMs) && (!state || !rule.left || state.left);
+    const fresh = !due ? null
       : held === null ? payload : rule.evaluate({ ...ctx, active: false, held: null });
     if (fresh === null) {
       if (state) state.held = payload;

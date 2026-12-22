@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Hint, TF } from "@/lib/types";
 import { BookWatch } from "./book-watch";
 import { ClientHintRunner } from "./client-runner";
+import type { RaisedAt } from "./engine";
 import { HintOutbox } from "./outbox";
 import { makeHint } from "./rules";
 
@@ -57,6 +58,32 @@ test("another chart ends the old one's Hints and starts its own", () => {
   expect(s.ended.map((h) => h.symbol)).toEqual(["BTCUSDT"]);
   expect(s.raised.map((h) => h.symbol)).toEqual(["BTCUSDT", "ETHUSDT"]);
   runner.stop();
+});
+
+test("a reload of the page does not repeat what was just said", () => {
+  let stored: RaisedAt[] = [];
+  const memory = { read: () => stored, write: (raised: RaisedAt[]) => { stored = raised; } };
+  const rule = { id: "H18" as const, severity: "info" as const, scope: "client" as const, cooldownSec: 60, evaluate: () => ({ min: 1 }) };
+  const open = () => {
+    const raised: Hint[] = [];
+    const runner = new ClientHintRunner({
+      chart: () => ({ symbol: "BTCUSDT", tf: "5m" }), context: setup().context, now: () => Date.now(), enabled: () => true,
+      onRaised: (h) => raised.push(...h), onEnded: () => {}, memory, rules: [rule],
+    });
+    runner.start();
+    return { raised, runner };
+  };
+  const first = open();
+  vi.advanceTimersByTime(2000);
+  expect(first.raised).toHaveLength(1);
+  first.runner.stop();
+  const second = open();
+  vi.advanceTimersByTime(58_000);
+  expect(second.raised).toEqual([]);
+  vi.advanceTimersByTime(1000);
+  expect(second.raised).toHaveLength(1);
+  second.runner.stop();
+  expect(stored).toEqual([{ key: "H18|BTCUSDT|5m", level: "", at: second.raised[0].ts }]);
 });
 
 test("BookWatch: only a book that was live counts as lost; a switch or a hidden strip starts over", () => {

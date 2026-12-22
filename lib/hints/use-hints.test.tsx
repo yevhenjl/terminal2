@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_800_000_000_000);
   localStorage.clear();
+  sessionStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -179,4 +180,13 @@ test("the chart rules read the chart in front of the trader, and only while its 
   second(() => chart);
   expect(result.current.history[0].ruleId).toBe("H18");
   unmount();
+  // a reload within the cooldowns says none of it again
+  const reloaded = setup({}, 300_000);
+  act(() => {
+    reloaded.result.current.chartReader(() => chart);
+    reloaded.data.at = Date.now();
+    vi.advanceTimersByTime(1000);
+  });
+  expect(reloaded.result.current.history).toEqual([]);
+  reloaded.unmount();
 });

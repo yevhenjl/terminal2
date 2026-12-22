@@ -126,7 +126,8 @@ test("H16 within 6 s after the network is gone, away when the data is back, and 
   await expect(h16).toHaveText(/Данные устарели, не принимайте решений/, { timeout: 6000 });
   await context.setOffline(false);
   await expect(h16).toHaveCount(0, { timeout: 30_000 });
-  await expect.poll(() => saved.flatMap((b) => b.hints)[0], { timeout: 15_000 }).toMatchObject({
+  // the recorded book is played by the clock: at some hours a Wall of it raises H06 first
+  await expect.poll(() => saved.flatMap((b) => b.hints).find((h) => h.ruleId === "H16"), { timeout: 15_000 }).toMatchObject({
     ruleId: "H16", symbol: "BTCUSDT", tf: "5m", severity: "critical", payload: { reason: "ws" },
   });
   market.close();

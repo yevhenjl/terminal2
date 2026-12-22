@@ -41,13 +41,13 @@ function replay(chart: Partial<ChartReading> = {}): Hint[] {
   return raised;
 }
 
-test("the recording: H12 once a candle from 25% of it on, H15 at the close, H17 with its 30 minutes; nothing else", () => {
+test("the recording: H12 once a candle from the middle of it on, H15 at the close, H17 with its 30 minutes; nothing else", () => {
   const raised = replay();
   const of = (id: string) => raised.filter((h) => h.ruleId === id);
   expect(new Set(ids(raised))).toEqual(new Set(["H12", "H15", "H17"]));
 
   expect(of("H12").map(at)).toEqual([28, 34, 41, 66, 118]);
-  expect(of("H12").every((h) => h.ts === h.candleTime! + 0.3 * M5)).toBe(true);
+  expect(of("H12").every((h) => h.ts === h.candleTime! + 0.6 * M5)).toBe(true);
   expect(of("H12")[0]).toMatchObject({ severity: "info", tf: "5m", text: "Аномальный объём ×4.9", payload: { x: 4.86 } });
 
   // 119 diverges too, but comes within the 3 candles of 118
@@ -78,20 +78,23 @@ const flat = (n: number, last: Partial<Candle>[] = []): Candle[] => Array.from({
 const priceAt = (c: number, sec: number, chart: Partial<ChartReading>, tf: TF = "5m") =>
   step({ candles: [...flat(2), { ...flat(1)[0], t: T0 + 2 * M5, c, closed: false }], now: T0 + 2 * M5 + sec * 1000, chart, tf });
 
-test("H08: once when the price comes into the zone, not while it stays; again after a candle, or in a new zone", () => {
+test("H08: once when the price comes into the zone, not while it stays; again after 6 candles, in a new zone too", () => {
   const zone = { fibZone: [45_200, 45_100] as const }; // 1.414 is the farther one in «Откат» of a green candle
   expect(priceAt(45_099, 0, zone)).toEqual([]);
   const [hint] = priceAt(45_100, 1, zone);
   expect(hint).toMatchObject({ ruleId: "H08", severity: "warning", tf: "5m", payload: { from: 45_100, to: 45_200, price: 45_100 } });
   expect(priceAt(45_090, 2, zone)).toEqual([]); // 15% of the zone's width of slack
-  expect(priceAt(45_150, 400, zone)).toEqual([]); // still there a candle later
-  expect(priceAt(45_050, 401, zone)).toEqual([]);
-  expect(ids(priceAt(45_150, 402, zone))).toEqual(["H08"]);
-  expect(priceAt(45_050, 403, zone)).toEqual([]);
-  expect(priceAt(45_150, 500, zone)).toEqual([]); // back within the candle's cooldown
-  expect(ids(priceAt(45_150, 702, zone))).toEqual(["H08"]); // and still in it when that is over
-  expect(ids(priceAt(45_150, 1100, { fibZone: [45_120, 45_180] }))).toEqual(["H08"]);
-  expect(priceAt(45_150, 1500, { fibZone: null })).toEqual([]);
+  expect(priceAt(45_150, 1900, zone)).toEqual([]); // still there 6 candles later
+  expect(priceAt(45_050, 1901, zone)).toEqual([]);
+  expect(ids(priceAt(45_150, 1902, zone))).toEqual(["H08"]);
+  expect(priceAt(45_050, 1903, zone)).toEqual([]);
+  expect(priceAt(45_150, 3701, { fibZone: [45_120, 45_180] })).toEqual([]); // within the cooldown, though the zone is new
+  expect(ids(priceAt(45_150, 3702, { fibZone: [45_120, 45_180] }))).toEqual(["H08"]); // and still in it when that is over
+  expect(priceAt(45_150, 6000, { fibZone: null })).toEqual([]);
+});
+
+test("H08: a zone that is one price after the rounding to the tick is none", () => {
+  expect(priceAt(45_100, 0, { fibZone: [45_100, 45_100] })).toEqual([]);
 });
 
 test("H18: once in the 3 minutes before each charge, on whatever timeframe", () => {
@@ -113,37 +116,119 @@ test("H18: once in the 3 minutes before each charge, on whatever timeframe", () 
 const zone = (over: Partial<ShownZone> = {}): ShownZone => ({ key: `high:${over.lo ?? 1}`, lo: 45_500, hi: 45_900, role: "R", strength: 7, broken: false, ...over });
 const levels = (zones: ShownZone[], over: Partial<NonNullable<ChartReading["levels"]>> = {}) => ({ levels: { htf: "1d" as const, ph: null, pl: null, zones, ...over } });
 
-test("H21: the price in a zone with S ≥ 6 or within 0.2% of it, once per stay, 15 minutes per level", () => {
+/** A chart whose candles are made of the prices it was given, `sec` seconds from T0; a candle without any stays at the last one. */
+function history() {
+  const seen: [number, number][] = [];
+  const candles = (tf: TF): Candle[] => {
+    const ms = tf === "15m" ? 3 * M5 : M5;
+    const out: Candle[] = [];
+    let last = seen[0][1];
+    for (let t = T0; t <= T0 + seen.at(-1)![0] * 1000; t += ms) {
+      const inside = seen.filter(([sec]) => T0 + sec * 1000 >= t && T0 + sec * 1000 < t + ms).map(([, price]) => price);
+      const prices = inside.length > 0 ? inside : [last];
+      last = prices.at(-1)!;
+      out.push({ ...flat(1)[0], t, o: prices[0], h: Math.max(...prices), l: Math.min(...prices), c: last });
+    }
+    return out;
+  };
+  return {
+    /** The price while nobody looked at this chart. */
+    unseen: (price: number, sec: number) => { seen.push([sec, price]); },
+    at: (price: number, sec: number, chart: Partial<ChartReading>, tf: TF = "5m") => {
+      seen.push([sec, price]);
+      return step({ candles: candles(tf), now: T0 + sec * 1000, chart, tf }).filter((h) => h.ruleId === "H21");
+    },
+  };
+}
+
+test("H21: the price in a zone with S ≥ 6 or within 0.2% of it, once until it has been 0.5% away, 15 minutes per level", () => {
   const two = levels([zone(), zone({ lo: 44_000, hi: 44_300, role: "S", strength: 6 })]);
-  expect(priceAt(45_400, 0, two)).toEqual([]); // 0.22% below
-  const [hint] = priceAt(45_410, 1, two);
+  const { at } = history();
+  expect(at(45_400, 0, two)).toEqual([]); // 0.22% below
+  const [hint] = at(45_410, 1, two);
   expect(hint).toMatchObject({ ruleId: "H21", severity: "info", payload: { zone: "R", tf: "1d", from: 45_500, to: 45_900, s: 7 }, text: "Цена у зоны 1д 45500–45900 (сила 7)" });
   expect(hint.tf).toBeUndefined(); // a zone is the same one on every timeframe
-  expect(priceAt(45_600, 1000, two)).toEqual([]);
-  // the other zone has a cooldown of its own
-  expect(priceAt(44_200, 1010, two)).toMatchObject([{ payload: { zone: "S" } }]);
-  expect(ids(priceAt(45_600, 1020, two))).toEqual(["H21"]);
-  expect(priceAt(45_000, 1030, two)).toEqual([]);
-  engine.release();
-  expect(priceAt(45_600, 1900, two, "15m")).toEqual([]);
-  expect(priceAt(45_000, 1910, two)).toEqual([]);
-  expect(ids(priceAt(45_600, 1921, two))).toEqual(["H21"]);
+  expect(at(45_600, 1000, two)).toEqual([]);
+  expect(at(45_300, 1200, two)).toEqual([]); // 0.44% below: the card goes, the stay does not end
+  expect(at(45_600, 1300, two)).toEqual([]);
+  // the other zone is one of its own
+  expect(at(44_200, 1310, two)).toMatchObject([{ payload: { zone: "S" } }]);
+  expect(at(45_600, 1320, two)).toMatchObject([{ payload: { zone: "R" } }]); // it has been far away
+  expect(at(45_000, 1800, two)).toEqual([]);
+  expect(at(45_600, 2219, two)).toEqual([]); // away and back within the 15 minutes
+  expect(at(45_600, 2220, two)).toHaveLength(1);
 });
+
+test("H21: a stay goes on over a switch of the timeframe or of the coin and a reload; what the price did meanwhile counts", () => {
+  const one = levels([zone()]);
+  const { at, unseen } = history();
+  expect(at(45_600, 0, one)).toHaveLength(1);
+  engine.release();
+  expect(at(45_600, 2000, one, "15m")).toEqual([]);
+  const raised = engine.raisedSince(T0);
+  expect(raised).toHaveLength(1);
+  engine = new HintEngine(CLIENT_RULES);
+  engine.recall(raised);
+  expect(at(45_610, 4000, one)).toEqual([]);
+  unseen(45_000, 5000);
+  expect(at(45_600, 6000, one)).toHaveLength(1);
+  expect(engine.raisedSince(T0 + 6001 * 1000)).toEqual([]);
+});
+
+test("H21: a wide zone is left only a tenth of its width away", () => {
+  const wide = levels([zone({ lo: 45_500, hi: 49_500 })]); // 0.5% would be 226 below it
+  const { at } = history();
+  expect(at(45_600, 0, wide)).toHaveLength(1);
+  expect(at(45_110, 1000, wide)).toEqual([]);
+  expect(at(45_600, 1001, wide)).toEqual([]);
+  expect(at(45_090, 1002, wide)).toEqual([]);
+  expect(at(45_600, 1003, wide)).toHaveLength(1);
+});
+
+test("H21: candles that do not reach back to the last Hint do not silence it", () => {
+  const old = history();
+  expect(old.at(45_600, 0, levels([zone()]))).toHaveLength(1);
+  const candles = flat(2).map((c, i) => ({ ...c, t: T0 + (100 + i) * M5, o: 45_600, h: 45_600, l: 45_600, c: 45_600 }));
+  expect(ids(step({ candles, now: T0 + 102 * M5, chart: levels([zone()]) }))).toEqual(["H21"]);
+});
+
+/** How many cards the price at `c` ends, `sec` seconds from T0. */
+const endedAt = (c: number, sec: number, chart: Partial<ChartReading>) => {
+  const candles = flat(2, [{ c, closed: false }]);
+  return engine.step({ symbol: "BTCUSDT", tf: "5m" }, {
+    nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null,
+    chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, ...chart },
+  }, T0 + sec * 1000).ended.length;
+};
 
 test("H21: a strength of 5 is not enough, but losing one point does not end a stay", () => {
   expect(priceAt(45_600, 0, levels([zone({ strength: 5 })]))).toEqual([]);
   expect(priceAt(45_600, 1, levels([zone({ strength: 6 })]))).toHaveLength(1);
-  expect(priceAt(45_600, 1000, levels([zone({ strength: 5 })]))).toEqual([]);
-  expect(priceAt(45_600, 1001, levels([zone({ strength: 6 })]))).toEqual([]);
+  expect(endedAt(45_600, 1000, levels([zone({ strength: 5 })]))).toBe(0);
+  expect(endedAt(45_600, 1001, levels([zone({ strength: 4 })]))).toBe(1);
 });
 
-test("H21: a stay lasts to 0.23% away; a zone rebuilt with other edges is the same zone", () => {
+test("H21: its card stays to 0.23% away; a zone rebuilt with other edges is the same zone", () => {
   expect(priceAt(45_410, 0, levels([zone()]))).toHaveLength(1);
-  expect(priceAt(45_400, 1000, levels([zone()]))).toEqual([]);
-  expect(priceAt(45_410, 1001, levels([zone()]))).toEqual([]);
-  expect(priceAt(45_600, 1002, levels([zone({ lo: 45_499.8, hi: 45_900.2, key: zone().key })]))).toEqual([]);
-  expect(priceAt(45_390, 1003, levels([zone()]))).toEqual([]);
-  expect(priceAt(45_410, 1004, levels([zone()]))).toHaveLength(1);
+  expect(endedAt(45_400, 1000, levels([zone()]))).toBe(0);
+  expect(endedAt(45_600, 1002, levels([zone({ lo: 45_499.8, hi: 45_900.2, key: zone().key })]))).toBe(0);
+  expect(endedAt(45_390, 1003, levels([zone()]))).toBe(1);
+});
+
+test("H21: on a 1h chart a stay can end within the candle of the Hint", () => {
+  const candle = (c: number): Candle[] => [{ ...flat(1)[0], h: 45_600, l: 43_000, c, closed: false }];
+  const at = (c: number, min: number) => ids(step({ candles: candle(c), now: T0 + min * 60_000, tf: "1h", chart: levels([zone()]) }));
+  expect(at(45_600, 5)).toEqual(["H21"]);
+  expect(at(45_600, 21)).toEqual([]); // the low of this candle may be from before the Hint
+  expect(at(45_250, 22)).toEqual([]); // 0.55% away
+  expect(at(45_600, 23)).toEqual(["H21"]);
+});
+
+test("a Hint raised while our clock ran ahead does not hold back the next one once it is right", () => {
+  engine.recall([{ key: "H08|BTCUSDT|5m", level: "", at: T0 + 7_200_000 }]);
+  const chart = { fibZone: [45_100, 45_200] as const };
+  expect(priceAt(45_150, 0, chart)).toEqual([]);
+  expect(ids(priceAt(45_150, 1800, chart))).toEqual(["H08"]);
 });
 
 test("two levels in the same second are two Hints with ids of their own", () => {
