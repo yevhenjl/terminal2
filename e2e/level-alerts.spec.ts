@@ -24,23 +24,21 @@ async function priceToY(page: Page): Promise<(price: number) => number> {
 }
 
 /** Rests the pointer on the line of `price`, crosses to the button beside it and clicks. */
-async function clickButtonAt(page: Page, x: number, y: number, price: number) {
+async function clickButtonAt(page: Page, x: number, y: number, price: number, clickCount = 1) {
   await page.mouse.move(x, y - 40);
-  await expect(button(page)).toHaveCount(0);
   await page.mouse.move(x, y);
   await expect(button(page)).toHaveAttribute("data-price", String(price));
   const target = (await button(page).boundingBox())!;
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 6 });
   await page.waitForTimeout(500); // longer than the button waits for a pointer that went elsewhere
-  await page.mouse.down();
-  await page.mouse.up();
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2, { clickCount, delay: 100 });
 }
 
 const created = { symbol: "BTCUSDT", kind: "cross", trigger: "tick", repeat: false };
 
 test("a Fib level: the button comes up on its line and puts the alert at its price, once", async ({ page }) => {
   await mockBackend(page, { settings: { htfLevels: "off", bookShow: false } });
-  const server = await mockAlerts(page);
+  const server = await mockAlerts(page, [], [], 1500);
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-source", "network");
   await expect(chart(page)).toHaveAttribute("data-fib-anchor-xy", /\d/);
@@ -54,16 +52,23 @@ test("a Fib level: the button comes up on its line and puts the alert at its pri
   await page.mouse.move(box.x + anchorX - 60, y);
   await page.waitForTimeout(400);
   await expect(button(page)).toHaveCount(0);
+  // a native drag elsewhere in the page ends without a `mouseup`
+  await page.evaluate(() => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
   await clickButtonAt(page, box.x + anchorX + 25, y, price);
+
+  // no second button: neither while the server has not answered, nor with the alert there
+  const hoverAgain = async () => {
+    await page.mouse.move(box.x + anchorX + 25, y - 60);
+    await page.mouse.move(box.x + anchorX + 25, y);
+    await page.waitForTimeout(400);
+    await expect(button(page)).toHaveCount(0, { timeout: 1 });
+  };
+  await hoverAgain();
+  expect(server.alerts).toHaveLength(0);
   await expect.poll(() => drawnAlerts(page)).toEqual([`${price}:cross:tick`]);
+  await hoverAgain();
   expect(server.alerts).toHaveLength(1);
   expect(server.alerts[0]).toMatchObject({ ...created, price });
-
-  // the level has its alert now
-  await page.mouse.move(box.x + anchorX + 25, y - 60);
-  await page.mouse.move(box.x + anchorX + 25, y);
-  await page.waitForTimeout(400);
-  await expect(button(page)).toHaveCount(0);
 });
 
 test("beside the order book strip only the text of a Fib level is left: it has the button too", async ({ page }) => {
@@ -77,8 +82,11 @@ test("beside the order book strip only the text of a Fib level is left: it has t
   const box = (await chart(page).boundingBox())!;
   const scale = Number(await page.getByTestId("book-source").evaluate((el) => parseFloat((el as HTMLElement).style.right)));
   // the middle of «1.618 — price», which stands on its line, left of the strip
-  await clickButtonAt(page, box.x + box.width - scale - DEFAULTS.book.strip.widthPx - 40, y - 8, price);
-  await expect.poll(() => server.alerts.map((a) => a.price)).toEqual([price]);
+  await clickButtonAt(page, box.x + box.width - scale - DEFAULTS.book.strip.widthPx - 40, y - 8, price, 2);
+  await expect.poll(() => drawnAlerts(page)).toEqual([`${price}:cross:tick`]);
+  expect(server.alerts).toHaveLength(1);
+  // the second half of a double click does not open the menu of the new alert
+  await expect(page.getByTestId("alert-editor")).toHaveCount(0);
 });
 
 test("a period level and both edges of an HTF Zone", async ({ page }) => {
@@ -154,8 +162,10 @@ test("a Wall: its tooltip stays for the pointer, and its button puts the alert a
   expect(server.alerts).toHaveLength(1);
   expect(server.alerts[0]).toMatchObject({ ...created, price });
 
-  // back on the Wall the tooltip says that it has one
+  // back on the Wall its tooltip has no button and is out of the way of the pointer
   await page.mouse.move(box.x + 100, y - 100);
   await page.mouse.move(box.x + box.width - 80, y);
-  await expect(page.getByTestId("wall-alert-set")).toHaveText(`Алерт ${price} стоит`);
+  await expect(page.getByTestId("book-tooltip-wall")).toBeVisible();
+  await expect(wallButton).toHaveCount(0);
+  await expect(page.getByTestId("book-tooltip")).toHaveCSS("pointer-events", "none");
 });

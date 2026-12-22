@@ -44,6 +44,15 @@ test("the pointer on the popover holds it, whatever the chart says; leaving star
   expect(store.get()).toBeNull();
 });
 
+test("a popover that went away under the pointer does not hold the next value back", () => {
+  const store = make();
+  store.over(wall(1));
+  store.hold(true);
+  store.over(plain(2)); // back on the chart, and nobody said that the pointer left the popover
+  vi.advanceTimersByTime(250);
+  expect(store.get()).toEqual(plain(2));
+});
+
 test("with a dwell a crossed value never shows; one the pointer rests on does, where the pointer is by then", () => {
   const store = make(150);
   store.over(wall(1, "a"));

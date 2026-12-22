@@ -35,6 +35,8 @@ export class StickyHover<T extends object> {
     const { sticky, same, dwellMs, graceMs } = this.options;
     const before = this.under;
     this.under = value;
+    // on the chart again; a popover that went away under the pointer never said so
+    if (value) this.held = false;
     if (this.held) return;
     if (this.shown && sticky(this.shown)) {
       if (value && same(this.shown, value)) this.stopTimer();

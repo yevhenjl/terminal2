@@ -60,6 +60,7 @@ import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
 import { useLevelAlert } from "@/components/chart/use-level-alert";
 import { AlertButton } from "@/components/alerts/alert-button";
+import { wallAlertAt } from "@/lib/alerts/levels";
 import { AlertLinesPrimitive } from "@/lib/alerts/lines-primitive";
 import type { UseAlerts } from "@/lib/alerts/use-alerts";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
@@ -211,6 +212,11 @@ export function CandleChart({
   const tickSizeOf = useCallback(
     (of: string) => (tickSizeRef.current?.symbol === of ? tickSizeRef.current.tickSize : FALLBACK_TICK), [],
   );
+  const takenRef = useRef(alerts?.taken);
+  const wallAlertOffer = useCallback((frame: BookFrame, price: number) => {
+    const alert = takenRef.current ? wallAlertAt(frame, price, tickSizeOf(frame.symbol)) : null;
+    return alert && !takenRef.current?.has(alert.price) ? alert : null;
+  }, [tickSizeOf]);
   const rebuildFibRef = useRef<() => void>(() => {});
   const vwapRef = useRef<VwapOverlay | null>(null);
   // 1m candles the VWAP sums run over (PRD §5), whatever the chart timeframe; null while VWAP is off
@@ -274,6 +280,7 @@ export function CandleChart({
   useEffect(() => {
     callbacks.current = { onStatus, onLastCandle, onData, onBookStatus, onBookFrame, onChartReader, onTickSize };
     tapeRef.current = tape;
+    takenRef.current = alerts?.taken;
     clockOffsetRef.current = clockOffsetMs;
     tfRef.current = tf;
     // the anchor is not touched while the lines are hidden: the click would change nothing visible
@@ -961,7 +968,7 @@ export function CandleChart({
       if (frame.symbol !== symbol) return;
       primitive.setFrame(frame);
       bookFrameRef.current = frame;
-      stripHover.frame(frame, tickSizeOf(symbol));
+      stripHover.frame(frame, wallAlertOffer);
       callbacks.current.onBookFrame?.(frame);
       setImbalance({ symbol, bands: frame.imbalance });
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
@@ -1007,7 +1014,7 @@ export function CandleChart({
       bookClient.onStatus(() => {});
       setImbalance(null);
     };
-  }, [symbol, bookShow, bookActive, bookClient, stripHover, tickSizeOf]);
+  }, [symbol, bookShow, bookActive, bookClient, stripHover, wallAlertOffer]);
 
   // Order book heatmap (PRD §6 «Тепловая карта стакана во времени»): the worker keeps a column a second; once a second
   // the page asks it for the averages of the candles from the left edge of the view on and redraws the primitive
@@ -1065,14 +1072,14 @@ export function CandleChart({
         stripHover.over(null);
         return;
       }
-      stripHover.move({ x: point.x, y: point.y, price }, frame, tickSizeOf(frame.symbol));
+      stripHover.move({ x: point.x, y: point.y, price }, frame, wallAlertOffer);
     };
     chart.subscribeCrosshairMove(onMove);
     return () => {
       chart.unsubscribeCrosshairMove(onMove);
       stripHover.clear();
     };
-  }, [symbol, bookShow, stripHover, tickSizeOf]);
+  }, [symbol, bookShow, stripHover, wallAlertOffer]);
 
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
@@ -1301,11 +1308,12 @@ const coins = (usdt: number, price: number) => {
 
 // Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time.
 // It follows the pointer and each new frame on its own, so neither re-renders the chart. On a Wall it stands still and
-// takes the pointer: its «Алерт» button puts a Price Alert on the Wall (PRD §13.4)
+// takes the pointer while it has an «Алерт» button, which puts a Price Alert on the Wall (PRD §13.4)
 function BookTooltip({ store, symbol, tape, alerts }: { store: StripHoverStore; symbol: string; tape?: TapeStore; alerts?: UseAlerts }) {
   const hover = useStripHover(store);
   const bin = hover?.frame.symbol === symbol ? hover.frame.bins.find((b) => hover.price >= b.from && hover.price < b.to) : undefined;
-  const alertPrice = alerts && hover?.frame.symbol === symbol ? hover.alertPrice : null;
+  const offered = hover?.frame.symbol === symbol ? hover.alert : null;
+  const alertPrice = offered && alerts && !alerts.taken.has(offered.price) ? offered.price : null;
   if (!hover || (!bin && alertPrice === null)) return null;
   const base = symbol.replace(/USDT$|USDC$/, "");
   const mid = bin ? (bin.from + bin.to) / 2 : 0;

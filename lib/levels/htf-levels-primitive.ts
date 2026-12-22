@@ -2,7 +2,7 @@ import type {
   IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
-import type { ChartLevel } from "@/lib/alerts/levels";
+import type { ChartLevel } from "@/lib/chart/chart-level";
 import type { HtfTF } from "@/lib/types";
 import { HTF_LABEL, type PeriodLevel, type PeriodLevelKind } from "./period";
 import { zoneAlpha, zoneLabel, type ShownZone } from "./zones";

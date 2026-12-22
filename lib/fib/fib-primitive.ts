@@ -3,7 +3,7 @@ import type {
   SeriesAttachedParameter, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
-import type { ChartLevel } from "@/lib/alerts/levels";
+import type { ChartLevel } from "@/lib/chart/chart-level";
 import { autoscaleRange, inZone, type FibLevel } from "./levels";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];

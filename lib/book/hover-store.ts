@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULTS } from "@/config/defaults";
-import { wallAlertAt } from "@/lib/alerts/levels";
+import { isAhead, type WallAlert } from "@/lib/alerts/levels";
 import { StickyHover } from "@/lib/chart/sticky-hover";
 import type { BookFrame } from "./order-book";
 
@@ -10,29 +10,35 @@ export interface StripHover {
   y: number;
   price: number;
   frame: BookFrame;
-  /**
-   * Where the «алерт» button of the Wall under the pointer puts the alert (PRD §13.4), or null off the Walls. Kept while
-   * the tooltip stands, even when the Wall flickers: the button must not vanish from under the pointer.
-   */
-  alertPrice: number | null;
+  /** What the «Алерт» button of the Wall under the pointer creates (PRD §13.4), or null: no button. */
+  alert: WallAlert | null;
 }
 
-/** The strip's tooltip: it follows the pointer and the 5 Hz frames, but on a Wall it stays, so that its button can be reached. */
+/** The alert to offer at a price of the strip. */
+export type WallAlertOffer = (frame: BookFrame, price: number) => WallAlert | null;
+
+/** The strip's tooltip: it follows the pointer and the 5 Hz frames, but with a button it stays, so that it can be reached. */
 export class StripHoverStore extends StickyHover<StripHover> {
   constructor() {
     super({
-      sticky: (h) => h.alertPrice !== null, same: (a, b) => a.alertPrice === b.alertPrice,
+      sticky: (h) => h.alert !== null, same: (a, b) => a.alert?.price === b.alert?.price,
       dwellMs: 0, graceMs: DEFAULTS.alerts.levelButton.graceMs,
     });
   }
 
-  move(at: Pick<StripHover, "x" | "y" | "price">, frame: BookFrame, tickSize: string): void {
-    this.over({ ...at, frame, alertPrice: wallAlertAt(frame, at.price, tickSize) });
+  move(at: Pick<StripHover, "x" | "y" | "price">, frame: BookFrame, offer: WallAlertOffer): void {
+    this.over({ ...at, frame, alert: offer(frame, at.price) });
   }
 
-  /** A new frame while the pointer is over the strip: the tooltip follows the live book. */
-  frame(frame: BookFrame, tickSize: string): void {
-    this.refresh((hover) => ({ ...hover, frame, alertPrice: hover.alertPrice ?? wallAlertAt(frame, hover.price, tickSize) }));
+  /**
+   * A new frame while the pointer is over the strip: the tooltip follows the live book. The button stays when the Wall
+   * flickers, so that it does not vanish from under the pointer, and goes when the price has come to it.
+   */
+  frame(frame: BookFrame, offer: WallAlertOffer): void {
+    this.refresh((hover) => {
+      const kept = hover.alert && isAhead(hover.alert, frame.mid) ? hover.alert : null;
+      return { ...hover, frame, alert: kept ?? offer(frame, hover.price) };
+    });
   }
 }
 

@@ -5,8 +5,8 @@ const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.str
 
 interface Patch { id: string; fired?: { after: number; side: string; price: number }; price?: number }
 
-/** An in-memory stand-in for `/api/alerts`, and a `/api/stream` whose snapshot carries the alerts. */
-export async function mockAlerts(page: Page, alerts: PriceAlert[] = [], firings: unknown[] = []) {
+/** An in-memory stand-in for `/api/alerts`, and a `/api/stream` whose snapshot carries the alerts. `createDelayMs`: a slow answer to a new alert. */
+export async function mockAlerts(page: Page, alerts: PriceAlert[] = [], firings: unknown[] = [], createDelayMs = 0) {
   const patches: Patch[] = [];
   let n = 0;
   await page.route("**/api/alerts*", async (route) => {
@@ -18,6 +18,7 @@ export async function mockAlerts(page: Page, alerts: PriceAlert[] = [], firings:
     }
     const body = request.postDataJSON();
     if (request.method() === "POST") {
+      await new Promise((resolve) => setTimeout(resolve, createDelayMs));
       const alert: PriceAlert = { ...body, id: `a${++n}`, createdTs: Date.now(), active: true };
       alerts.push(alert);
       return route.fulfill({ status: 201, json: { alert } });
