@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { BookFrame } from "@/lib/book/order-book";
 import { defaultSettings } from "@/lib/settings/schema";
 import type { Settings } from "@/lib/types";
 import { HintHub } from "./hub";
@@ -9,6 +10,17 @@ import { makeHint } from "./rules";
 const hub = new HintHub();
 const signals = { subscribe: () => () => {}, getImpulses: () => [], getBreakouts: () => [] };
 vi.mock("@/lib/stream/use-server-stream", () => ({ useServerStream: () => ({ hints: hub, signals }) }));
+const socket = { listeners: new Set<(message: unknown) => void>(), streams: [] as string[], status: (() => {}) as (route: string, status: string) => void };
+vi.mock("@/lib/ws/browser-manager", () => ({
+  browserWsManager: () => ({
+    subscribe: (_route: string, streams: string[], listener: (message: unknown) => void) => {
+      socket.listeners.add(listener);
+      socket.streams.push(...streams);
+      return () => socket.listeners.delete(listener);
+    },
+    onStatus: (fn: typeof socket.status) => { socket.status = fn; return () => {}; },
+  }),
+}));
 const { useHints } = await import("./use-hints");
 
 beforeEach(() => {
@@ -23,8 +35,8 @@ let n = 0;
 const push = () => act(() => hub.push([makeHint({ ruleId: "H01", ts: Date.now(), symbol: "BTCUSDT", tf: "15m", eventId: `e${++n}`, payload: { side: "long", level: 1, dist: 0.1 } })]));
 function setup(over: Partial<Settings> = {}) {
   const play = vi.fn();
-  const data = { at: Date.now() };
-  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs: 0, lastDataAt: () => data.at }), {
+  const data = { at: Date.now(), filled: 0 };
+  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs: 0, lastDataAt: () => data.at, filledBetween: () => data.filled }), {
     initialProps: { ...defaultSettings(), ...over },
   });
   return { ...hook, play, data };
@@ -78,5 +90,46 @@ test("a critical Hint of a server rule leaves when the server says its condition
   act(() => hub.push([makeHint({ ruleId: "H05", ts: 3000, symbol: "BTCUSDT", tf: "5m", eventId: "i1", payload: { side: "long", pct: 6 } })]));
   act(() => hub.disconnected());
   expect(result.current.toasts.map((h) => h.ruleId)).toEqual(["H05"]);
+  unmount();
+});
+
+/** A live frame of BTCUSDT's book with nothing in it. */
+const frameOf = (over: Partial<BookFrame> = {}): BookFrame => ({
+  symbol: "BTCUSDT", status: "live", source: "sum", exchanges: [], step: 1, bins: [], maxUsdt: 0, coverage: [], rpi: false, ts: 0, mid: 1000,
+  walls: [], pulled: [], vanished: [], imbalance: [{ pct: 0.5, value: 0, partial: false }], ...over,
+});
+
+test("the book rules read the strip's frames; a Wall that trades hit is not pulled", () => {
+  const { result, data, unmount } = setup();
+  const vanished = [{ side: "bid" as const, from: 995, to: 996, price: 995.5, usdt: 500_000, leftUsdt: 0, wholeAt: 1000, goneAt: 1200 }];
+  const second = (frame: BookFrame | null) => act(() => { data.at = Date.now(); result.current.bookFrame(frame); vi.advanceTimersByTime(1000); });
+  data.filled = 100;
+  second(frameOf({ vanished }));
+  expect(result.current.history).toEqual([]);
+  data.filled = 0;
+  second(frameOf({ vanished, status: "resyncing" }));
+  second(frameOf({ vanished, symbol: "ETHUSDT" }));
+  second(null);
+  expect(result.current.history).toEqual([]);
+  second(frameOf({ vanished }));
+  expect(result.current.history.map((h) => h.ruleId)).toEqual(["H07"]);
+  unmount();
+});
+
+test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while the rule is on", () => {
+  socket.streams.length = 0;
+  const { result, rerender, data, unmount } = setup();
+  expect(socket.streams).toEqual(["btcusdt@bookTicker"]);
+  const quote = (ask: number, seconds: number) => act(() => {
+    for (const listener of socket.listeners) listener({ e: "bookTicker", s: "BTCUSDT", b: "1000", a: String(ask) });
+    for (let i = 0; i < seconds; i++) { data.at = Date.now(); vi.advanceTimersByTime(1000); }
+  });
+  quote(1000.1, 310);
+  quote(1001, 1);
+  expect(result.current.history).toEqual([]); // that second still began with the narrow quote
+  quote(1001, 1);
+  expect(result.current.history.map((h) => h.ruleId)).toEqual(["H19"]);
+  rerender({ ...defaultSettings(), hints: { H19: { enabled: false, sound: false, minSeverity: "info" } } });
+  expect(socket.listeners.size).toBe(0);
   unmount();
 });

@@ -1,5 +1,8 @@
 import { DEFAULTS } from "@/config/defaults";
+import type { VanishedWall } from "@/lib/book/pull-watch";
+import type { Wall } from "@/lib/book/walls";
 import type { Hint, Settings, Severity, Side, TF } from "@/lib/types";
+import type { SpreadReading } from "./spread-watch";
 import { hintText } from "./texts";
 
 const CFG = DEFAULTS.hints;
@@ -43,11 +46,15 @@ export const HINT_CATALOG = {
   H04: { severity: "warning", scope: "server", title: "Ложный пробой", sound: true },
   H05: { severity: "critical", scope: "server", title: "Импульс за 5 мин", sound: false },
   // info rules are silent by default: PRD §13.1 has sounds for warning and critical
+  H06: { severity: "info", scope: "client", title: "Цена у плотности", sound: false },
+  H07: { severity: "warning", scope: "client", title: "Плотность снята", sound: true },
   H09: { severity: "info", scope: "server", title: "OI растёт вместе с ценой", sound: false },
   H10: { severity: "warning", scope: "server", title: "Рост на закрытии шортов", sound: true },
   H11: { severity: "critical", scope: "server", title: "Каскад ликвидаций", sound: true },
+  H13: { severity: "info", scope: "client", title: "Перевес в стакане", sound: false },
   H14: { severity: "info", scope: "server", title: "Толпа в одной стороне", sound: false },
   H16: { severity: "critical", scope: "client", title: "Данные устарели", sound: true },
+  H19: { severity: "warning", scope: "client", title: "Спред расширен", sound: true },
   H20: { severity: "warning", scope: "server", title: "BTC двигается", sound: true },
 } as const satisfies Record<string, HintSpec>;
 
@@ -72,13 +79,38 @@ export const above = (value: number, threshold: number, active: boolean): boolea
 export const atLeast = (value: number, threshold: number, active: boolean): boolean =>
   value >= (active ? threshold * (1 - CFG.hysteresisFrac) : threshold);
 
+/** `value ≤ threshold`, let go only `hysteresisFrac` above it. */
+const atMost = (value: number, threshold: number, active: boolean): boolean =>
+  value <= (active ? threshold * (1 + CFG.hysteresisFrac) : threshold);
+
+const round = (value: number, digits: number) => Number(value.toFixed(digits));
+/** Prices are bin middles, so float noise would show: 12 significant digits are more than any tick needs. */
+const roundPrice = (value: number) => Number(value.toPrecision(12));
+
+type CooldownRuleId = keyof typeof CFG.cooldownMin;
+type RuleId<S extends HintSpec["scope"]> = { [K in CooldownRuleId]: (typeof HINT_CATALOG)[K]["scope"] extends S ? K : never }[CooldownRuleId];
+
 /** What the client rules read about the chart in front of the trader; later rules add their inputs. */
 export interface ClientHintContext {
   /** Since the exchange last sent the page market data, ms. */
   dataAgeMs: number;
   /** Since the shown order book lost its sync, ms; null while it is in sync, still loading or hidden. */
   bookLostMs: number | null;
+  /** Confirmed Walls of the shown book; none while it is not live or not shown. */
+  walls: readonly Pick<Wall, "side" | "from" | "to" | "price" | "usdt" | "distPct">[];
+  /** Walls just gone from it that no trade hit. */
+  pulledWalls: readonly Pick<VanishedWall, "side" | "price" | "usdt" | "leftUsdt">[];
+  /** Imbalance (−1…+1) of the band of H13, and for how long it has been past the threshold on this side, ms. */
+  imbalance: { value: number; heldMs: number } | null;
+  /** Spread of the last second and its median over the hour. */
+  spread: SpreadReading | null;
 }
+
+const clientRule = (
+  id: RuleId<"client">, evaluate: HintRule<ClientHintContext>["evaluate"], variant?: (payload: HintPayload) => string,
+): HintRule<ClientHintContext> => ({
+  id, severity: HINT_CATALOG[id].severity, cooldownSec: CFG.cooldownMin[id] * 60, scope: "client", ...(variant && { variant }), evaluate,
+});
 
 /** Client rules (PRD §11.2): evaluated in the browser for the chart's symbol and timeframe. */
 export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
@@ -95,6 +127,29 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
       return null;
     },
   },
+  clientRule("H06", ({ walls, held }) => {
+    // the Wall already spoken of has the wider way out; any other has to come within the threshold itself
+    const spokenOf = (w: (typeof walls)[number]) => held !== null && held.wall === w.side && Number(held.price) >= w.from && Number(held.price) < w.to;
+    const near = walls.filter((w) => atMost(w.distPct, CFG.wall.nearPct, spokenOf(w)));
+    const wall = near.find(spokenOf) ?? near.reduce<(typeof walls)[number] | null>((a, b) => (a && a.distPct <= b.distPct ? a : b), null);
+    // `wall`, not `side`: a Wall can stop the price or be eaten, so the marker is no arrow
+    return wall && { wall: wall.side, price: roundPrice(wall.price), usdt: Math.round(wall.usdt), dist: round(wall.distPct, 3) };
+  }, (p) => String(p.wall)),
+  clientRule("H07", ({ pulledWalls }) => {
+    const wall = pulledWalls.reduce<(typeof pulledWalls)[number] | null>((a, b) => (a && a.usdt >= b.usdt ? a : b), null);
+    return wall && { wall: wall.side, price: roundPrice(wall.price), usdt: Math.round(wall.usdt), left: Math.round(wall.leftUsdt) };
+  }),
+  clientRule("H13", ({ imbalance, held }) => {
+    if (imbalance === null) return null;
+    const { value, heldMs } = imbalance;
+    const side: Side = value > 0 ? "long" : "short";
+    const active = held?.side === side;
+    if (!atLeast(Math.abs(value), CFG.imbalance.min, active) || (!active && heldMs <= CFG.imbalance.holdSec * 1000)) return null;
+    return { side, pct: Math.round(Math.abs(value) * 100) };
+  }, (p) => String(p.side)),
+  clientRule("H19", ({ spread, active }) =>
+    spread !== null && spread.medianBps > 0 && above(spread.bps, CFG.spread.mult * spread.medianBps, active)
+      ? { bps: round(spread.bps, 3), median: round(spread.medianBps, 3) } : null),
 ];
 
 /** What the server rules read about one symbol; null = unknown, and a rule without its input stays silent. */
@@ -113,11 +168,8 @@ export interface ServerHintContext {
   beta: number | null;
 }
 
-const round = (value: number, digits: number) => Number(value.toFixed(digits));
-
-type ServerRuleId = keyof typeof CFG.cooldownMin;
 const serverRule = (
-  id: ServerRuleId, tf: TF | undefined, evaluate: HintRule<ServerHintContext>["evaluate"], variant?: (payload: HintPayload) => string,
+  id: RuleId<"server">, tf: TF | undefined, evaluate: HintRule<ServerHintContext>["evaluate"], variant?: (payload: HintPayload) => string,
 ): HintRule<ServerHintContext> => ({
   id, severity: HINT_CATALOG[id].severity, cooldownSec: CFG.cooldownMin[id] * 60, scope: "server", ...(tf && { tf }), ...(variant && { variant }), evaluate,
 });

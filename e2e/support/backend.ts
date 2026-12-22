@@ -1,6 +1,7 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
 import { CONTEXT_KLINES_LIMIT } from "../../lib/context/context-strip";
+import { mockPublicSocket } from "./public-socket";
 import { forceRealWebSocket } from "./real-websocket";
 import { mockSettings } from "./settings";
 
@@ -80,6 +81,7 @@ export interface Backend {
 /** Replaces `/api/*` and the Binance /market socket with synthetic data, so the test never needs the network. */
 export async function mockBackend(page: Page, opts: BackendOptions = {}): Promise<Backend> {
   await forceRealWebSocket(page);
+  await mockPublicSocket(page);
   const backend: Backend = {
     klinesRequests: [], contextKlines: [], settingsPuts: [], oiRequests: [], oiLiveAt: [], sockets: () => connections, messages: [], push: () => {},
   };

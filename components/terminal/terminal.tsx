@@ -267,7 +267,10 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const lastMarketDataAt = useCallback(
     () => Math.max(lastDataAt.current, browserWsManager().health().find((r) => r.route === "market")?.lastMessageAt ?? 0), [],
   );
-  const hints = useHints({ symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt: lastMarketDataAt });
+  const hints = useHints({
+    symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt: lastMarketDataAt,
+    filledBetween: (side, from, to, sinceMs, untilMs) => tape.tape.filledBetween(side, from, to, sinceMs, untilMs),
+  });
   const { candleClosed, toggleHidden: toggleHintsHidden } = hints;
   const onLastCandle = useCallback((candle: Candle) => {
     setLastCandle(candle);
@@ -341,7 +344,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
             htfLevels={settings.htfLevels} tape={tape}
-            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus}
+            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={hints.bookFrame}
           />
           <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
           <StaleFrame stale={stale} />

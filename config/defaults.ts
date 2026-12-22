@@ -542,7 +542,14 @@ export const DEFAULTS = {
     crowd: { fundingLongPct: 0.05, fundingShortPct: 0.03, longShortRatio: 2.5 },
     // H20: the benchmark's 5m change in %, for symbols with β above minBeta
     btcMove: { pct: 1, minBeta: 1 },
-    cooldownMin: { H09: 15, H10: 15, H11: 3, H14: 60, H20: 5 },
+    // H06: a Wall this close to the price, %. H07: at least this part of a Wall gone within so many seconds, and no trade
+    // at its level since tradeSlackMs before it was last whole (the two exchanges' clocks and books are not in step)
+    wall: { nearPct: 0.3, pulledFrac: 0.7, pulledSec: 3, tradeSlackMs: 500 },
+    // H13: |imbalance| of the ±bandPct band (one of `book.imbalance.bandsPct`) for longer than holdSec
+    imbalance: { bandPct: 0.5, min: 0.4, holdSec: 10 },
+    // H19: spread above mult × its median over medianMin minutes, one sample a second; silent until minSamples of them
+    spread: { mult: 3, medianMin: 60, minSamples: 300 },
+    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H19: 5, H20: 5 },
     // The bell keeps this many hints of the session
     historyMax: 200,
     // Hints of symbols that are not on the chart, kept per symbol for when the trader opens it

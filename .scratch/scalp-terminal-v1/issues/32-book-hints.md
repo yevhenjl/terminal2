@@ -6,6 +6,6 @@ PRD: §11.3 (H06, H07, H13, H19), §2 (bookTicker note). Original task: T18 (par
 
 **Blocked by:** 30 Tracer: hints engine and signal-derived Hints; 22 Walls and imbalance
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each rule fires on a book fixture and respects its cooldown
+- [x] Each rule fires on a book fixture and respects its cooldown

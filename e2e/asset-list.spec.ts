@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import rest from "../fixtures/binance/klines-BTCUSDT-5m.json";
 import { parseKlineRows } from "../lib/exchange/binance/klines";
+import { mockPublicSocket } from "./support/public-socket";
 import { forceRealWebSocket } from "./support/real-websocket";
 import { mockSettings } from "./support/settings";
 
@@ -25,6 +26,7 @@ const rowOf = (s: (typeof SYMBOLS)[number], n: number) => ({
 // (`retry:`), and the BTC price grows with every connection: that is the «live update».
 async function mockBackend(page: Page, opts: { symbols?: unknown; streamFails?: boolean; streamRows?: unknown[] } = {}) {
   await forceRealWebSocket(page);
+  await mockPublicSocket(page);
   const candles = parseKlineRows(rest.rows, rest.fetchedAt);
   const klineSymbols: string[] = [];
   await mockSettings(page);

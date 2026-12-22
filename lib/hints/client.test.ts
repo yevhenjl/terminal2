@@ -10,7 +10,7 @@ afterEach(() => vi.useRealTimers());
 
 function setup() {
   const s = { chart: { symbol: "BTCUSDT", tf: "5m" as TF }, dataAt: Date.now(), on: true, raised: [] as Hint[], ended: [] as Hint[] };
-  const context = vi.fn(() => ({ dataAgeMs: Date.now() - s.dataAt, bookLostMs: null }));
+  const context = vi.fn(() => ({ dataAgeMs: Date.now() - s.dataAt, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null }));
   const runner = new ClientHintRunner({
     chart: () => s.chart, context, now: () => Date.now() + 500, enabled: () => s.on,
     onRaised: (h) => s.raised.push(...h), onEnded: (h) => s.ended.push(...h),

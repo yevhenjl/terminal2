@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 import { HintEngine } from "./engine";
-import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SERVER_RULES, type HintRule, type ServerHintContext } from "./rules";
+import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SERVER_RULES, type ClientHintContext, type HintRule, type ServerHintContext } from "./rules";
 import { hintText } from "./texts";
 
+/** A chart with fresh data and nothing in its book. */
+const CALM: ClientHintContext = { dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null };
 const AT = { symbol: "BTCUSDT", tf: "5m" as const };
 /** A rule on one number, over 10, with a cooldown. */
 const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
@@ -11,8 +13,8 @@ const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
 
 test("every text fits 80 characters, with small and large numbers; a tiny price keeps its digits", () => {
   const payloads = [
-    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long" },
-    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short" },
+    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long", wall: "bid", price: 0.00000123, side: "long", bps: 0.05 },
+    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short", wall: "ask", price: 123456.785, side: "short", bps: 123.456 },
   ];
   for (const id of HINT_RULE_IDS) for (const p of payloads) expect(hintText(id, p).length).toBeLessThanOrEqual(80);
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
@@ -22,7 +24,7 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
 
 test("rule defaults: on, every severity; H03 and H05 are silent (their Signal sounds), info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H09", "H14"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H09", "H13", "H14"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");
@@ -82,7 +84,7 @@ test("a rule that is switched off ends its Hint; `release` ends them all and kee
 
 test("H16: data older than 5 s, or a book out of sync for more than 2 s; a book that is loading or hidden is fine", () => {
   const h16 = CLIENT_RULES.find((r) => r.id === "H16")!;
-  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ dataAgeMs, bookLostMs, active, held: active ? {} : null });
+  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ ...CALM, dataAgeMs, bookLostMs, active, held: active ? {} : null });
   expect(at(5000, null)).toBeNull();
   expect(at(5001, null)).toEqual({ reason: "ws", ageSec: 5 });
   expect(at(4500, null, true)).toEqual({ reason: "ws", ageSec: 4 });
@@ -185,6 +187,72 @@ test("H20: BTC ±1% in 5 minutes for a symbol with β above 1 (BTC itself has 1)
   expect(step({ btcChg5mPct: -0.84, beta: 1.5 }, 5).ended).toBe(1);
   expect(step({ btcChg5mPct: 1.24, beta: 1.5 }, 302)).toEqual(NOTHING);
   expect(step({ btcChg5mPct: 1.24, beta: 1.5 }, 303).hint!.text).toBe("BTC двигается +1.2%, монета усилит движение");
+});
+
+/** One client rule on its own, like `serverRule`. */
+function clientRule(id: string) {
+  const engine = new HintEngine(CLIENT_RULES.filter((r) => r.id === id));
+  return (ctx: Partial<ClientHintContext>, sec: number) => {
+    const { raised, ended } = engine.step(AT, { ...CALM, ...ctx }, sec * 1000);
+    return { hint: raised[0], raised: raised.length, ended: ended.length };
+  };
+}
+const wall = (side: "bid" | "ask", from: number, distPct: number) => ({ side, from, to: from + 1, price: from + 0.5, usdt: 850_000, distPct });
+
+test("H06: a Wall 0.3% away or nearer, the nearest one; lets go 15% past it; repeats after 5 minutes", () => {
+  const step = clientRule("H06");
+  expect(step({ walls: [wall("bid", 996, 0.301)] }, 0)).toEqual(NOTHING);
+  const { hint } = step({ walls: [wall("bid", 996, 0.3), wall("ask", 1001, 0.1)] }, 1);
+  expect(hint).toMatchObject({ severity: "info", tf: "5m", text: "Цена у плотности на продажу: 850K на 1001.5" });
+  expect(hint!.payload).toEqual({ wall: "ask", price: 1001.5, usdt: 850_000, dist: 0.1 }); // no `side`: the marker is no arrow
+  expect(step({ walls: [wall("ask", 1001, 0.345)] }, 2)).toEqual(NOTHING); // holds
+  expect(step({ walls: [wall("ask", 1001, 0.346)] }, 3).ended).toBe(1);
+  expect(step({ walls: [wall("ask", 1001, 0.1)] }, 300)).toEqual(NOTHING);
+  expect(step({ walls: [wall("ask", 1001, 0.1)] }, 301).raised).toBe(1);
+});
+
+test("H06: the wider way out belongs to the Wall the Hint is about, not to another one", () => {
+  const step = clientRule("H06");
+  expect(step({ walls: [wall("bid", 996, 0.2)] }, 0).raised).toBe(1);
+  expect(step({ walls: [wall("bid", 995, 0.32)] }, 1).ended).toBe(1);
+});
+
+test("H07: the largest pulled Wall; repeats after 3 minutes", () => {
+  const step = clientRule("H07");
+  const pulled = (price: number, usdt: number) => ({ side: "bid" as const, price, usdt, leftUsdt: 10_000 });
+  expect(step({ pulledWalls: [pulled(99.5, 300_000), pulled(98.5, 1_200_000)] }, 0).hint).toMatchObject({
+    severity: "warning", text: "Плотность 1.2M на 98.5 снята, возможен спуфинг", payload: { wall: "bid", usdt: 1_200_000, left: 10_000 },
+  });
+  expect(step({}, 6).ended).toBe(1);
+  expect(step({ pulledWalls: [pulled(97.5, 300_000)] }, 179)).toEqual(NOTHING);
+  expect(step({ pulledWalls: [pulled(97.5, 300_000)] }, 180).raised).toBe(1);
+});
+
+test("H13: |I| from 0.4 for more than 10 s; lets go under 0.34; the other side is another case; repeats after 2 minutes", () => {
+  const step = clientRule("H13");
+  const at = (value: number, heldSec: number, sec: number) => step({ imbalance: { value, heldMs: heldSec * 1000 } }, sec);
+  expect(at(0.4, 10, 0)).toEqual(NOTHING);
+  expect(at(0.39, 60, 1)).toEqual(NOTHING);
+  expect(at(-0.4, 10.1, 2).hint).toMatchObject({ severity: "info", text: "Перевес продавцов в стакане 40%", payload: { side: "short", pct: 40 } });
+  expect(at(-0.35, 0, 3)).toEqual(NOTHING); // holds
+  expect(at(0.9, 1, 4).ended).toBe(1);
+  expect(at(0.9, 11, 14)).toEqual(NOTHING); // the cooldown is the rule's, not the side's
+  expect(at(0.9, 119, 122).hint!.text).toBe("Перевес покупателей в стакане 90%");
+  expect(at(0.33, 0, 123).ended).toBe(1);
+});
+
+test("H19: a spread over 3 medians of its hour; lets go 15% below; repeats after 5 minutes", () => {
+  const step = clientRule("H19");
+  const at = (bps: number, sec: number, medianBps = 1) => step({ spread: { bps, medianBps } }, sec);
+  expect(at(3, 0)).toEqual(NOTHING);
+  expect(at(1, 1, 0)).toEqual(NOTHING);
+  expect(at(3.01, 2).hint).toMatchObject({
+    severity: "warning", text: "Спред расширен до 3.01 б.п., вход дороже", payload: { bps: 3.01, median: 1 },
+  });
+  expect(at(2.56, 3)).toEqual(NOTHING);
+  expect(at(2.55, 4).ended).toBe(1);
+  expect(at(9, 301)).toEqual(NOTHING);
+  expect(at(9, 302).raised).toBe(1);
 });
 
 test("a rule's own timeframe wins over the evaluation's; restored Hints keep their cooldown", () => {
