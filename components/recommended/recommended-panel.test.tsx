@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { RatingEvent, ScalpRatingRow } from "@/lib/rating/events";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { RecommendedButton } from "./recommended-button";
 import { RecommendedPanel } from "./recommended-panel";
@@ -236,4 +237,26 @@ test("the breakdown opens from the keyboard too, and a feed with no data at all 
   expect(sr.getAttribute("aria-describedby")).toBe("sr-breakdown");
   fireEvent.blur(sr);
   expect(screen.queryByTestId("sr-breakdown")).toBeNull();
+});
+
+test("the Impulse tab shows the state of the Reversal Setup and its E; the reasons are in the tooltip", () => {
+  const reversal = (symbol: string, over: Partial<ReversalRow>): ReversalRow => ({
+    id: symbol, ts: 1, symbol, state: "exhaustion", e: 78.6, components: {}, reasons: ["у PDH"], calibrated: false, side: "short",
+    a: { t: 0, price: 99 }, b: { t: 1, price: 106 }, level: null, oneMinute: "ok", noData: [], since: 1, ...over,
+  });
+  const symbols = ["AUSDT", "BUSDT", "CUSDT", "DUSDT", "EUSDT"];
+  render(
+    <RecommendedPanel
+      impulses={symbols.map((s, i) => row(s, { since: 1000 - i }))}
+      reversals={[
+        reversal("AUSDT", { state: "trendAlive", e: 21.4 }), reversal("BUSDT", { oneMinute: "none" }), reversal("CUSDT", { state: "trigger" }),
+        reversal("DUSDT", { state: "cancelled" }),
+      ]}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}}
+    />,
+  );
+  const cells = screen.getAllByTestId("impulse-reversal");
+  expect(cells.map((c) => c.textContent)).toEqual(["Тренд жив 21", "Истощение 79", "Триггер 79", "Отмена", "—"]);
+  expect(cells[1].title).toBe("Истощение: ждите слом структуры, потом шорт; нет 1m данных. Оценка истощения E 79 из 100: у PDH");
+  expect(cells[2].title).not.toContain("нет 1m данных");
 });

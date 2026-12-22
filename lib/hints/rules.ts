@@ -58,7 +58,7 @@ export interface HintSpec {
   sound: boolean;
 }
 
-/** The rules that exist so far; later tickets add theirs. H01–H05 and H27 are derived from Market Events (`derived.ts`). */
+/** The rules that exist so far; later tickets add theirs. H01–H05, H23–H25 and H27 are derived from Market Events (`derived.ts`). */
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
@@ -85,6 +85,10 @@ export const HINT_CATALOG = {
   H20: { severity: "warning", scope: "server", title: "BTC двигается", sound: true },
   H21: { severity: "info", scope: "client", title: "Цена у зоны старшего ТФ", sound: false },
   H22: { severity: "warning", scope: "client", title: "Снятие ликвидности", sound: true },
+  H23: { severity: "warning", scope: "server", title: "Истощение движения", sound: true },
+  // raised as info until the backtest has shown an expectation above 0 (PRD §11.3); it sounds all the same, H23 told to wait for it
+  H24: { severity: "critical", scope: "server", title: "Триггер разворота", sound: true },
+  H25: { severity: "warning", scope: "server", title: "План разворота отменён", sound: true },
   H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
   // the alert itself has a sound
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },

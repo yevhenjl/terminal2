@@ -1,4 +1,5 @@
 import { DEFAULTS } from "@/config/defaults";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Hint, Settings } from "@/lib/types";
 import { derivedHolds } from "./derived";
@@ -110,8 +111,8 @@ export class HintCenter {
   }
 
   /** The Signal rows changed: critical cards whose Signal is over go. */
-  syncSignals(impulses: readonly ImpulseRow[], breakouts: readonly BreakoutRow[]): void {
-    this.close((hint) => hint.severity === "critical" && hint.eventId !== undefined && !derivedHolds(hint, impulses, breakouts));
+  syncSignals(impulses: readonly ImpulseRow[], breakouts: readonly BreakoutRow[], reversals: readonly ReversalRow[] = []): void {
+    this.close((hint) => hint.severity === "critical" && hint.eventId !== undefined && !derivedHolds(hint, impulses, breakouts, reversals));
   }
 
   dispose(): void {

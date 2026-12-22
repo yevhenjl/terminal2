@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
@@ -300,5 +301,41 @@ test("rating hooks: the closed 5m candles of a warm Universe symbol, and backgro
   expect(loads.map((l) => l.tf).slice(0, 2)).toEqual(["15m", "5m"]); // the warm-up went first
   expect(screener.closed5m("SOLUSDT")).toHaveLength(300);
   expect(screener.closed5m("XRPUSDT")).toBeNull();
+  screener.stop();
+});
+
+test("a Focus symbol outside the Universe gets candles and daily levels, but no Breakout; both stay a while after it leaves", async () => {
+  const server = new FakeWsServer();
+  const screener = makeScreener(server, new Set(["THINUSDT"]));
+  screener.start();
+  const listed = [info("BIGUSDT"), info("THINUSDT")];
+  const turnover = (s: string) => (s === "THINUSDT" ? 1_000_000 : 30_000_000);
+  const step = (now: number, force = false) => {
+    screener.refreshUniverse(listed, turnover, now, force);
+    return screener.tick(now, () => 101);
+  };
+  step(NOW, true);
+  expect(screener.candles5m("THINUSDT")).toBeNull();
+  // not at the next refresh of the Universe in a minute: at once
+  screener.follow(new Set(["THINUSDT"]));
+  step(NOW + 1000);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(step(NOW + 3000)).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(server.live.flatMap((c) => [...c.subscriptions])).toContain("thinusdt@kline_5m");
+  expect(screener.candles5m("THINUSDT")!.closed).toHaveLength(300);
+  expect(screener.candles5m("THINUSDT")!.forming!.t).toBe(NOW);
+  expect(screener.htfLevels("THINUSDT")).toMatchObject({ ph: 100.5, pl: 99.5 });
+  // the Universe, its warm-up and the rating's candles are as before
+  expect([...screener.members()]).toEqual(["BIGUSDT"]);
+  expect(screener.warmup()).toEqual({ ready: 1, total: 1 });
+  expect(screener.closed5m("THINUSDT")).toBeNull();
+  expect(step(NOW + 4000)).toEqual([]);
+
+  screener.follow(new Set());
+  step(NOW + 65_000, true);
+  expect(screener.candles5m("THINUSDT")).not.toBeNull();
+  step(NOW + 65_000 + DEFAULTS.screener.universe.keepDroppedMin * 60_000, true);
+  expect(screener.candles5m("THINUSDT")).toBeNull();
   screener.stop();
 });

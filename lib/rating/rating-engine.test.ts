@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
-import type { Candle } from "@/lib/types";
+import type { Candle, Side } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { pickSignals, RatingEngine, type BackgroundJob, type RatingContext } from "./rating-engine";
 
@@ -16,7 +16,7 @@ function candles(slopePct: number, qv = 1_000_000): Candle[] {
   });
 }
 
-function setup(over: { weights?: typeof DEFAULTS.rating.weights } = {}) {
+function setup(over: { weights?: typeof DEFAULTS.rating.weights; reversalSide?: (symbol: string) => Side | null } = {}) {
   const listeners = new Map<string, (m: unknown) => void>();
   const jobs: BackgroundJob[] = [];
   const engine = new RatingEngine({
@@ -27,6 +27,7 @@ function setup(over: { weights?: typeof DEFAULTS.rating.weights } = {}) {
     oiChangePct: () => 2,
     weights: () => over.weights ?? DEFAULTS.rating.weights,
     directionMode: () => "auto",
+    ...(over.reversalSide && { reversalSide: over.reversalSide }),
     log: quietLog,
   });
   engine.start();
@@ -58,6 +59,22 @@ function ctx(over: Partial<RatingContext> = {}): RatingContext {
 }
 
 describe("RatingEngine", () => {
+  test("a Reversal Setup in «Триггер» gives the side, and the overheat penalty goes; an active Signal comes before it", () => {
+    // the last close is 3% higher: more than 3·ATR₅ from the EMA20
+    const stretched = series.ETHUSDT.map((c, i, all) => (i < all.length - 1 ? c : { ...c, c: c.c * 1.03, h: c.c * 1.03 }));
+    const over = { candles5m: (s: string) => (s === "ETHUSDT" ? stretched : (series[s] ?? null)) };
+    const eth = (reversalSide?: (symbol: string) => Side | null, more: Partial<RatingContext> = {}) =>
+      setup({ reversalSide }).engine.tick(ctx({ ...over, ...more }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    const plain = eth();
+    expect(plain).toMatchObject({ side: "long", dSource: "hourReturn" });
+    expect(plain.penalties.map((p) => p.code)).toContain("overheat");
+    const short = eth((s) => (s === "ETHUSDT" ? "short" : null));
+    expect(short).toMatchObject({ side: "short", dSource: "reversalSetup" });
+    expect(short.penalties.map((p) => p.code)).not.toContain("overheat");
+    const impulse = { id: "i", symbol: "ETHUSDT", side: "long", state: "active", m5Pct: 6, r5Pct: 5, since: T0 - 1000, tailSince: null, oiChg15mPct: null, rvol5m: null } as const;
+    expect(eth(() => "short", { impulses: [impulse] })).toMatchObject({ side: "long", dSource: "signal" });
+  });
+
   test("rates the Universe, drops what fails the filters, orders by SR and recalculates every 5 s", async () => {
     const { engine } = setup();
     const event = engine.tick(ctx())!;

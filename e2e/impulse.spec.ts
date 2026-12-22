@@ -24,14 +24,20 @@ async function setup(page: Page) {
     const n = connections++;
     const now = Date.now();
     const impulse = { id: "impulse5m-SOLUSDT-long-1", symbol: "SOLUSDT", side: "long", state: "active", m5Pct: 5.53, r5Pct: 5.1, since: now, tailSince: null, oiChg15mPct: 1.84 };
+    // the server's Reversal Setup of the pump (PRD §10.7): the page only shows it
+    const reversal = {
+      id: "reversal-SOLUSDT-short-1", ts: now, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: { vwap: 1 }, reasons: ["+3.1σ от VWAP"],
+      calibrated: false, side: "short", a: { t: now - 600_000, price: 95 }, b: { t: now, price: 100 }, level: 99, oneMinute: "ok", noData: [], since: now,
+    };
     let body = "retry: 300\n";
     if (n === 0) body += sse("snapshot", { ts: now, tickers, impulses: [] });
     else if (n === 1) {
       body += sse("snapshot", { ts: now, tickers, impulses: [] });
       body += sse("diff", { ts: now, impulses: [impulse], removed: [] });
+      body += sse("reversal", { ts: now, rows: [reversal], removed: [] });
       body += sse("signal", { ts: now, signal: { id: impulse.id, ts: now, symbol: "SOLUSDT", kind: "impulse5m", side: "long", movePct: 5.53 } });
       impulseSentAt.push(now);
-    } else body += sse("snapshot", { ts: now, tickers, impulses: [{ ...impulse, since: impulseSentAt[0] }] });
+    } else body += sse("snapshot", { ts: now, tickers, impulses: [{ ...impulse, since: impulseSentAt[0] }], reversals: [reversal] });
     return route.fulfill({ status: 200, contentType: "text/event-stream", body });
   });
   return { impulseSentAt };
@@ -63,6 +69,7 @@ test("an Impulse shows up ≤ 3 s after its event: ⚡ in the list, counter on t
   await expect(impulseRow).toContainText("▲ вверх");
   await expect(impulseRow).toContainText("+5.53%");
   await expect(impulseRow.getByTestId("impulse-oi")).toHaveText("+1.84%");
+  await expect(impulseRow.getByTestId("impulse-reversal")).toHaveText("Истощение 79");
   await impulseRow.click();
   await expect(page.getByTestId("symbol")).toHaveText("SOLUSDT");
   await expect(panel).toBeVisible();

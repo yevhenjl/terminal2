@@ -86,7 +86,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
-  const { impulses, breakouts, warmup, pulse } = useSignals();
+  const { impulses, breakouts, reversals, warmup, pulse } = useSignals();
   const rating = useRating();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
   // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
@@ -358,7 +358,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           )}
           {panel === "recommended" && (
             <RecommendedPanel
-              impulses={impulses} breakouts={breakouts} warmup={warmup} rating={rating} activeSymbol={symbol}
+              impulses={impulses} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} activeSymbol={symbol}
               onSelect={openSymbol} onOpenBreakout={openBreakout} onClose={closePanel}
             />
           )}
