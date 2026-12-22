@@ -58,6 +58,8 @@ import type { ChartReader } from "@/lib/hints/chart-reading";
 import { HintHoverStore } from "@/lib/hints/marker-hover";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
+import { usePlanLines, type ChartReversal } from "@/components/chart/use-plan-lines";
+import { PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import { useLevelAlert } from "@/components/chart/use-level-alert";
 import { AlertButton } from "@/components/alerts/alert-button";
 import { wallAlertAt } from "@/lib/alerts/levels";
@@ -111,6 +113,8 @@ export interface CandleChartProps {
   hints?: readonly Hint[];
   /** Price Alerts of the symbol (PRD §13.4, key `A`); no lines when absent. */
   alerts?: UseAlerts;
+  /** The Reversal Setup of the symbol and its Trade Plan (PRD §10.7, key `X`); nothing is drawn when absent. */
+  reversal?: ChartReversal;
   /** Scroll the chart to the candle of this moment (ms) of this symbol; a new object scrolls again. */
   scrollTo?: { symbol: string; t: number } | null;
   /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
@@ -168,7 +172,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts, reversal,
   hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -184,6 +188,7 @@ export function CandleChart({
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
   const alertLinesRef = useRef<AlertLinesPrimitive | null>(null);
+  const planRef = useRef<PlanPrimitive | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const liqFeedRef = useRef<LiquidationFeed | null>(null);
   const drawMarkersRef = useRef<() => void>(() => {});
@@ -330,6 +335,10 @@ export function CandleChart({
     const bubblesPrimitive = new TapeBubblesPrimitive();
     seriesRef.current.attachPrimitive(bubblesPrimitive);
     bubblesRef.current = bubblesPrimitive;
+    // the Trade Plan: its bands under the candles, its lines over the levels it was made from
+    const planPrimitive = new PlanPrimitive();
+    seriesRef.current.attachPrimitive(planPrimitive);
+    planRef.current = planPrimitive;
     // the trader's own lines over everything
     const alertLines = new AlertLinesPrimitive();
     seriesRef.current.attachPrimitive(alertLines);
@@ -340,6 +349,7 @@ export function CandleChart({
       markersRef.current = null;
       bubblesRef.current = null;
       alertLinesRef.current = null;
+      planRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
       bookRef.current = null;
@@ -1112,7 +1122,9 @@ export function CandleChart({
     const beside = strip + (htfOn ? DEFAULTS.levels.style.labelColumnPx : 0);
     fibRef.current?.setLabelInset(beside);
     heatmapRef.current?.setLabelInset(beside);
-  }, [bookShow, htfOn]);
+    // the plan's labels stand left of the trigger candle, often the last one: right where the Fib labels are
+    planRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
+  }, [bookShow, htfOn, fibShow]);
 
   // Higher-timeframe period levels (PRD §5 Layer 1): their own HTF kline stream and REST history while shown; a switch
   // only swaps the stream and redraws from the cache when this timeframe was seen before; «Выкл» clears every line
@@ -1266,14 +1278,15 @@ export function CandleChart({
     };
   }, [symbol, tf, cache]);
 
+  const onPlanLine = usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbol, tf, reversal, tickSizeOf });
   const alertOverlay = useAlertLines({
     containerRef, chartRef, seriesRef, linesRef: alertLinesRef, symbol, tf, alerts,
-    round: (price) => roundToTick(price, tickSizeOf(symbol)),
+    round: (price) => roundToTick(price, tickSizeOf(symbol)), covered: onPlanLine,
   });
   const levelButton = useLevelAlert({
     containerRef, chartRef, seriesRef, symbol, tf, alerts, reservedPx: bookShow ? DEFAULTS.book.strip.widthPx : 0,
     // as drawn; only the middle of a period can lie between two ticks
-    levels: () => [...(fibRef.current?.levels() ?? []), ...(htfRef.current?.levels() ?? [])]
+    levels: () => [...(planRef.current?.levels() ?? []), ...(fibRef.current?.levels() ?? []), ...(htfRef.current?.levels() ?? [])]
       .map((level) => ({ ...level, price: roundToTick(level.price, tickSizeOf(symbol)) })),
   });
 

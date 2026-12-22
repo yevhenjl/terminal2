@@ -147,6 +147,7 @@ test("a critical Hint holds while its Signal says the same", () => {
 const plan = {
   side: "short" as const, entry: 104.8, sl: 106.17, tp: [103.68, 102.95, 102.23] as [number, number, number], rrNet: [0.64, 1.12, 1.6] as [number, number, number],
   sizeQty: 6.6, sizeUsdt: 691, riskUsdt: 10, timeStopBars: 6, wideStop: true, anchorA: { t: 0, price: 99.9 }, anchorB: { t: 1, price: 106 },
+  entryT: 960_000, atr: 0.67, costs: { feeBps: 10, spreadBps: 2, slippageBps: 2 },
 };
 const reversal = (over: Partial<ReversalRow> = {}): ReversalRow => ({
   id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: {}, reasons: [], calibrated: false, side: "short",

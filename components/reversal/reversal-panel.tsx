@@ -1,0 +1,200 @@
+"use client";
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { DEFAULTS } from "@/config/defaults";
+import { tickerOf } from "@/lib/assets/search";
+import { formatUsdt } from "@/lib/book/bins";
+import { passWheel } from "@/lib/chart/pass-wheel";
+import { plainPrice } from "@/lib/chart/price-format";
+import { useNow } from "@/lib/chart/use-now";
+import { useBookWalls } from "@/lib/reversal/book-walls";
+import type { ReversalRow } from "@/lib/reversal/events";
+import { COMPONENT_LABEL, reversalTone, verdict } from "@/lib/reversal/labels";
+import { breakEven, costShare, paysOff } from "@/lib/reversal/plan";
+import { limitEntry, minLeverage, wallsBeyond, type PlanEdits } from "@/lib/reversal/plan-lines";
+import { useServerStream } from "@/lib/stream/use-server-stream";
+import type { ReversalComponents, ReversalPlan } from "@/lib/types";
+
+const CFG = DEFAULTS.reversal;
+/** EventSource reconnects by itself within a second or so: only a longer silence is worth a warning. */
+const OFFLINE_MS = 3000;
+
+const COMPONENTS = Object.keys(COMPONENT_LABEL) as (keyof ReversalComponents)[];
+
+const clock = (t: number) => new Date(t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hour12: false });
+const share = (bps: number) => `${Number((bps / 100).toFixed(3))}%`;
+const quantity = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("ru-RU") : plainPrice(Number(x.toPrecision(3))));
+const ratios = (plan: ReversalPlan) => plan.rrNet.map((r) => r.toFixed(2)).join(" / ");
+
+export interface ReversalPanelProps {
+  /** The Reversal Setup of the chart's symbol as the server sent it, or null. */
+  row: ReversalRow | null;
+  /** The plan and its card are shown (key `X`). */
+  show: boolean;
+  onToggle: () => void;
+  edits: PlanEdits;
+  /** Setting `depositUsdt`; 0 = not set. */
+  depositUsdt: number;
+  /** Exchange clock minus ours, ms. */
+  clockOffsetMs: number;
+}
+
+/**
+ * The verdict on a strong move (PRD §4 «Плашка разворота», §10.7), above the hint cards: the state and E as the server sent
+ * them (ADR-0002), and under it the card of the plan. Only the badge and the buttons take the pointer.
+ */
+export function ReversalPanel({ row, show, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
+  const offline = useOffline();
+  if (!row) return null;
+  const { title, what } = verdict(row, plainPrice);
+  return (
+    <>
+      <button
+        type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-badge" data-state={row.state}
+        title={`${row.reasons.join(", ")}${row.reasons.length > 0 ? ". " : ""}Клик или X — ${show ? "скрыть" : "показать"} план разворота`}
+        className="pointer-events-auto flex w-full items-baseline gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
+      >
+        <span className={`shrink-0 font-semibold ${reversalTone(row)}`}>{title}</span>
+        <span className="shrink-0 font-mono" data-testid="reversal-e">E {Math.round(row.e)}</span>
+        <span className="text-muted-foreground">{what}</span>
+        {!show && <kbd className="ml-auto shrink-0 text-muted-foreground">X</kbd>}
+      </button>
+      {offline && (
+        <p className="rounded-md border border-yellow-500 bg-background/85 px-2.5 py-1 text-xs text-yellow-500" data-testid="reversal-offline">
+          Нет связи с сервером: состояние могло измениться
+        </p>
+      )}
+      {show && (row.state === "exhaustion" || row.state === "trigger") && (
+        <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs} />
+      )}
+    </>
+  );
+}
+
+function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanelProps, "edits" | "depositUsdt" | "clockOffsetMs"> & { row: ReversalRow }) {
+  const levels = useSyncExternalStore(edits.subscribe, () => edits.get(row.id), () => null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `levels` is what `apply` reads from the store
+  const plan = useMemo(() => (row.state === "trigger" ? edits.apply(row) : null), [row, edits, levels]);
+  return (
+    <section
+      className="flex flex-col gap-1.5 rounded-md border border-border bg-background/85 px-2.5 py-2 text-[11px] leading-4 shadow"
+      aria-label="План разворота" data-testid="reversal-card"
+    >
+      {plan && (
+        <PlanNumbers
+          plan={plan} symbol={row.symbol} level={row.level} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
+          onReset={levels ? () => edits.set(row.id, null) : null}
+        />
+      )}
+      <Exhaustion row={row} />
+      <Walls row={row} />
+      <p className="text-muted-foreground" data-testid="reversal-history">В похожих случаях: нет данных{!row.calibrated && ", не откалиброван бэктестом"}</p>
+    </section>
+  );
+}
+
+function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset }: {
+  plan: ReversalPlan; symbol: string; level: number | null; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
+}) {
+  const now = useNow() + clockOffsetMs;
+  const limit = limitEntry(plan, level);
+  const leverage = minLeverage(plan, depositUsdt);
+  const { feeBps, spreadBps, slippageBps } = plan.costs;
+  const [half, second, rest] = CFG.exitSplit;
+  const digits = Math.max(...[plan.entry, plan.sl, ...plan.tp].map((p) => (plainPrice(p).split(".")[1] ?? "").length));
+  return (
+    <>
+      {(plan.wideStop || !paysOff(plan)) && (
+        <p className="font-semibold text-yellow-400" data-testid="plan-warning">
+          {[plan.wideStop && "стоп слишком широкий", !paysOff(plan) && "не окупает издержки"].filter(Boolean).join(" · ")}
+        </p>
+      )}
+      <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 tabular-nums">
+        <Line name="Вход" testId="plan-entry">{plainPrice(plan.entry)} · SL {plainPrice(plan.sl)}</Line>
+        <Line name="R:R" testId="plan-rr">{ratios(plan)}</Line>
+        <Line name="Размер" testId="plan-size">
+          {quantity(plan.sizeQty)} {tickerOf(symbol)} · {Math.round(plan.sizeUsdt).toLocaleString("ru-RU")} USDT · риск {plan.riskUsdt} USDT
+        </Line>
+        <Line name="Плечо" testId="plan-leverage">{leverage === null ? "задайте депозит в настройках" : `от ×${leverage}`}</Line>
+        <Line name="Издержки" testId="plan-costs">
+          {share(costShare(plan.costs) * 10_000)}: комиссии {share(feeBps)}, спред {spreadBps === null ? "нет данных" : share(spreadBps)}, проскальз. {share(slippageBps)}
+        </Line>
+        {limit && now < limit.until && (
+          <Line name="Лимитом" testId="plan-limit">{plainPrice(limit.plan.entry)} до {clock(limit.until)} · R:R {ratios(limit.plan)}</Line>
+        )}
+        <Line name="Выход" testId="plan-exit">
+          {half}% на TP1 и стоп в {Number(breakEven(plan).toFixed(digits))}, {second}% на TP2, {rest}% на TP3; без TP1 к {clock(plan.entryT + plan.timeStopBars * 300_000)} — закрыть
+        </Line>
+      </dl>
+      {onReset && (
+        <button
+          type="button" onClick={onReset} onWheel={passWheel} data-testid="plan-reset"
+          className="pointer-events-auto self-start rounded border border-border px-1.5 text-muted-foreground hover:text-foreground"
+        >
+          Вернуть SL и TP по плану
+        </button>
+      )}
+    </>
+  );
+}
+
+function Line({ name, testId, children }: { name: string; testId: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd data-testid={testId}>{children}</dd>
+    </>
+  );
+}
+
+/** E by its components, each as the server scored it: 0 to the full weight, or «нет данных». */
+function Exhaustion({ row }: { row: ReversalRow }) {
+  return (
+    <ul className="grid grid-cols-2 gap-x-3" data-testid="reversal-components" aria-label="Из чего сложилась оценка истощения">
+      {COMPONENTS.map((key) => {
+        const value = row.components[key];
+        return (
+          <li key={key} className="flex items-center gap-1.5" data-component={key} title={`${COMPONENT_LABEL[key]}: вес ${CFG.weights[key]}`}>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{COMPONENT_LABEL[key]}</span>
+            {value === undefined ? <span className="text-muted-foreground/70">нет данных</span> : (
+              <>
+                <span className="h-1 w-10 shrink-0 overflow-hidden rounded bg-muted" aria-hidden>
+                  <span className="block h-full bg-yellow-400" style={{ width: `${value * 100}%` }} />
+                </span>
+                <span className="w-8 shrink-0 text-right font-mono tabular-nums">{Math.round(value * 100)}%</span>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Walls past the top (or the bottom): context without a weight, only while the order book is shown (ADR-0002). */
+function Walls({ row }: { row: ReversalRow }) {
+  const book = useBookWalls();
+  if (book?.symbol !== row.symbol) return null;
+  const walls = wallsBeyond(book.walls, row.side, row.b);
+  return (
+    <p className="text-muted-foreground" data-testid="reversal-walls">
+      Плотности {row.side === "short" ? "над вершиной" : "под дном"}: {walls.length === 0 ? "нет" : walls.map((w) => `${formatUsdt(w.usdt)} у ${plainPrice(w.price)}`).join(", ")}
+    </p>
+  );
+}
+
+/** True once `/api/stream` has been away for a few seconds: a cancelled plan would still stand on the chart. */
+function useOffline(): boolean {
+  const { assets } = useServerStream();
+  const connected = useSyncExternalStore(assets.subscribe, assets.getConnected, assets.getConnected);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (connected) return;
+    const timer = setTimeout(() => setOffline(true), OFFLINE_MS);
+    return () => {
+      clearTimeout(timer);
+      setOffline(false);
+    };
+  }, [connected]);
+  return offline;
+}

@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useRef, type RefObject } from "react";
+import type { IChartApi, ISeriesApi } from "lightweight-charts";
+import { tfMs } from "@/lib/chart/countdown";
+import type { ReversalRow } from "@/lib/reversal/events";
+import { dragLine, PLAN_LINES, type PlanEdits } from "@/lib/reversal/plan-lines";
+import { isGrey, type PlanPrimitive } from "@/lib/reversal/plan-primitive";
+import type { TF } from "@/lib/types";
+
+/** The Reversal Setup of the chart's symbol, as the server sent it. */
+export interface ChartReversal {
+  row: ReversalRow | null;
+  /** The plan is drawn (key `X`). */
+  show: boolean;
+  edits: PlanEdits;
+}
+
+export interface PlanLinesOptions {
+  containerRef: RefObject<HTMLDivElement | null>;
+  chartRef: RefObject<IChartApi | null>;
+  seriesRef: RefObject<ISeriesApi<"Candlestick"> | null>;
+  planRef: RefObject<PlanPrimitive | null>;
+  symbol: string;
+  tf: TF;
+  reversal: ChartReversal | undefined;
+  tickSizeOf: (symbol: string) => string;
+}
+
+/**
+ * The Trade Plan on the chart (PRD §10.7): draws what the server sent, and lets the trader drag the stop and the takes;
+ * R:R and the size follow at once. Returns whether a press at this point of the main pane is on a line of the plan.
+ */
+export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbol, tf, reversal, tickSizeOf }: PlanLinesOptions): (x: number, y: number) => boolean {
+  const row = reversal?.show && reversal.row?.symbol === symbol ? reversal.row : null;
+  const edits = reversal?.edits;
+
+  useEffect(() => {
+    const draw = () => {
+      const plan = row && edits && (row.state === "trigger" || row.state === "cancelled") ? edits.apply(row) : null;
+      const trigger = row?.state === "exhaustion" && row.level !== null ? { price: row.level, fromT: row.b.t } : null;
+      const cancelled = row?.state === "cancelled";
+      planRef.current?.setFrame(plan || trigger ? { plan, cancelled, trigger, candleMs: tfMs(tf) } : null);
+      // Read by the e2e tests: the plan itself is drawn on the canvas
+      if (!containerRef.current) return;
+      containerRef.current.dataset.plan = plan
+        ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
+      containerRef.current.dataset.planTrigger = trigger ? String(trigger.price) : "";
+    };
+    draw();
+    return edits?.subscribe(draw);
+  }, [row, edits, tf, planRef, containerRef]);
+
+  const latest = useRef({ row, edits, tickSizeOf });
+  useEffect(() => { latest.current = { row, edits, tickSizeOf }; });
+  const id = row?.state === "trigger" ? row.id : null;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || id === null) return;
+    let endDrag: (() => void) | null = null;
+    const pointOf = (e: MouseEvent) => {
+      const box = el.getBoundingClientRect();
+      return { x: e.clientX - box.left, y: e.clientY - box.top };
+    };
+    const paneHeight = () => chartRef.current?.panes()[0]?.getHeight() ?? 0;
+
+    const onDown = (e: MouseEvent) => {
+      if (e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      const { edits: store, tickSizeOf: tickOf } = latest.current;
+      const { x, y } = pointOf(e);
+      const line = y >= 0 && y < paneHeight() ? planRef.current?.lineAt(x, y) : null;
+      if (!line || !store) return;
+      // the chart under it must not pan
+      e.stopPropagation();
+      e.preventDefault();
+      const before = store.get(id);
+      // from the line itself, not from where in its label it was taken
+      const plan = store.apply(latest.current.row!)!;
+      const lineY = seriesRef.current?.priceToCoordinate(line === "sl" ? plan.sl : plan.tp[PLAN_LINES.indexOf(line) - 1]) ?? y;
+      planRef.current?.holdScale(true);
+      const onDrag = (move: MouseEvent) => {
+        const at = lineY + pointOf(move).y - y;
+        const price = seriesRef.current?.coordinateToPrice(Math.min(Math.max(at, 0), paneHeight() - 1)) ?? null;
+        const now = latest.current.row;
+        if (price === null || !now) return;
+        const current = store.apply(now);
+        if (current) store.set(id, dragLine(current, line, price, tickOf(now.symbol)));
+      };
+      const onEscape = (key: KeyboardEvent) => {
+        if (key.key !== "Escape") return;
+        endDrag?.();
+        store.set(id, before);
+      };
+      const onUp = () => endDrag?.();
+      endDrag = () => {
+        endDrag = null;
+        window.removeEventListener("mousemove", onDrag);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("keydown", onEscape);
+        planRef.current?.holdScale(false);
+      };
+      window.addEventListener("mousemove", onDrag);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("keydown", onEscape);
+    };
+    el.addEventListener("mousedown", onDown, true);
+    return () => {
+      endDrag?.();
+      el.removeEventListener("mousedown", onDown, true);
+    };
+  }, [containerRef, chartRef, seriesRef, planRef, id]);
+
+  return useCallback((x: number, y: number) => (planRef.current?.lineAt(x, y) ?? null) !== null, [planRef]);
+}

@@ -42,11 +42,16 @@ export type ReversalState = 'trendAlive' | 'exhaustion' | 'trigger' | 'cancelled
 export interface ReversalComponents { vwap: number; ema: number; climax: number;
   flow: number; oiFunding: number; liq: number; level: number;
   candle: number; btc: number; } // каждый 0..1; без данных — исключается; стакана в E нет
+export interface PlanCosts { feeBps: number; // комиссия тейкера за вход и выход вместе
+  spreadBps: number | null; slippageBps: number; } // null — спред неизвестен
 export interface ReversalPlan { side: Side; entry: number; sl: number;
   tp: [number, number, number]; rrNet: [number, number, number];
   sizeQty: number; sizeUsdt: number; riskUsdt: number; timeStopBars: number;
   wideStop: boolean; anchorA: { t: number; price: number };
-  anchorB: { t: number; price: number }; }
+  anchorB: { t: number; price: number };
+  entryT: number; // момент входа: закрытие свечи-триггера
+  atr: number;    // ATR₅ в момент входа: от него «широкий стоп» и «лимитом»
+  costs: PlanCosts; }
 export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
   e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;
   reasons: string[]; calibrated: boolean; }
@@ -101,9 +106,10 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
-  riskUsdt: number; bookSource: BookSource; rpi: boolean;
+  riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан
+  bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log';
   heatmap: Record<TF, boolean>; // 6: тепловая карта стакана по ТФ, клавиша T
-  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
+  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility';
   cvdAnchor: 'firstVisible' | 'utcDay'; }

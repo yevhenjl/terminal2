@@ -6,6 +6,7 @@ import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
+import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
@@ -25,6 +26,8 @@ export interface RecommendedPanelProps {
   rating?: RatingEvent;
   activeSymbol: string;
   onSelect: (symbol: string) => void;
+  /** An Impulse row: opens the symbol with the plan of its Reversal Setup shown (PRD §10.2); `onSelect` when absent. */
+  onOpenImpulse?: (symbol: string) => void;
   /** A Breakout row: click opens the symbol on 5m with the level drawn, double-click on 15m (PRD §10.4). */
   onOpenBreakout?: (row: BreakoutRow, tf: TF) => void;
   onClose: () => void;
@@ -79,18 +82,8 @@ const stateTone = (row: BreakoutRow) => {
   return row.side === "long" ? "text-emerald-400" : "text-red-400";
 };
 
-const REVERSAL_LABEL: Record<ReversalRow["state"], string> = {
-  trendAlive: "Тренд жив",
-  exhaustion: "Истощение",
-  trigger: "Триггер",
-  cancelled: "Отмена",
-};
-
-const reversalTone = ({ state, side }: ReversalRow) =>
-  state === "trigger" ? (side === "long" ? "text-emerald-400" : "text-red-400") : state === "exhaustion" ? "text-yellow-400" : "text-muted-foreground";
-
 function reversalTitle({ state, side, e, reasons, oneMinute }: ReversalRow): string {
-  const trade = side === "long" ? "лонг" : "шорт";
+  const trade = tradeWord(side);
   const what = { trendAlive: "против движения не входить", exhaustion: `ждите слом структуры, потом ${trade}`, trigger: trade, cancelled: `${trade} отменён` }[state];
   // only the symbols past the cap stay without the candles while they wait for the Trigger
   const blind = state === "exhaustion" && oneMinute === "none" ? "; нет 1m данных" : "";
@@ -113,7 +106,7 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -164,7 +157,7 @@ export function RecommendedPanel({
       {tab === "top" ? (
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "impulse" ? (
-        <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
+        <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onOpenImpulse} />
       ) : (
         <BreakoutTable
           side={tab === "breakoutLong" ? "long" : "short"}

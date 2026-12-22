@@ -20,6 +20,8 @@ export interface AlertLinesOptions {
   alerts: UseAlerts | undefined;
   /** Rounds a price to the symbol's tick. */
   round: (price: number) => number;
+  /** Something that is dragged itself lies over the alerts here: a line of the Trade Plan. */
+  covered: (x: number, y: number) => boolean;
 }
 
 /** Open over the chart: «Алерт здесь» at a right click, or the menu of an alert. */
@@ -29,11 +31,11 @@ type Overlay = { kind: "create"; symbol: string; x: number; y: number; price: nu
  * The Price Alerts on the chart (PRD §13.4): `A` or a right click creates one, its line is dragged to another price, a
  * click on the line opens its menu. Returns what stands over the canvas.
  */
-export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, symbol, tf, alerts, round }: AlertLinesOptions): ReactNode {
+export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, symbol, tf, alerts, round, covered }: AlertLinesOptions): ReactNode {
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const latest = useRef({ alerts, round });
-  useEffect(() => { latest.current = { alerts, round }; });
+  const latest = useRef({ alerts, round, covered });
+  useEffect(() => { latest.current = { alerts, round, covered }; });
 
   const items = alerts?.items;
   useEffect(() => {
@@ -71,7 +73,7 @@ export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, sym
     const onDown = (e: MouseEvent) => {
       if (e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
       const from = pointOf(e);
-      const alert = inPane(from) ? linesRef.current?.at(from.y) : null;
+      const alert = inPane(from) && !latest.current.covered(from.x, from.y) ? linesRef.current?.at(from.y) : null;
       if (!alert) return;
       // the chart under it must not pan
       e.stopPropagation();

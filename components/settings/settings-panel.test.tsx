@@ -37,6 +37,14 @@ test("a risk that is not a positive number is not saved and the field returns to
   expect(input.value).toBe("10");
 });
 
+test("the deposit takes 0, which is «not set»", () => {
+  const { onChange } = setup({ settings: { ...defaultSettings(), depositUsdt: 200 } });
+  const input = screen.getByLabelText(/^Депозит, USDT/);
+  fireEvent.change(input, { target: { value: "0" } });
+  fireEvent.blur(input);
+  expect(onChange).toHaveBeenCalledWith({ depositUsdt: 0 });
+});
+
 test("choosing an option in a list saves it at once", () => {
   const { onChange } = setup();
   fireEvent.change(screen.getByLabelText("Фибоначчи: ориентация"), { target: { value: "retracement" } });

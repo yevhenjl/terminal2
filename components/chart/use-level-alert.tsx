@@ -27,7 +27,7 @@ export interface LevelAlertOptions {
 }
 
 /**
- * «Алерт» beside a Fib level, a period level or an edge of an HTF Zone (PRD §13.4), once the pointer rests on it.
+ * «Алерт» beside a Fib level, a period level, an edge of an HTF Zone or a line of the Trade Plan (PRD §13.4), once the pointer rests on it.
  * Returns the button.
  */
 export function useLevelAlert({ containerRef, chartRef, seriesRef, symbol, tf, alerts, reservedPx, levels }: LevelAlertOptions): ReactNode {
