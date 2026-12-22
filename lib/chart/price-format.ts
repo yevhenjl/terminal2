@@ -10,6 +10,9 @@ export function precisionFromTickSize(tickSize: number | string): number {
   return Math.max(0, fraction.length - Number(exponent));
 }
 
+/** A price in plain digits, whatever its tickSize: 45000.1, 0.00001234. */
+export const plainPrice = (price: number): string => price.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 });
+
 /** lightweight-charts `priceFormat` for a symbol (PRD §5, «Отображение»). */
 export function priceFormatFromTickSize(tickSize: number | string) {
   return {

@@ -3,6 +3,7 @@ import type {
   SeriesAttachedParameter, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
+import type { ChartLevel } from "@/lib/alerts/levels";
 import { autoscaleRange, inZone, type FibLevel } from "./levels";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -94,6 +95,8 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private labelInset = 0;
+  /** Where the last draw put the text of each level. */
+  private readonly textBoxes = new Map<number, NonNullable<ChartLevel["textBox"]>>();
 
   setVisibleLevels(ks: readonly number[]): void {
     this.visible = new Set(ks);
@@ -122,6 +125,19 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
     return this.now() < this.flashUntil;
   }
 
+  /**
+   * The levels drawn, for the «алерт» button (PRD §13.4). Beside the order book strip only a stub of a line on the last
+   * candle is left, so the texts count too.
+   */
+  levels(): ChartLevel[] {
+    const grid = this.grid;
+    if (!this.drawable() || !grid) return [];
+    const fromX = this.left(grid);
+    return grid.levels.filter((l) => this.lineShown(l.k)).map(({ k, price }) => ({
+      key: `fib|${k}`, label: `Фибо ${k}`, price, fromX, textBox: this.textBoxes.get(k),
+    }));
+  }
+
   autoscaleInfo(_from: number, to: number): AutoscaleInfo | null {
     // an anchor right of the view draws nothing, so it must not stretch the scale of the older candles on screen
     if (!this.drawable() || !this.grid || this.grid.index > to) return null;
@@ -141,6 +157,15 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
 
   private drawable(): boolean {
     return this.shown && this.grid !== null;
+  }
+
+  /** Where the lines start: at the anchor candle. */
+  private left(grid: FibGrid): number {
+    return Math.max(0, this.params?.chart.timeScale().timeToCoordinate(grid.time as Time) ?? 0);
+  }
+
+  private lineShown(k: number): boolean {
+    return k === ZONE_FROM || k === ZONE_TO || this.visible.has(k);
   }
 
   private zone(): [FibLevel, FibLevel] | null {
@@ -201,9 +226,10 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
     // blinking: bright and dim halves of each FLASH_BLINK_MS period
     const bright = this.flashing() && Math.floor(this.now() / FLASH_BLINK_MS) % 2 === 0;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      this.textBoxes.clear();
       if (grid.leg) this.drawLeg(ctx, grid.leg);
       const right = mediaSize.width;
-      const left = Math.max(0, x0);
+      const left = this.left(grid);
       if (left >= right) return;
       if (zone) {
         const ya = this.y(zone[0].price);
@@ -225,7 +251,7 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
       const labelSpan = (y: number, below: boolean): [number, number] => (below ? [y, y + LABEL_PX] : [y - LABEL_PX, y]);
       for (const level of grid.levels) {
         const isZone = level.k === ZONE_FROM || level.k === ZONE_TO;
-        if (!isZone && !this.visible.has(level.k)) continue;
+        if (!this.lineShown(level.k)) continue;
         const y = this.y(level.price);
         if (y === null) continue;
         ctx.globalAlpha = isZone ? 1 : EMPHASIZED.includes(level.k) ? ALPHA.emphasized : ALPHA.level;
@@ -244,7 +270,10 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
         ctx.fillStyle = isZone ? ACCENT : LEVEL_COLOR;
         ctx.font = isZone ? "bold 12px sans-serif" : "10px sans-serif";
         ctx.textBaseline = below ? "top" : "bottom";
-        ctx.fillText(levelLabel(level.k, this.format(level.price)), right - this.labelInset - 6, below ? y + 3 : y - 3);
+        const text = levelLabel(level.k, this.format(level.price));
+        const textRight = right - this.labelInset - 6;
+        ctx.fillText(text, textRight, below ? y + 3 : y - 3);
+        this.textBoxes.set(level.k, { left: textRight - ctx.measureText(text).width, right: textRight, top, bottom });
       }
       const marker = anchorMarker(grid.anchor);
       const yHigh = this.y(grid.high);

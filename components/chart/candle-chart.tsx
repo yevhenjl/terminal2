@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
   createChart,
@@ -58,6 +58,8 @@ import type { ChartReader } from "@/lib/hints/chart-reading";
 import { HintHoverStore } from "@/lib/hints/marker-hover";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
+import { useLevelAlert } from "@/components/chart/use-level-alert";
+import { AlertButton } from "@/components/alerts/alert-button";
 import { AlertLinesPrimitive } from "@/lib/alerts/lines-primitive";
 import type { UseAlerts } from "@/lib/alerts/use-alerts";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
@@ -206,6 +208,9 @@ export function CandleChart({
   const reserveRef = useRef<() => { reservePx: number; paneWidthPx: number } | undefined>(() => undefined);
   // tickSize of the shown symbol (decimal string), null until it is loaded
   const tickSizeRef = useRef<{ symbol: string; tickSize: string } | null>(null);
+  const tickSizeOf = useCallback(
+    (of: string) => (tickSizeRef.current?.symbol === of ? tickSizeRef.current.tickSize : FALLBACK_TICK), [],
+  );
   const rebuildFibRef = useRef<() => void>(() => {});
   const vwapRef = useRef<VwapOverlay | null>(null);
   // 1m candles the VWAP sums run over (PRD §5), whatever the chart timeframe; null while VWAP is off
@@ -956,7 +961,7 @@ export function CandleChart({
       if (frame.symbol !== symbol) return;
       primitive.setFrame(frame);
       bookFrameRef.current = frame;
-      stripHover.frame(frame);
+      stripHover.frame(frame, tickSizeOf(symbol));
       callbacks.current.onBookFrame?.(frame);
       setImbalance({ symbol, bands: frame.imbalance });
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
@@ -1002,7 +1007,7 @@ export function CandleChart({
       bookClient.onStatus(() => {});
       setImbalance(null);
     };
-  }, [symbol, bookShow, bookActive, bookClient, stripHover]);
+  }, [symbol, bookShow, bookActive, bookClient, stripHover, tickSizeOf]);
 
   // Order book heatmap (PRD §6 «Тепловая карта стакана во времени»): the worker keeps a column a second; once a second
   // the page asks it for the averages of the candles from the left edge of the view on and redraws the primitive
@@ -1056,18 +1061,18 @@ export function CandleChart({
       const point = param.point;
       const paneWidth = chart.timeScale().width();
       const price = point ? series.coordinateToPrice(point.y) : null;
-      if (!frame || !point || price === null || point.x < paneWidth - DEFAULTS.book.strip.widthPx || point.x > paneWidth) {
-        stripHover.set(null);
+      if (!frame || !point || price === null || param.paneIndex !== 0 || point.x < paneWidth - DEFAULTS.book.strip.widthPx || point.x > paneWidth) {
+        stripHover.over(null);
         return;
       }
-      stripHover.set({ x: point.x, y: point.y, price, frame });
+      stripHover.move({ x: point.x, y: point.y, price }, frame, tickSizeOf(frame.symbol));
     };
     chart.subscribeCrosshairMove(onMove);
     return () => {
       chart.unsubscribeCrosshairMove(onMove);
-      stripHover.set(null);
+      stripHover.clear();
     };
-  }, [bookShow, stripHover]);
+  }, [symbol, bookShow, stripHover, tickSizeOf]);
 
   // Breakout level (PRD §10.4): a dashed horizontal line at H_N (long) or L_N (short)
   const levelPrice = levelLine?.price ?? null;
@@ -1251,7 +1256,13 @@ export function CandleChart({
 
   const alertOverlay = useAlertLines({
     containerRef, chartRef, seriesRef, linesRef: alertLinesRef, symbol, tf, alerts,
-    round: (price) => roundToTick(price, tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK),
+    round: (price) => roundToTick(price, tickSizeOf(symbol)),
+  });
+  const levelButton = useLevelAlert({
+    containerRef, chartRef, seriesRef, symbol, tf, alerts, reservedPx: bookShow ? DEFAULTS.book.strip.widthPx : 0,
+    // as drawn; only the middle of a period can lie between two ticks
+    levels: () => [...(fibRef.current?.levels() ?? []), ...(htfRef.current?.levels() ?? [])]
+      .map((level) => ({ ...level, price: roundToTick(level.price, tickSizeOf(symbol)) })),
   });
 
   const [, volumeTop = 0, oiTop = 0] = tops.split(",").map(Number);
@@ -1264,8 +1275,9 @@ export function CandleChart({
           onChange={book?.onSourceChange}
         />
       )}
-      {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} />}
+      {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} alerts={alerts} />}
       <HintMarkerTooltip store={hintHover} />
+      {levelButton}
       {alertOverlay}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
@@ -1288,25 +1300,28 @@ const coins = (usdt: number, price: number) => {
 };
 
 // Tooltip of a strip bin (PRD §6): range, USDT and coins per side, and for a Wall «живёт», distance and absorb time.
-// It follows the pointer and each new frame on its own, so neither re-renders the chart
-function BookTooltip({ store, symbol, tape }: { store: StripHoverStore; symbol: string; tape?: TapeStore }) {
+// It follows the pointer and each new frame on its own, so neither re-renders the chart. On a Wall it stands still and
+// takes the pointer: its «Алерт» button puts a Price Alert on the Wall (PRD §13.4)
+function BookTooltip({ store, symbol, tape, alerts }: { store: StripHoverStore; symbol: string; tape?: TapeStore; alerts?: UseAlerts }) {
   const hover = useStripHover(store);
   const bin = hover?.frame.symbol === symbol ? hover.frame.bins.find((b) => hover.price >= b.from && hover.price < b.to) : undefined;
-  if (!hover || !bin) return null;
+  const alertPrice = alerts && hover?.frame.symbol === symbol ? hover.alertPrice : null;
+  if (!hover || (!bin && alertPrice === null)) return null;
   const base = symbol.replace(/USDT$|USDC$/, "");
-  const mid = (bin.from + bin.to) / 2;
-  const walls = hover.frame.walls.filter((w) => w.from === bin.from);
-  const sides = [
+  const mid = bin ? (bin.from + bin.to) / 2 : 0;
+  const walls = hover.frame.walls.filter((w) => w.from === bin?.from);
+  const sides = !bin ? [] : [
     { side: "bid" as const, label: "Покупки", usdt: bin.bidUsdt, color: "text-[#26a69a]" },
     { side: "ask" as const, label: "Продажи", usdt: bin.askUsdt, color: "text-[#ef5350]" },
   ].filter((s) => s.usdt > 0);
   return (
     <div
-      className="pointer-events-none absolute z-20 rounded border border-border bg-background/95 px-2 py-1 text-[11px] leading-4 shadow"
+      className={`${alertPrice === null ? "pointer-events-none" : ""} absolute z-20 rounded border border-border bg-background/95 px-2 py-1 text-[11px] leading-4 shadow`}
       style={{ right: `calc(100% - ${hover.x - 8}px)`, top: Math.max(0, hover.y - 12) }}
+      onMouseEnter={() => store.hold(true)} onMouseLeave={() => store.hold(false)}
       data-testid="book-tooltip"
     >
-      <div className="text-muted-foreground">{bin.from} – {bin.to}</div>
+      {bin && <div className="text-muted-foreground">{bin.from} – {bin.to}</div>}
       {sides.map((s) => {
         const wall = walls.find((w) => w.side === s.side);
         return (
@@ -1323,6 +1338,9 @@ function BookTooltip({ store, symbol, tape }: { store: StripHoverStore; symbol: 
           </div>
         );
       })}
+      {alerts && alertPrice !== null && (
+        <AlertButton price={alertPrice} alerts={alerts} className="ml-auto mt-1" onCreated={() => store.clear()} testId="wall-alert" />
+      )}
     </div>
   );
 }
