@@ -71,6 +71,42 @@ describe("history load and live updates", () => {
     expect(log.data).toHaveLength(2);
   });
 
+  // The history can be older than the subscription (the first chart's is asked for before the page's scripts run)
+  test("a candle that closed between the history and the first live event is loaded again", async () => {
+    const forming = history.at(-1)!;
+    const closed = { ...forming, c: forming.c + 5, closed: true };
+    const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>().mockResolvedValueOnce(history).mockResolvedValue([closed]);
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    const next = { ...stream.events[4], k: { ...stream.events[4].k, t: forming.t + STEP } };
+    server.push("market", next);
+    await advance(0);
+    expect(fetchHistory.mock.calls.map(([limit]) => limit)).toEqual([1000, 50]);
+    expect(log.repairs).toHaveLength(1);
+    expect(log.repairs[0].slice(-2).map((c) => [c.t, c.c])).toEqual([[forming.t, closed.c], [next.k.t, Number(next.k.c)]]);
+    expect(log.statuses.at(-1)).toBe("live");
+    // only the first event is compared with the history: the stream itself misses nothing
+    server.push("market", { ...next, k: { ...next.k, t: next.k.t + STEP } });
+    await advance(0);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  test("the same when the live events came before the history's answer", async () => {
+    let resolveHistory!: (c: Candle[]) => void;
+    const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>()
+      .mockImplementationOnce(() => new Promise((r) => (resolveHistory = r))).mockResolvedValue([{ ...history.at(-1)!, closed: true }]);
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    server.push("market", { ...stream.events[4], k: { ...stream.events[4].k, t: history.at(-1)!.t + STEP } });
+    resolveHistory(history);
+    await advance(0);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(log.repairs[0].at(-2)!.closed).toBe(true);
+    expect(log.repairs[0].at(-1)!.t).toBe(history.at(-1)!.t + STEP);
+  });
+
   test("ignores other symbols, other timeframes and non-kline frames", async () => {
     const { log, feed } = setup(() => Promise.resolve(history));
     feed.start();

@@ -67,7 +67,7 @@ export interface RatingEvent {
   /** False until a walk-forward backtest calibrated SR: the header says «не откалиброван». */
   calibrated: boolean;
   /**
-   * Feeds with no data for any rated symbol: `spread` (`!bookTicker`: no 10 bps filter, no s_cost), `funding`
+   * Feeds with no data for any rated symbol: `spread` (`!bookTicker`: no spread filter, no s_cost), `funding`
    * (`!markPrice@arr@1s` / `fundingInfo`: no funding penalties). Shown above the table.
    */
   gaps: ("spread" | "funding")[];

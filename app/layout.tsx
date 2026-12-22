@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { EARLY_REQUESTS_SCRIPT } from "@/lib/early/early-requests";
 import "./globals.css";
 
 // Geist ships in the `geist` package (variable woff2, latin + cyrillic), so dev, build and e2e never fetch a font.
@@ -27,6 +28,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="ru"
       className={`dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        {/* ahead of the stylesheet and the scripts: the settings and the chart's candles are on their way while those load */}
+        <script dangerouslySetInnerHTML={{ __html: EARLY_REQUESTS_SCRIPT }} />
+      </head>
       <body className="flex min-h-full flex-col bg-background text-foreground">{children}</body>
     </html>
   );

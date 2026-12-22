@@ -1,8 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { DEFAULTS } from "@/config/defaults";
-import { components, direction, penalties, renormalise, score, type RatingInputs } from "./score";
+import { defaultSrThresholds } from "@/lib/settings/schema";
+import * as formula from "./score";
+import { direction, renormalise, type RatingInputs, type RatingWeights } from "./score";
 
 const W = DEFAULTS.rating.weights;
+const T = defaultSrThresholds();
+const components = (x: RatingInputs, t = T) => formula.components(x, t.natr5);
+const penalties = (x: RatingInputs, t = T) => formula.penalties(x, t);
+const score = (x: RatingInputs, w: RatingWeights, t = T) => formula.score(x, w, t);
 
 // Each component lands on 0.5 or another round number, so SR can be added up by hand
 const base = (over: Partial<RatingInputs> = {}): RatingInputs => ({
@@ -96,6 +102,19 @@ describe("Scalp Rating formula", () => {
     expect(score(base({ stretchAtr: 4, funding8hPct: 0.1, fundingInMin: 1, chop: 70 }), W).sr).toBeCloseTo(12.5, 9);
     const weak = base({ er12: 0, costRatio: 1, rvol: 0, signal: null, quoteVol24h: 20e6, natr5: 0.1, oiChg1hPct: 0, cvd1h: -1, rs1hPct: 0 });
     expect(score({ ...weak, stretchAtr: 4, chop: 70 }, W).sr).toBe(0);
+  });
+
+  test("thresholds and points from the settings are used as given; a penalty of 0 points is off", () => {
+    const t = {
+      ...T, natr5: { zeroBelowPct: 0.2, fullFromPct: 0.3, fullToPct: 1, zeroAbovePct: 2 },
+      overheatAtr: 5, crowdedFunding8hPct: 0.005, fundingSoonMin: 150, chopThreshold: 35,
+      penalties: { overheat: 1, crowdedFunding: 2, fundingSoon: 3, chop: 0 },
+    };
+    expect(components(base(), t).vol).toBeCloseTo(0.5, 12); // (0.25 − 0.2) / 0.1
+    expect(components(base({ natr5: 1.5 }), t).vol).toBeCloseTo(0.5, 12); // (2 − 1.5) / 1
+    expect(penalties(base({ stretchAtr: 4 }), t)).toEqual([{ code: "crowdedFunding", points: 2 }, { code: "fundingSoon", points: 3 }]);
+    expect(penalties(base({ stretchAtr: 6 }), t)[0]).toEqual({ code: "overheat", points: 1 });
+    expect(score(base(), W, t).sr).toBeCloseTo(52.5 - 5, 9);
   });
 
   test("direction: the Signal, then a reversal plan, then the hour's sign by Direction Mode", () => {

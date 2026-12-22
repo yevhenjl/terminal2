@@ -6,6 +6,7 @@ import { notificationPermission, requestNotificationPermission, type Permission 
 import { DEFAULTS } from "@/config/defaults";
 import { HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings } from "@/lib/hints/rules";
 import { SEVERITY_STYLE } from "@/lib/hints/style";
+import { defaultSrThresholds, natrInOrder } from "@/lib/settings/schema";
 import type { Settings, Severity } from "@/lib/types";
 
 export interface SettingsPanelProps {
@@ -63,6 +64,11 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         onChange={(directionMode) => onChange({ directionMode })}
       />
       <SrWeightsField weights={settings.srWeights} onChange={(srWeights) => onChange({ srWeights })} />
+      <SrThresholdsField
+        thresholds={settings.srThresholds} takerFeeBps={settings.takerFeeBps}
+        onChange={(srThresholds) => onChange({ srThresholds })} onFeeChange={(takerFeeBps) => onChange({ takerFeeBps })}
+        onReset={() => onChange({ srThresholds: defaultSrThresholds(), takerFeeBps: DEFAULTS.fee.takerBps })}
+      />
       <SelectField
         label="Импульс ≥5%/5m: считать" value={settings.impulseMode}
         options={[["move", "Движение от экстремума"], ["volatility", "Волатильность (размах)"]]}
@@ -288,6 +294,69 @@ function SrWeightsField({ weights, onChange }: { weights: Settings["srWeights"];
       </div>
     </fieldset>
   );
+}
+
+const USDT_PER_MILLION = 1_000_000;
+// Percent in the field, basis points in the settings; rounded, because 0.07 × 100 is 7.000000000000001
+const pctToBps = (pct: number) => Number((pct * 100).toFixed(6));
+
+/**
+ * Thresholds of the Scalp Rating (PRD §10.6: the filters, the NATR₅ range, the penalties and their points) and the taker
+ * fee its cost of entry is counted with. Like the weights they apply at the next recalculation. NATR₅ values that would
+ * no longer grow from left to right are not taken.
+ */
+function SrThresholdsField({ thresholds: t, takerFeeBps, onChange, onFeeChange, onReset }: {
+  thresholds: Settings["srThresholds"]; takerFeeBps: number;
+  onChange: (thresholds: Settings["srThresholds"]) => void; onFeeChange: (takerFeeBps: number) => void; onReset: () => void;
+}) {
+  const isDefault = takerFeeBps === DEFAULTS.fee.takerBps && sameThresholds(t, defaultSrThresholds());
+  const set = (patch: Partial<Settings["srThresholds"]>) => onChange({ ...t, ...patch });
+  const setPoints = (patch: Partial<typeof t.penalties>) => set({ penalties: { ...t.penalties, ...patch } });
+  const setNatr = (patch: Partial<typeof t.natr5>) => {
+    const natr5 = { ...t.natr5, ...patch };
+    if (natrInOrder(natr5)) set({ natr5 });
+  };
+  const floorM = DEFAULTS.screener.universe.minQuoteVol24h / USDT_PER_MILLION;
+  return (
+    <fieldset className="flex flex-col gap-2 border-t border-border pt-3" data-testid="sr-thresholds">
+      <legend className="text-xs font-semibold">Скальп-рейтинг: пороги</legend>
+      <div className="grid grid-cols-2 items-end gap-2">
+        <NumberField
+          label={`Оборот 24ч от, млн USDT (≥ ${floorM})`} value={t.minQuoteVol24h / USDT_PER_MILLION} min={floorM}
+          onCommit={(m) => set({ minQuoteVol24h: Math.round(m * USDT_PER_MILLION) })}
+        />
+        <NumberField label="Спред не выше, bps" value={t.maxSpreadBps} onCommit={(maxSpreadBps) => set({ maxSpreadBps })} />
+        <NumberField label="NATR₅ не ниже, %" value={t.natr5.zeroBelowPct} min={0} onCommit={(zeroBelowPct) => setNatr({ zeroBelowPct })} />
+        <NumberField label="NATR₅ не выше, %" value={t.natr5.zeroAbovePct} onCommit={(zeroAbovePct) => setNatr({ zeroAbovePct })} />
+        <NumberField label="Лучший NATR₅ от, %" value={t.natr5.fullFromPct} onCommit={(fullFromPct) => setNatr({ fullFromPct })} />
+        <NumberField label="Лучший NATR₅ до, %" value={t.natr5.fullToPct} onCommit={(fullToPct) => setNatr({ fullToPct })} />
+      </div>
+      <p className="text-xs text-muted-foreground">Штрафы: условие и сколько баллов снять (0 — выключен)</p>
+      <div className="grid grid-cols-2 items-end gap-2">
+        <NumberField label="Перегрев: от EMA20 дальше, ATR" value={t.overheatAtr} onCommit={(overheatAtr) => set({ overheatAtr })} />
+        <NumberField label="Перегрев: баллы" value={t.penalties.overheat} min={0} max={100} onCommit={(overheat) => setPoints({ overheat })} />
+        <NumberField label="Толпа: funding за 8 ч от, %" value={t.crowdedFunding8hPct} onCommit={(crowdedFunding8hPct) => set({ crowdedFunding8hPct })} />
+        <NumberField label="Толпа: баллы" value={t.penalties.crowdedFunding} min={0} max={100} onCommit={(crowdedFunding) => setPoints({ crowdedFunding })} />
+        <NumberField label="До списания funding меньше, мин" value={t.fundingSoonMin} min={0} onCommit={(fundingSoonMin) => set({ fundingSoonMin })} />
+        <NumberField label="Списание funding: баллы" value={t.penalties.fundingSoon} min={0} max={100} onCommit={(fundingSoon) => setPoints({ fundingSoon })} />
+        <NumberField label="Пила: CHOP выше (и для H17)" value={t.chopThreshold} min={0} max={100} onCommit={(chopThreshold) => set({ chopThreshold })} />
+        <NumberField label="Пила: баллы" value={t.penalties.chop} min={0} max={100} onCommit={(chop) => setPoints({ chop })} />
+        <NumberField label="Комиссия тейкера, %" value={takerFeeBps / 100} min={0} max={1} onCommit={(pct) => onFeeChange(pctToBps(pct))} />
+        <button
+          type="button" disabled={isDefault} onClick={onReset} aria-label="Пороги рейтинга по умолчанию"
+          className="h-8 rounded-md border border-input px-2 text-xs text-foreground disabled:opacity-50"
+        >
+          По умолчанию
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+function sameThresholds(a: Settings["srThresholds"], b: Settings["srThresholds"]): boolean {
+  const flat = ({ natr5, penalties, ...rest }: Settings["srThresholds"]) => ({ ...rest, ...natr5, ...penalties });
+  const [x, y] = [flat(a), flat(b)];
+  return (Object.keys(y) as (keyof typeof y)[]).every((key) => x[key] === y[key]);
 }
 
 /** Visible Fib levels (PRD §7); 1.414 and 1.618 are the zone and always shown. */

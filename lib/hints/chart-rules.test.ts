@@ -19,10 +19,10 @@ const at = (h: Hint) => (h.candleTime! - T0) / M5;
 let engine: HintEngine<ClientHintContext>;
 beforeEach(() => { engine = new HintEngine(CLIENT_RULES); });
 
-interface Step { candles?: readonly Candle[]; now: number; tf?: TF; chart?: Partial<ChartReading> | null; nextFundingAt?: number | null }
-function step({ candles = recorded, now, tf = "5m", chart = {}, nextFundingAt = null }: Step): Hint[] {
+interface Step { candles?: readonly Candle[]; now: number; tf?: TF; chart?: Partial<ChartReading> | null; nextFundingAt?: number | null; chopThreshold?: number }
+function step({ candles = recorded, now, tf = "5m", chart = {}, nextFundingAt = null, chopThreshold = 61.8 }: Step): Hint[] {
   return engine.step({ symbol: "BTCUSDT", tf }, {
-    nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null,
+    nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold,
     chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, ...chart },
   }, now).raised;
 }
@@ -58,6 +58,13 @@ test("the recording: H12 once a candle from the middle of it on, H15 at the clos
 
   expect(of("H17").map((h) => (h.ts - T0) / M5 - 1)).toEqual([22, 60, 79, 94]);
   expect(of("H17")[0]).toMatchObject({ severity: "info", payload: { er: 0.013, chop: 64.3 }, text: "Боковик: пробои часто ложные" });
+});
+
+test("H17 follows the rating's CHOP threshold from the settings", () => {
+  // candle 22: CHOP 64.3
+  const at22 = { candles: recorded.slice(0, 23), now: T0 + 23 * M5 };
+  expect(ids(step({ ...at22, chopThreshold: 65 }))).not.toContain("H17");
+  expect(ids(step({ ...at22, chopThreshold: 64 }))).toContain("H17");
 });
 
 test("a missing candle in the window, or too few of them, silences the candle rules", () => {
@@ -196,7 +203,7 @@ test("H21: candles that do not reach back to the last Hint do not silence it", (
 const endedAt = (c: number, sec: number, chart: Partial<ChartReading>) => {
   const candles = flat(2, [{ c, closed: false }]);
   return engine.step({ symbol: "BTCUSDT", tf: "5m" }, {
-    nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null,
+    nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold: 61.8,
     chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, ...chart },
   }, T0 + sec * 1000).ended.length;
 };

@@ -6,6 +6,12 @@ import type { Settings } from "@/lib/types";
 const tf = z.enum(["1m", "5m", "15m", "1h"]);
 const severity = z.enum(["info", "warning", "critical"]);
 const finite = z.number().finite();
+const points = finite.min(0).max(100); // SR points a penalty takes off
+
+/** The NATR₅ trapezoid (PRD §10.6): up from `zeroBelowPct` to `fullFromPct`, 1 to `fullToPct`, down to `zeroAbovePct`. */
+export function natrInOrder(t: Settings["srThresholds"]["natr5"]): boolean {
+  return t.zeroBelowPct < t.fullFromPct && t.fullFromPct <= t.fullToPct && t.fullToPct < t.zeroAbovePct;
+}
 
 // One schema per top-level key: the API replaces a key as a whole, and a stored value that stops
 // fitting its schema (an older version of the app wrote it) falls back to that key's default alone.
@@ -24,6 +30,17 @@ export const settingsSchema = {
     eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
     liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
   }).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0"),
+  srThresholds: z.object({
+    // the rating covers the screener's Universe: a lower floor would let nothing more in
+    minQuoteVol24h: finite.min(DEFAULTS.screener.universe.minQuoteVol24h),
+    maxSpreadBps: finite.positive(),
+    natr5: z.object({ zeroBelowPct: finite.min(0), fullFromPct: finite, fullToPct: finite, zeroAbovePct: finite })
+      .refine(natrInOrder, "NATR thresholds must grow from left to right"),
+    overheatAtr: finite.positive(), crowdedFunding8hPct: finite.positive(), fundingSoonMin: finite.min(0),
+    chopThreshold: finite.min(0).max(100),
+    penalties: z.object({ overheat: points, crowdedFunding: points, fundingSoon: points, chop: points }),
+  }),
+  takerFeeBps: finite.min(0).max(100),
   notify: z.object({
     browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
     sound: z.boolean(), volume: finite.min(0).max(1),
@@ -46,6 +63,15 @@ export const settingsSchema = {
   cvdAnchor: z.enum(["firstVisible", "utcDay"]),
 } satisfies { [K in keyof Settings]: z.ZodType<Settings[K]> };
 
+/** App. B thresholds of the Scalp Rating (PRD §10.6 steps 1, 3 and 4). */
+export function defaultSrThresholds(): Settings["srThresholds"] {
+  const { minQuoteVol24h, maxSpreadBps, natr5, overheatAtr, crowdedFunding8hPct, fundingSoonMin, chopThreshold, penalties } = DEFAULTS.rating;
+  return {
+    minQuoteVol24h, maxSpreadBps, natr5: { ...natr5 }, overheatAtr, crowdedFunding8hPct, fundingSoonMin, chopThreshold,
+    penalties: { ...penalties },
+  };
+}
+
 /** App. B defaults of the whole `Settings` object; user overrides are layered on top by `SettingsStore`. */
 export function defaultSettings(): Settings {
   return {
@@ -59,6 +85,8 @@ export function defaultSettings(): Settings {
     fibLevels: [...DEFAULTS.fib.levels],
     hints: {}, // per-rule entries appear with the hint rules; a rule without one uses its own default
     srWeights: { ...DEFAULTS.rating.weights },
+    srThresholds: defaultSrThresholds(),
+    takerFeeBps: DEFAULTS.fee.takerBps,
     notify: {
       browser: true, telegram: false, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false,
       sound: true, volume: DEFAULTS.notify.browser.volume,

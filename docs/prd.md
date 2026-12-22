@@ -277,7 +277,8 @@ data/                           # файл SQLite и кэш архивов (в .
 
 1. При смене символа или таймфрейма сначала открывается подписка `<symbol>@kline_<tf>` (маршрут `/market`), события буферизуются.
 2. Затем загружается история `GET /api/klines?symbol&tf&limit=1000` (прокси на `/fapi/v1/klines`). 1000 свечей 5m ≈ 3,5 дня.
-3. Буфер сливается с историей по `openTime`: данные WebSocket перезаписывают REST для одной и той же свечи. Так не теряется свеча, закрывшаяся в момент загрузки.
+3. Буфер сливается с историей по `openTime`: данные WebSocket перезаписывают REST для одной и той же свечи. Так не теряется свеча, закрывшаяся в момент загрузки. Если первое событие потока относится к более новой свече, чем последняя в истории, последние 50 свечей загружаются ещё раз: предыдущая свеча закрылась между запросом и подпиской.
+   При открытии страницы настройки и эту историю запрашивает встроенный скрипт в `<head>`, пока грузятся остальные скрипты (раздел 15, первая отрисовка).
 4. Каждое событие kline → `candleSeries.update(bar)` и `volumeSeries.update(...)`. При `k.x === true` (свеча закрылась) свеча фиксируется в массиве, пересчитываются Фибоначчи и SMA объёма.
 5. При прокрутке влево (событие `subscribeVisibleLogicalRangeChange`, если `from < 50`) подгружается ещё 500 свечей с `endTime = первая_свеча.openTime − 1`.
 6. После реконнекта WebSocket повторно загружаются последние 50 свечей, чтобы закрыть дыру.
@@ -966,7 +967,7 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 | Задержка цены на графике | ≤ 300 мс от времени события (поле `E`) на VPS рядом с Binance; ≤ 1 с при локальном запуске в домашней сети (решение 2026-12-20: на Wi-Fi одна дорога до Binance и скачки сети дают 0,5–1 с без приложения) | p50/p95 в подсказке индикатора связи; `bun run soak` (`--latency-target 300` на VPS) |
 | Задержка сигнала скринера | ≤ 3 с | Метка времени в событии SSE |
 | FPS графика со стаканом и Фибо | ≥ 50 | Chrome Performance |
-| Первая отрисовка графика | ≤ 1,5 с | Lighthouse / Web Vitals |
+| Первая отрисовка графика | ≤ 1,5 с | `bun run paint` на сборке: от перехода на страницу до первого кадра со свечами |
 | Память вкладки за 8 ч работы | без роста выше 300 MB | Heap snapshot до/после |
 | Память сервера (скринер, \~400 символов) | ≤ 300 MB | `process.memoryUsage()` в `/api/health` |
 | Расход REST-веса Binance | ≤ 50% лимита в минуту | Заголовок `X-MBX-USED-WEIGHT-1M` в логах |
@@ -1204,7 +1205,13 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
-  srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
+  srWeights: RatingRow['components'];
+  srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов
+    natr5: { zeroBelowPct: number; fullFromPct: number; fullToPct: number; zeroAbovePct: number };
+    overheatAtr: number; crowdedFunding8hPct: number; fundingSoonMin: number; chopThreshold: number;
+    penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
+  takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR
+  notify: { browser: boolean; telegram: boolean;
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] }; // 5: V — обе линии; полосы σ; якоря Alt+Shift+клик, один на символ
@@ -1240,7 +1247,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | screener.breakout.nearAtr | 0.3 × ATR | 10 |
 | screener.breakout.confirmRvol | 1.5 | 10, H03 |
 | screener.impulse.pct5m | 5% | 10, H05 |
-| rating.minQuoteVol24h | 20 000 000 USDT | 10.6 |
+| rating.minQuoteVol24h | 20 000 000 USDT (в настройках не ниже порога вселенной скринера) | 10.6 |
 | rating.maxSpreadBps | 10 | 10.6 |
 | rating.natr5 | трапеция по NATR 5m: 0 ниже 0.15%, рост до 1 к 0.35%, 1 до 1.0%, спад до 0 к 3% | 10.6 |
 | rating.weights | eff 20, cost 15, act 15, setup 15, liq 10, vol 10, flow 10, ind 5 | 10.6 |

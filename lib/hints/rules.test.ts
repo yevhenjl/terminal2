@@ -4,7 +4,7 @@ import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SER
 import { hintText } from "./texts";
 
 /** A chart with fresh data and nothing in its book. */
-const CALM: ClientHintContext = { nowMs: 0, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null };
+const CALM: ClientHintContext = { nowMs: 0, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold: 61.8 };
 const AT = { symbol: "BTCUSDT", tf: "5m" as const };
 /** A rule on one number, over 10, with a cooldown. */
 const rule = (cooldownSec: number): HintRule<{ x: number }> => ({

@@ -123,9 +123,12 @@ export function screenerEngine(): ScreenerEngine {
       schedule: (job) => breakout.schedule(job),
       loadFundingInfo,
       oiChangePct: (symbol, minutes) => bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes),
-      // read straight from SQLite at every recalculation (every 5 s): a weight changed in the gear applies at the next one
-      weights: () => settingsStore().get().srWeights,
-      directionMode: () => settings().directionMode,
+      // read straight from SQLite at every recalculation (every 5 s): a weight or a threshold changed in the gear applies
+      // at the next one
+      settings: () => {
+        const { srWeights, srThresholds, takerFeeBps, directionMode } = settingsStore().get();
+        return { weights: srWeights, thresholds: srThresholds, takerFeeBps, directionMode };
+      },
       remoteLoads: !fixturesEnabled(),
     });
     let alertStore: AlertStore | null = null;
