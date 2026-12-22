@@ -56,6 +56,9 @@ import type { BookStatus } from "@/lib/book/book-engine";
 import type { ChartReader } from "@/lib/hints/chart-reading";
 import { HintHoverStore } from "@/lib/hints/marker-hover";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
+import { useAlertLines } from "@/components/chart/use-alert-lines";
+import { AlertLinesPrimitive } from "@/lib/alerts/lines-primitive";
+import type { UseAlerts } from "@/lib/alerts/use-alerts";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import type { BookSource, Candle, Hint, HtfTF, Settings, Side, TF } from "@/lib/types";
@@ -102,6 +105,8 @@ export interface CandleChartProps {
   tape?: TapeStore;
   /** Hints of the session, newest first (PRD §11.1): the symbol's own are markers on their candles. */
   hints?: readonly Hint[];
+  /** Price Alerts of the symbol (PRD §13.4, key `A`); no lines when absent. */
+  alerts?: UseAlerts;
   /** Scroll the chart to the candle of this moment (ms) of this symbol; a new object scrolls again. */
   scrollTo?: { symbol: string; t: number } | null;
   /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
@@ -157,7 +162,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts,
   hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame, onChartReader,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -172,6 +177,7 @@ export function CandleChart({
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
+  const alertLinesRef = useRef<AlertLinesPrimitive | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const liqFeedRef = useRef<LiquidationFeed | null>(null);
   const drawMarkersRef = useRef<() => void>(() => {});
@@ -309,11 +315,16 @@ export function CandleChart({
     const bubblesPrimitive = new TapeBubblesPrimitive();
     seriesRef.current.attachPrimitive(bubblesPrimitive);
     bubblesRef.current = bubblesPrimitive;
+    // the trader's own lines over everything
+    const alertLines = new AlertLinesPrimitive();
+    seriesRef.current.attachPrimitive(alertLines);
+    alertLinesRef.current = alertLines;
     markersRef.current = createSeriesMarkers<Time>(seriesRef.current, []);
     return () => {
       chart.remove();
       markersRef.current = null;
       bubblesRef.current = null;
+      alertLinesRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
       bookRef.current = null;
@@ -1244,6 +1255,11 @@ export function CandleChart({
     };
   }, [symbol, tf, cache]);
 
+  const alertOverlay = useAlertLines({
+    containerRef, chartRef, seriesRef, linesRef: alertLinesRef, symbol, tf, alerts,
+    round: (price) => roundToTick(price, tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : FALLBACK_TICK),
+  });
+
   const [, volumeTop = 0, oiTop = 0] = tops.split(",").map(Number);
   return (
     <div className="relative h-full w-full">
@@ -1256,6 +1272,7 @@ export function CandleChart({
       )}
       {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} />}
       <HintMarkerTooltip store={hintHover} />
+      {alertOverlay}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}

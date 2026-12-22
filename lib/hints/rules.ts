@@ -57,7 +57,7 @@ export interface HintSpec {
   sound: boolean;
 }
 
-/** The rules that exist so far; later tickets add theirs. H01–H05 are derived from Market Events (`derived.ts`). */
+/** The rules that exist so far; later tickets add theirs. H01–H05 and H27 are derived from Market Events (`derived.ts`). */
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
@@ -85,6 +85,8 @@ export const HINT_CATALOG = {
   H21: { severity: "info", scope: "client", title: "Цена у зоны старшего ТФ", sound: false },
   H22: { severity: "warning", scope: "client", title: "Снятие ликвидности", sound: true },
   H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
+  // the alert itself has a sound
+  H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;

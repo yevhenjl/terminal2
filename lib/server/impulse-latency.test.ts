@@ -5,6 +5,7 @@ import type { WsEntry } from "@/lib/fixtures/recording";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import { WsManager } from "@/lib/ws/ws-manager";
 import { createStreamResponse } from "./stream";
+import { collectSse } from "./testing/collect-sse";
 
 // The server half of «price move on the exchange → Impulse in the UI ≤ 3 s» (PRD §10.7 acceptance, T14):
 // a replayed miniTicker recording goes through the real WsManager, ScreenerEngine and `/api/stream`
@@ -49,19 +50,7 @@ test("the frame that crosses 5% reaches the SSE stream as `signal` and `diff` wi
   engine.start();
 
   const res = createStreamResponse({ engine, signal: new AbortController().signal });
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  const seen: { event: string; at: number; data: unknown }[] = [];
-  void (async () => {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      for (const frame of decoder.decode(value).split("\n\n").filter(Boolean)) {
-        const [head, data] = frame.split("\n");
-        if (head.startsWith("event: ")) seen.push({ event: head.slice(7), at: Date.now(), data: JSON.parse(data.slice(6)) });
-      }
-    }
-  })();
+  const { seen, cancel } = collectSse(res);
 
   await vi.advanceTimersByTimeAsync(PUMP_AT_MS + 5000);
   expect(pumpDeliveredAt).toBeGreaterThan(0);
@@ -74,5 +63,5 @@ test("the frame that crosses 5% reaches the SSE stream as `signal` and `diff` wi
   expect(diff!.at).toBe(signal!.at);
   expect(seen.filter((e) => e.event === "signal")).toHaveLength(1); // the row stays, no repeat
   engine.stop();
-  void reader.cancel();
+  cancel();
 });

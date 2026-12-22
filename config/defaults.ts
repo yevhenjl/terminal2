@@ -518,7 +518,25 @@ export const DEFAULTS = {
     hourRefreshSec: 60,
   },
 
-  alerts: { maxLatencyMs: 1500 },
+  // Price Alerts (§13.4)
+  alerts: {
+    maxLatencyMs: 1500,
+    // A repeating alert fires at most once in this long
+    repeatMin: 5,
+    maxActive: 100,
+    // Alerts that are over (fired once, switched off) stay in the table this long
+    retentionDays: 30,
+    // A page that was closed shows what fired in the last hours when it opens
+    missedHours: 24,
+    // The table, or the last closed candle of a close alert, is read again this long after a failure
+    retrySec: 10,
+    // The page's report that it saw a crossing first
+    report: { attempts: 3, retrySec: 2 },
+    // «Не сохранено» over the chart
+    errorSec: 10,
+    // `grabPx`: how near its line the pointer has to be to drag it or open its menu
+    style: { color: "#ff8fd0", grabPx: 5 },
+  },
 
   hints: {
     evalThrottleMs: 1000,

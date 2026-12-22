@@ -7,7 +7,9 @@ import type { JournalEntry, JournalRow } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
 import { hourTurnoverPerMin } from "@/lib/book/walls";
-import { breakoutHint, impulseHint } from "@/lib/hints/derived";
+import type { AlertFiring, AlertsEvent } from "@/lib/alerts/events";
+import type { AlertWatcher } from "@/lib/alerts/watcher";
+import { alertHint, breakoutHint, impulseHint } from "@/lib/hints/derived";
 import { HintEngine, type HintStep } from "@/lib/hints/engine";
 import type { HintEvent } from "@/lib/hints/events";
 import { SERVER_RULES, type ServerHintContext } from "@/lib/hints/rules";
@@ -56,6 +58,8 @@ export interface ScreenerEngineOptions {
   rating?: RatingEngine;
   /** Liquidations of the whole market (PRD §8), summed per symbol, minute and side. */
   liquidations?: LiquidationTracker;
+  /** Price Alerts (PRD §13.4), checked on every price frame. */
+  alerts?: AlertWatcher;
   log?: Logger;
 }
 
@@ -66,7 +70,9 @@ export type EngineEvent =
   | { type: "signal"; data: SignalEvent }
   | { type: "rating"; data: RatingEvent }
   | { type: "liquidations"; data: LiquidationsEvent }
-  | { type: "hint"; data: HintEvent };
+  | { type: "hint"; data: HintEvent }
+  | { type: "alert"; data: AlertFiring }
+  | { type: "alerts"; data: AlertsEvent };
 
 interface SymbolState {
   ring: PriceRing;
@@ -138,6 +144,14 @@ export class ScreenerEngine {
 
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
+    opts.alerts?.listen({
+      onChanged: () => this.publish({ type: "alerts", data: { ts: this.opts.now(), alerts: opts.alerts!.list() } }),
+      // at once, not at the next tick: the frame it was seen in may already be a second behind the crossing
+      onFired: (firing) => {
+        this.publish({ type: "alert", data: firing });
+        this.publishHints(firing.ts, [alertHint(firing)], []);
+      },
+    });
   }
 
   /** Idempotent: the first call opens the stream and starts the loops, later calls do nothing. */
@@ -151,6 +165,7 @@ export class ScreenerEngine {
     this.opts.breakout?.start(this.opts.now());
     if (this.opts.breakout) this.opts.rating?.start();
     this.opts.liquidations?.start();
+    this.opts.alerts?.start();
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -163,6 +178,7 @@ export class ScreenerEngine {
     this.opts.breakout?.stop();
     this.opts.rating?.stop();
     this.opts.liquidations?.stop();
+    this.opts.alerts?.stop();
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
@@ -181,8 +197,18 @@ export class ScreenerEngine {
     }
     return {
       ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
-      rating: this.opts.rating?.latest() ?? null,
+      rating: this.opts.rating?.latest() ?? null, ...this.alertsSnapshot(),
     };
+  }
+
+  private alertsSnapshot(): Pick<SnapshotEvent, "alerts" | "firings"> {
+    const { alerts } = this.opts;
+    try {
+      return { alerts: alerts?.list() ?? [], firings: alerts?.recentFirings() ?? [] };
+    } catch (error) {
+      this.log.warn("screener: alerts unreadable", { error: String(error) });
+      return { alerts: [], firings: [] };
+    }
   }
 
   /** Every event the engine publishes (`tickers` once a second, `diff` and `signal` when there are any). */
@@ -246,6 +272,7 @@ export class ScreenerEngine {
       state.change24hPct = t.open24h === 0 ? 0 : (t.last / t.open24h - 1) * 100;
       state.quoteVolume24h = t.quoteVolume24h;
     }
+    this.opts.alerts?.onPrices(items);
   }
 
   /** The row of a symbol, or null when it is not in the list yet (no symbol list yet, not listed, no price). */

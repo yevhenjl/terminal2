@@ -1,6 +1,8 @@
+import type { AlertFiring } from "@/lib/alerts/events";
+import { alertHint } from "@/lib/hints/derived";
 import type { Settings, Severity, Signal } from "@/lib/types";
 
-export type SoundKind = "long" | "short" | "impulse" | "hintInfo" | "hintWarning" | "hintCritical";
+export type SoundKind = "long" | "short" | "impulse" | "hintInfo" | "hintWarning" | "hintCritical" | "alert";
 
 /**
  * Whether a new Signal is worth a sound and a browser notification (PRD §10.4, §13.1, tickets 14 and 28):
@@ -42,4 +44,10 @@ export function notificationText(signal: Signal): { title: string; body: string 
   const strength = signal.strength === undefined ? "" : ` · сила ${Math.round(signal.strength)}`;
   const what = signal.state === "confirmed" ? "Пробой 15m подтверждён" : "Пробой 15m";
   return { title, body: `${what} ${signal.side === "long" ? "вверх" : "вниз"}${sr}${strength}` };
+}
+
+/** The same for a fired Price Alert: the words of its Hint, and the trader's note. */
+export function alertNotificationText(firing: AlertFiring): { title: string; body: string } {
+  const { symbol, note } = firing.alert;
+  return { title: `${symbol} ${SIDE[firing.side]}`, body: [alertHint(firing).text, note].filter(Boolean).join(" · ") };
 }

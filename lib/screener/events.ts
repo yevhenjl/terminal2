@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { alertsSnapshot, type AlertFiring } from "@/lib/alerts/events";
 import { ratingEvent, type RatingEvent } from "@/lib/rating/events";
-import type { BreakoutState, Side, Signal } from "@/lib/types";
+import type { BreakoutState, PriceAlert, Side, Signal } from "@/lib/types";
 
 /** One line of the asset list (PRD §9). */
 export interface TickerRow {
@@ -97,6 +98,9 @@ export interface SnapshotEvent extends TickersEvent {
   warmup: WarmupStatus;
   /** The last Scalp Rating recalculation (PRD §10.6); null before the first one. */
   rating: RatingEvent | null;
+  /** The active Price Alerts (PRD §13.4), and what fired in the last hours, for a page that was closed. */
+  alerts: PriceAlert[];
+  firings: AlertFiring[];
 }
 
 /** `diff`: the Signal rows that changed in the last second, and the ones that left (by symbol). */
@@ -158,6 +162,8 @@ export const snapshotEvent = tickersEvent.extend({
   warmup: warmupStatus.default({ ready: 0, total: 0 }),
   // a server from before ticket 27 sends no rating
   rating: ratingEvent.nullable().default(null),
+  // a server from before ticket 34 sends no alerts
+  ...alertsSnapshot,
 });
 export const diffEvent = z.object({
   ts: z.number(),

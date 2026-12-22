@@ -12,6 +12,7 @@ import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { AppTitle, TopBar } from "@/components/terminal/top-bar";
 import { TradeTape } from "@/components/terminal/trade-tape";
+import { useAlerts } from "@/lib/alerts/use-alerts";
 import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
@@ -273,6 +274,8 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
   });
   const { candleClosed, toggleHidden: toggleHintsHidden } = hints;
+  // Price Alerts (PRD §13.4): drawn and edited on the chart; one that fires is told whatever its symbol
+  const alerts = useAlerts({ symbol, ticker, notify: settings.notify, player, clockOffsetMs: browserClock?.offsetMs ?? 0, onOpen: openSymbol });
   const onLastCandle = useCallback((candle: Candle) => {
     setLastCandle(candle);
     if (candle.closed) candleClosed();
@@ -344,7 +347,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels} tape={tape}
+            htfLevels={settings.htfLevels} tape={tape} alerts={alerts}
             hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={hints.bookFrame} onChartReader={hints.chartReader}
           />
           <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />

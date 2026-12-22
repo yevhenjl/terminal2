@@ -83,3 +83,22 @@ export function writeHintsHidden(hidden: boolean): void {
     // view state is best effort
   }
 }
+
+const ALERTS_SEEN = "scalp.view.alertsSeen";
+
+/** Exchange time of the last Price Alert firing this browser was told of: later ones are shown when the page opens. */
+export function readAlertsSeen(): number {
+  try {
+    return Number(localStorage.getItem(ALERTS_SEEN)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeAlertsSeen(ts: number): void {
+  try {
+    localStorage.setItem(ALERTS_SEEN, String(ts));
+  } catch {
+    // view state is best effort
+  }
+}

@@ -13,6 +13,8 @@ export const SOUNDS: Record<SoundKind, Tone[]> = {
   long: [{ freq: 660, at: 0, dur: 0.12 }, { freq: 990, at: 0.14, dur: 0.16 }],
   short: [{ freq: 990, at: 0, dur: 0.12 }, { freq: 660, at: 0.14, dur: 0.16 }],
   impulse: [{ freq: 1320, at: 0, dur: 0.07 }, { freq: 1320, at: 0.1, dur: 0.07 }, { freq: 1320, at: 0.2, dur: 0.07 }],
+  // a Price Alert: a bell, two notes struck twice
+  alert: [{ freq: 1175, at: 0, dur: 0.09 }, { freq: 880, at: 0.1, dur: 0.09 }, { freq: 1175, at: 0.24, dur: 0.09 }, { freq: 880, at: 0.34, dur: 0.12 }],
   hintInfo: [{ freq: 523, at: 0, dur: 0.08 }],
   hintWarning: [{ freq: 523, at: 0, dur: 0.08 }, { freq: 523, at: 0.13, dur: 0.08 }],
   hintCritical: [{ freq: 392, at: 0, dur: 0.1 }, { freq: 392, at: 0.14, dur: 0.1 }, { freq: 392, at: 0.28, dur: 0.1 }],
