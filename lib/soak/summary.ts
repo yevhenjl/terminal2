@@ -1,8 +1,10 @@
-/** One sample of the 24 h run (ticket 15, PRD §15): the page's JS heap and the server's `/api/health`. */
+/** One sample of the 24 h run (tickets 15 and 36, PRD §15): the page's JS heap and FPS, and the server's `/api/health`. */
 export interface SoakSample {
   at: number;
-  /** JS heap of the terminal tab, MB (`JSHeapUsedSize` over CDP); null when the page could not be read. */
+  /** JS heap of the terminal tab with its Web Workers, MB (over CDP); null when the page or a worker could not be read. */
   tabHeapMb: number | null;
+  /** The workers' part of `tabHeapMb` (the order book lives there); absent in the runs before M2, which left it out. */
+  workerHeapMb?: number | null;
   /** Server RSS and heap, MB; null when `/api/health` did not answer. */
   serverRssMb: number | null;
   serverHeapMb: number | null;
@@ -21,6 +23,10 @@ export interface SoakSample {
   /** The server's clock offset against Binance and the round trip it came from, ms. */
   clockOffsetMs?: number | null;
   clockRttMs?: number | null;
+  /** FPS of the chart while it is zoomed, measured now and then; null in the samples between. Absent before M2. */
+  fps?: number | null;
+  /** `data-book-status` of the chart: a run with a dead order book would prove nothing about M2. Absent before M2. */
+  bookStatus?: string | null;
 }
 
 export interface SoakTargets {
@@ -30,13 +36,16 @@ export interface SoakTargets {
   weightFrac: number;
   /** Price latency from the event time `E` to the chart, ms. */
   priceLatencyMs: number;
+  /** FPS of the chart with the order book strip, the heatmap and the Fib grid on. */
+  fps: number;
 }
 
 /**
  * PRD §15 and ticket 15: tab < 300 MB, server ≤ 300 MB, REST weight ≤ 50%, no 418, price latency ≤ 1 s on a home
- * network (the user's decision of 2026-12-20; ≤ 300 ms is the target on a VPS near Binance, `--latency-target 300`).
+ * network (the user's decision of 2026-12-20; ≤ 300 ms is the target on a VPS near Binance, `--latency-target 300`),
+ * chart ≥ 50 FPS (ticket 36).
  */
-export const SOAK_TARGETS: SoakTargets = { tabHeapMb: 300, serverRssMb: 300, weightFrac: 0.5, priceLatencyMs: 1000 };
+export const SOAK_TARGETS: SoakTargets = { tabHeapMb: 300, serverRssMb: 300, weightFrac: 0.5, priceLatencyMs: 1000, fps: 50 };
 /** Price latency target on a VPS near Binance (PRD §15). */
 export const VPS_PRICE_LATENCY_MS = 300;
 
@@ -81,6 +90,10 @@ export interface SoakSummary {
   rateLimited429: number;
   /** Median and worst of the per-sample price latency p95, ms. */
   priceLatencyP95: { median: number; max: number } | null;
+  /** Largest heap of the page's Web Workers, MB; null when the run did not read it. */
+  workerHeapMaxMb: number | null;
+  /** Median and worst of the FPS measurements, and how many there were. */
+  fps: { median: number; min: number; count: number } | null;
   checks: SoakCheck[];
   ok: boolean;
 }
@@ -124,6 +137,9 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
   const latencyMedian = medianOf(latencies);
   const latencyMax = maxOf(latencies);
 
+  const fpsValues = numbers(sorted, (s) => s.fps ?? null);
+  const fpsMedian = medianOf(fpsValues);
+
   let longestGapMs = 0;
   for (let i = 1; i < sorted.length; i++) longestGapMs = Math.max(longestGapMs, sorted[i].at - sorted[i - 1].at);
   const missedTab = sorted.filter((s) => s.tabHeapMb === null).length;
@@ -151,6 +167,22 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
     },
     { name: "Падения вкладки", value: String(tabCrashes), target: "0", ok: tabCrashes === 0 },
   ];
+  // the runs of M1 have neither: judged again, they keep their own set of checks
+  if (sorted.some((s) => s.fps !== undefined)) {
+    checks.push({
+      name: "FPS графика (медиана по замерам)",
+      value: fpsMedian === null ? "нет данных" : `${round1(fpsMedian)} (худший замер ${round1(Math.min(...fpsValues))}, замеров ${fpsValues.length})`,
+      target: `≥ ${targets.fps}`,
+      ok: fpsMedian !== null && fpsMedian >= targets.fps,
+    });
+  }
+  if (sorted.some((s) => s.bookStatus !== undefined)) {
+    const live = sorted.filter((s) => s.bookStatus === "live").length;
+    checks.push({
+      name: "Стакан работает", value: `${live} из ${sorted.length} замеров`,
+      target: `≥ ${(1 - MAX_MISSED_FRAC) * 100}%`, ok: live >= sorted.length * (1 - MAX_MISSED_FRAC),
+    });
+  }
   if (plan) {
     const missedMax = Math.max(missedTab, missedServer);
     checks.push(
@@ -183,6 +215,8 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
     bans418,
     rateLimited429,
     priceLatencyP95: latencyMedian === null || latencyMax === null ? null : { median: latencyMedian, max: latencyMax },
+    workerHeapMaxMb: maxOf(numbers(sorted, (s) => s.workerHeapMb ?? null)),
+    fps: fpsMedian === null ? null : { median: round1(fpsMedian), min: round1(Math.min(...fpsValues)), count: fpsValues.length },
     checks,
     ok: checks.every((c) => c.ok),
   };
@@ -193,7 +227,7 @@ export function formatSoakReport(s: SoakSummary): string {
   const time = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
   const mb = (x: number | null) => (x === null ? "—" : `${x} MB`);
   return [
-    `# Прогон M1 (${s.hours} ч): ${s.ok ? "пройден" : "НЕ пройден"}`,
+    `# Прогон терминала (${s.hours} ч): ${s.ok ? "пройден" : "НЕ пройден"}`,
     "",
     `${time(s.startedAt)} → ${time(s.endedAt)} (${s.hours} ч, ${s.samples} замеров; без ответа: вкладка ${s.missedTab}, сервер ${s.missedServer})`,
     "",
@@ -201,7 +235,7 @@ export function formatSoakReport(s: SoakSummary): string {
     "| --- | --- | --- | --- |",
     ...s.checks.map((c) => `| ${c.name} | ${c.value} | ${c.target} | ${c.ok ? "✅" : "❌"} |`),
     "",
-    `Вкладка, среднее за первый / последний час: ${mb(s.tabHeapFirstHourMb)} / ${mb(s.tabHeapLastHourMb)}.`,
+    `Вкладка, среднее за первый / последний час: ${mb(s.tabHeapFirstHourMb)} / ${mb(s.tabHeapLastHourMb)}.${s.workerHeapMaxMb === null ? "" : ` Из них Web Worker (стакан), максимум: ${mb(s.workerHeapMaxMb)}.`}`,
     `Сервер, среднее за первый / последний час: ${mb(s.serverRssFirstHourMb)} / ${mb(s.serverRssLastHourMb)}.`,
     `Ответов 429: ${s.rateLimited429}. Обрывов WebSocket сервера: ${s.wsDrops}. Замеров, где /api/health был degraded: ${s.degradedSamples}.`,
     "",
