@@ -1,8 +1,7 @@
 // Favorites (PRD §9): an ordered list of symbols kept in the server settings (`Settings.favorites`).
 // Pure helpers only; the list itself is saved through `useSettings`.
 
-/** Same format the settings schema accepts for a symbol. */
-const SYMBOL = /^[A-Z0-9]{2,20}$/;
+import { SYMBOL_PATTERN } from "@/lib/exchange/symbol";
 
 /** Adds the symbol at the end, or removes it if it is already there. */
 export function toggleFavorite(favorites: readonly string[], symbol: string): string[] {
@@ -50,7 +49,7 @@ export function parseFavoritesImport(text: string): ImportResult {
   const favorites: string[] = [];
   for (const item of list) {
     const symbol = typeof item === "string" ? item.trim().toUpperCase() : "";
-    if (!SYMBOL.test(symbol)) return { ok: false, error: `Неверный символ: ${JSON.stringify(item)}` };
+    if (!SYMBOL_PATTERN.test(symbol)) return { ok: false, error: `Неверный символ: ${JSON.stringify(item)}` };
     if (!favorites.includes(symbol)) favorites.push(symbol);
   }
   return { ok: true, favorites };

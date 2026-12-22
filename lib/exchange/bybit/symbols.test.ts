@@ -9,6 +9,8 @@ test("prefixes and suffixes of powers of ten from 1000 become a quantity multipl
   expect(splitMultiplier("1000000MOG")).toEqual({ coin: "MOG", multiplier: 1_000_000 });
   expect(splitMultiplier("10000LADYS")).toEqual({ coin: "LADYS", multiplier: 10_000 });
   expect(splitMultiplier("SHIB1000")).toEqual({ coin: "SHIB", multiplier: 1000 });
+  expect(splitMultiplier("1000龙虾")).toEqual({ coin: "龙虾", multiplier: 1000 });
+  expect(splitMultiplier("龙虾1000")).toEqual({ coin: "龙虾", multiplier: 1000 });
   // not a multiplier: 1INCH, 100 is below 1000, a number inside a name
   expect(splitMultiplier("1INCH")).toEqual({ coin: "1INCH", multiplier: 1 });
   expect(splitMultiplier("100X")).toEqual({ coin: "100X", multiplier: 1 });

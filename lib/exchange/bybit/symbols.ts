@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SYMBOL_LETTER as L } from "@/lib/exchange/symbol";
 
 /** A Bybit USDT perpetual that can carry OI for a Binance symbol. */
 export interface BybitInstrument { symbol: string; baseCoin: string; }
@@ -28,15 +29,18 @@ export function parseInstrumentsPage(result: unknown): { instruments: BybitInstr
   return { instruments, nextPageCursor: page.nextPageCursor };
 }
 
+const PREFIXED = new RegExp(`^(10{3,})([${L}][${L}0-9]*)$`, "u");
+const SUFFIXED = new RegExp(`^([${L}][${L}0-9]*?[${L}])(10{3,})$`, "u");
+
 /**
  * A base asset split into the coin and its quantity multiplier: `1000PEPE` → PEPE × 1000, `1000000MOG` →
  * MOG × 10⁶, Bybit's suffix form `SHIB1000` → SHIB × 1000. Only powers of ten from 1000 count, so `1INCH`
  * stays itself.
  */
 export function splitMultiplier(base: string): { coin: string; multiplier: number } {
-  const prefix = /^(10{3,})([A-Z][A-Z0-9]*)$/.exec(base);
+  const prefix = PREFIXED.exec(base);
   if (prefix) return { coin: prefix[2], multiplier: Number(prefix[1]) };
-  const suffix = /^([A-Z][A-Z0-9]*?[A-Z])(10{3,})$/.exec(base);
+  const suffix = SUFFIXED.exec(base);
   if (suffix) return { coin: suffix[1], multiplier: Number(suffix[2]) };
   return { coin: base, multiplier: 1 };
 }

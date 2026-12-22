@@ -1,19 +1,19 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
+import { symbolSchema } from "@/lib/exchange/symbol";
 import type { Settings } from "@/lib/types";
 
 const tf = z.enum(["1m", "5m", "15m", "1h"]);
 const severity = z.enum(["info", "warning", "critical"]);
 const finite = z.number().finite();
-const symbol = z.string().regex(/^[A-Z0-9]{2,20}$/);
 
 // One schema per top-level key: the API replaces a key as a whole, and a stored value that stops
 // fitting its schema (an older version of the app wrote it) falls back to that key's default alone.
 // `satisfies` keeps this in step with the App. A `Settings` type.
 export const settingsSchema = {
   defaultTf: tf,
-  lastSymbol: symbol,
-  favorites: z.array(symbol).refine((list) => new Set(list).size === list.length, "a symbol is listed twice"),
+  lastSymbol: symbolSchema,
+  favorites: z.array(symbolSchema).refine((list) => new Set(list).size === list.length, "a symbol is listed twice"),
   fibOrientation: z.enum(["extension", "retracement"]),
   fibAnchor: z.enum(["candle", "swingLeg"]),
   fibShow: z.boolean(),
