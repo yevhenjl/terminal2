@@ -1253,7 +1253,10 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | hints.oiMove | цена ±0.5%, OI +2% / −1.5% за 15 мин | 11.3, H09, H10 |
 | hints.crowd | funding за 8 ч ≥ 0.05% или ≤ −0.03%; long/short ≥ 2.5 | 11.3, H14 |
 | hints.btcMove | BTC ±1% за 5 мин, β > 1 | 11.3, H20 |
-| hints.cooldownMin | H09 15, H10 15, H11 3, H14 60, H20 5 | 11.3 |
+| hints.wall | до плотности ≤ 0.3%; снято ≥ 70% за ≤ 3 с, без сделок на уровне (запас 0.5 с), не дальше 0.5% от цены; появившаяся в пределах 0.05% — переставлена, а не снята | 11.3, H06, H07 |
+| hints.imbalance | полоса ±0.5%, перевес ≥ 0.4 дольше 10 с | 11.3, H13 |
+| hints.spread | > 3× медианы за 60 мин, не раньше 300 секундных замеров | 11.3, H19 |
+| hints.cooldownMin | H06 5, H07 3, H09 15, H10 15, H11 3, H13 2, H14 60, H19 5, H20 5 | 11.3 |
 | hints.priceGapSec | 30 (дольше без цен — H09, H10, H20 молчат и ждут полного окна) | 11.3 |
 | hints.retentionDays | 90 (срок хранения строк таблицы `hints`) | 11.4 |
 | hints.historyMax | 200 | 11.1 |

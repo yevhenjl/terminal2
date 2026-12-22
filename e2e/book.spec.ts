@@ -267,3 +267,20 @@ test("Walls are found on the replayed books, the top bar shows the imbalance, an
   await page.keyboard.press("b");
   await expect(page.getByTestId("book-imbalance")).toHaveCount(0);
 });
+
+test("a large order laid into the replayed book raises the book Hints: H06 at the Wall, H13 for the imbalance", async ({ page }) => {
+  await mockSettings(page);
+  // the recording is calm: 3000 BTC more on one Bybit bid 0.2% under the price, in the snapshot the worker starts from
+  await page.route(/\/api\/depth\?exchange=bybit/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { b: [string, string][] };
+    const level = body.b.findIndex(([price]) => Number(price) < bookMid * 0.998);
+    body.b[level] = [body.b[level][0], "3000"];
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-book-exchanges", "bybit:live binance:live", { timeout: 30_000 });
+  const toast = (rule: string) => page.locator(`[data-testid="hint-toast"][data-rule="${rule}"]`);
+  await expect(toast("H06")).toHaveText(/Цена у плотности на покупку: 1\d\dM на 470\d\d/, { timeout: 30_000 });
+  await expect(toast("H13")).toHaveText(/Перевес покупателей в стакане \d\d%/, { timeout: 30_000 });
+});

@@ -105,6 +105,8 @@ export interface CandleChartProps {
   scrollTo?: { symbol: string; t: number } | null;
   /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
   onBookStatus?: (key: string | null, status: BookStatus) => void;
+  /** Every frame of the shown order book, for the book Hints; null when the strip shows none. */
+  onBookFrame?: (frame: BookFrame | null) => void;
 }
 
 const NO_HINTS: readonly Hint[] = [];
@@ -153,7 +155,7 @@ const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
   symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape,
-  hints = NO_HINTS, scrollTo = null, onBookStatus,
+  hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -227,7 +229,7 @@ export function CandleChart({
   const bookFrameRef = useRef<BookFrame | null>(null);
   const [stripHover] = useState(() => new StripHoverStore());
   const refreshPriceLineRef = useRef<() => void>(() => {});
-  const callbacks = useRef({ onStatus, onLastCandle, onData, onBookStatus });
+  const callbacks = useRef({ onStatus, onLastCandle, onData, onBookStatus, onBookFrame });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
   const [cache] = useState(() => new SeriesCache());
 
@@ -248,7 +250,7 @@ export function CandleChart({
   /* eslint-enable react-hooks/refs, react-hooks/purity */
 
   useEffect(() => {
-    callbacks.current = { onStatus, onLastCandle, onData, onBookStatus };
+    callbacks.current = { onStatus, onLastCandle, onData, onBookStatus, onBookFrame };
     tapeRef.current = tape;
     clockOffsetRef.current = clockOffsetMs;
     tfRef.current = tf;
@@ -867,6 +869,7 @@ export function CandleChart({
     bookFrameRef.current = null;
     setImbalance(null);
     callbacks.current.onBookStatus?.(null, "idle");
+    callbacks.current.onBookFrame?.(null);
     if (!bookActive) {
       bookClient.close();
       return;
@@ -914,6 +917,7 @@ export function CandleChart({
       primitive.setFrame(frame);
       bookFrameRef.current = frame;
       stripHover.frame(frame);
+      callbacks.current.onBookFrame?.(frame);
       setImbalance({ symbol, bands: frame.imbalance });
       setShownSource((prev) => (prev?.symbol === symbol && prev.source === frame.source ? prev : { symbol, source: frame.source }));
       // Read by the e2e tests: the strip itself is drawn on the canvas

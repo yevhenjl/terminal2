@@ -143,6 +143,17 @@ export class BigTradeTape {
     return sum;
   }
 
+  /** The same sum over the trades of `[sinceMs, untilMs]` (exchange time), as far back as `fillWindowSec` reaches: did trades hit a Wall? */
+  filledBetween(side: "bid" | "ask", from: number, to: number, sinceMs: number, untilMs: number): number {
+    const sell = side === "bid";
+    let sum = 0;
+    for (let i = this.fillHead; i < this.fills.length; i++) {
+      const f = this.fills[i];
+      if (f.sell === sell && f.price >= from && f.price < to && f.time >= sinceMs && f.time <= untilMs) sum += f.usdt;
+    }
+    return sum;
+  }
+
   private place(open: OpenMerge): boolean {
     if (!open.inTape) {
       if (open.usdt < this.threshold()) return false;

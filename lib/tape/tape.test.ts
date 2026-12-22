@@ -89,6 +89,17 @@ describe("big-trade tape (PRD §8)", () => {
     expect(tape.bubbles()[0].usdt).toBe(60_000);
   });
 
+  test("filledBetween: the same sum over the trades of a moment, both ends included", () => {
+    const tape = new BigTradeTape();
+    for (const [time, price, sellerAggressor] of [[1000, 99.5, true], [2000, 99, true], [2000, 99.5, false], [3000, 100, true], [3001, 99.5, true]] as const) {
+      tape.add({ firstId: time, lastId: time, time, price, qty: 1, sellerAggressor });
+    }
+    expect(tape.filledBetween("bid", 99, 100, 1001, 3000)).toBe(99);
+    expect(tape.filledBetween("bid", 99, 100, 1000, 3001)).toBe(298);
+    expect(tape.filledBetween("ask", 99, 100, 0, 9000)).toBe(99.5);
+    expect(tape.filledBetween("bid", 99, 100, 3002, 9000)).toBe(0);
+  });
+
   test("filled at a Wall: aggressor sells in a bid bin, buys in an ask bin, over the last minute", () => {
     const tape = new BigTradeTape();
     tape.add(trade(0, 99.5, 10, true)); // 995 sold into bids at 99.5

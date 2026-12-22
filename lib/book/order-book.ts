@@ -1,9 +1,10 @@
 import { DEFAULTS } from "@/config/defaults";
-import type { BookSource } from "@/lib/types";
+import type { BookBin, BookSource } from "@/lib/types";
 import { aggregateBooks, binIndex, binStep, type Aggregated, type BookInput } from "./bins";
 import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
 import { HeatmapRecorder, type HeatmapFrame } from "./heatmap";
+import { PullWatch, type LevelPart, type VanishedWall } from "./pull-watch";
 import { findWalls, imbalance, WallTracker, type PulledWall, type Wall, type WallSide } from "./walls";
 
 export type BookExchange = "bybit" | "binance";
@@ -36,6 +37,8 @@ export interface BookFrame extends Aggregated {
   walls: Wall[];
   /** Walls pulled in the last few seconds («снята»). */
   pulled: PulledWall[];
+  /** Walls that left the book without price at their level, for the Hint H07. */
+  vanished: VanishedWall[];
   /**
    * «Дисбаланс стакана» per band of `book.imbalance.bandsPct`: null without a mid or orders. `partial` when the band
    * reaches past the coverage of every book of the source (Binance alone: its 1000 levels end near ±0.3% on BTC).
@@ -52,6 +55,7 @@ export class OrderBook {
   private symbol = "";
   private options: BookOptions = { source: DEFAULTS.book.source, rpi: false };
   private readonly walls = new WallTracker();
+  private readonly pulls = new PullWatch();
   /** The exchanges whose books fed the last frame: when that set changes the Walls start over (no false «снята»). */
   private wallInputs = "";
   /** Newest book time seen and the clock when it moved: on a quiet book the Walls' time still runs. */
@@ -70,7 +74,7 @@ export class OrderBook {
 
   open(symbol: string, options: BookOptions = this.options): void {
     if (symbol !== this.symbol) {
-      this.walls.reset();
+      this.resetWalls();
       this.heat.reset();
       this.tickSize = null;
       this.bybit.close();
@@ -82,7 +86,7 @@ export class OrderBook {
 
   configure(options: BookOptions): void {
     // another set of books: the Walls of the previous one are not these
-    if (options.source !== this.options.source) this.walls.reset();
+    if (options.source !== this.options.source) this.resetWalls();
     this.options = options;
     if (!this.symbol) return;
     const { source } = options;
@@ -102,12 +106,17 @@ export class OrderBook {
 
   close(): void {
     this.symbol = "";
-    this.walls.reset();
+    this.resetWalls();
     this.heat.reset();
     this.heatKey = "";
     this.tickSize = null;
     this.bybit.close();
     this.binance.close();
+  }
+
+  private resetWalls(): void {
+    this.walls.reset();
+    this.pulls.reset();
   }
 
   /** Status of the book the strip shows (for the status messages between frames). */
@@ -214,18 +223,19 @@ export class OrderBook {
     const maxUsdt = bins.reduce((m, b) => Math.max(m, b.bidUsdt, b.askUsdt), 0);
     let walls: Wall[] = [];
     let pulled: PulledWall[] = [];
+    let vanished: VanishedWall[] = [];
     // a book of «Сумма» that resyncs, or the fall-back to Binance, changes what the bins hold: a Wall that was mostly
     // the other book's would read as pulled
     const inputsKey = `${source}|${fed.join(",")}`;
     if (inputsKey !== this.wallInputs) {
       this.wallInputs = inputsKey;
-      this.walls.reset();
+      this.resetWalls();
     }
     if (ts !== this.lastTs.ts) this.lastTs = { ts, at: this.clock() };
     // book time, run on by the clock while no book moves (a quiet symbol still confirms its Walls and clears «снята»)
     const now = ts + Math.max(0, this.clock() - this.lastTs.at);
     if (mid === null || inputs.length === 0) {
-      this.walls.reset();
+      this.resetWalls();
     } else {
       // the window of rule 1 stops where no book of the source knows anything more; the stats keep to where all do
       const edge = (side: "bid" | "ask", widest: boolean) => {
@@ -244,8 +254,18 @@ export class OrderBook {
         common: coverage.length > 1 ? { bid: edge("bid", false), ask: edge("ask", false) } : undefined,
       });
       ({ walls, pulled } = this.walls.update(candidates, {
-        now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from, to),
+        now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from - step * 1e-7, to - step * 1e-7),
       }));
+      let byBin: Map<number, BookBin> | null = null;
+      vanished = this.pulls.update(walls, {
+        now, step,
+        usdt: (side, bin) => {
+          byBin ??= new Map(all.bins.map((b) => [binIndex((b.from + b.to) / 2, step), b]));
+          const found = byBin.get(bin);
+          return found ? (side === "bid" ? found.bidUsdt : found.askUsdt) : 0;
+        },
+        parts: (side, wanted) => levelParts(inputs, coverage, side, step, wanted),
+      });
       for (const bin of bins) {
         const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);
         if (!wall) continue;
@@ -266,7 +286,7 @@ export class OrderBook {
     });
     return {
       symbol: this.symbol, status: combined(exchanges.map((e) => e.status)), source, exchanges, step, bins, maxUsdt, coverage, rpi, ts,
-      mid, walls, pulled, imbalance: bands,
+      mid, walls, pulled, vanished, imbalance: bands,
     };
   }
 }
@@ -288,6 +308,28 @@ function midOf(inputs: readonly BookInput[]): number | null {
     for (const p of input.sides.asks.keys()) if (p / input.priceDiv < ask && inside(p, false, input.clip)) ask = p / input.priceDiv;
   }
   return Number.isFinite(bid) && Number.isFinite(ask) ? (bid + ask) / 2 : null;
+}
+
+/** Each live book at the bins `wanted` of `side`: one pass over its levels, whatever the number of bins. `coverage` goes with `inputs`. */
+function levelParts(
+  inputs: readonly BookInput[], coverage: BookFrame["coverage"], side: WallSide, step: number, wanted: ReadonlySet<number>,
+): (bin: number) => LevelPart[] {
+  const isBid = side === "bid";
+  const books = inputs.map((input, i) => {
+    const held = new Set<number>();
+    let bestBin: number | null = null;
+    for (const p of (isBid ? input.sides.bids : input.sides.asks).keys()) {
+      if (!inside(p, isBid, input.clip)) continue;
+      const bin = binIndex(p / input.priceDiv, step);
+      if (bestBin === null || (isBid ? bin > bestBin : bin < bestBin)) bestBin = bin;
+      if (wanted.has(bin)) held.add(bin);
+    }
+    const { exchange, bid, ask } = coverage[i];
+    // the bin of the edge itself is known only in part
+    const known = (bin: number) => (isBid ? bid === null || bin > binIndex(bid, step) : ask === null || bin < binIndex(ask, step));
+    return { exchange, held, bestBin, known };
+  });
+  return (bin) => books.map(({ exchange, held, bestBin, known }) => ({ exchange, holds: held.has(bin), bestBin, known: known(bin) }));
 }
 
 /**

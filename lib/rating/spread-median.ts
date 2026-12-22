@@ -15,6 +15,19 @@ export class SpreadMedian {
     this.prune(list, t);
   }
 
+  /** Samples kept of a symbol. */
+  count(symbol: string): number {
+    return this.samples.get(symbol)?.length ?? 0;
+  }
+
+  /** Drops what has left the window, of every symbol. */
+  pruneAll(now: number): void {
+    for (const [symbol, list] of this.samples) {
+      this.prune(list, now);
+      if (list.length === 0) this.samples.delete(symbol);
+    }
+  }
+
   /** The median spread in bps over the window ending at `now`; null without a sample in it. */
   median(symbol: string, now: number): number | null {
     const list = this.samples.get(symbol);

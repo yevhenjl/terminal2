@@ -15,6 +15,16 @@ test("spread median over the last 5 minutes", () => {
   expect(m.median("Y", 0)).toBeNull();
 });
 
+test("the samples are counted per symbol; pruneAll forgets what left the window, of every symbol", () => {
+  const m = new SpreadMedian(300_000);
+  m.add("X", 0, 9);
+  m.add("X", 100_000, 1);
+  m.add("Y", 0, 1);
+  expect([m.count("X"), m.count("Y"), m.count("Z")]).toEqual([2, 1, 0]);
+  m.pruneAll(300_000);
+  expect([m.count("X"), m.count("Y")]).toEqual([1, 0]);
+});
+
 test("!bookTicker and !markPrice@arr@1s parsing", () => {
   expect(parseBookTicker({ e: "bookTicker", s: "BTCUSDT", b: "99.99", a: "100.01", B: "1", A: "1", u: 1, E: 1, T: 1 }))
     .toEqual({ symbol: "BTCUSDT", bid: 99.99, ask: 100.01 });

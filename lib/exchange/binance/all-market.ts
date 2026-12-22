@@ -6,10 +6,12 @@ import { decimal } from "./zod";
 
 export const ALL_BOOK_TICKER = "!bookTicker";
 export const ALL_MARK_PRICE = "!markPrice@arr@1s";
+/** One symbol's best bid / ask in real time, on `/public` as well; the event is the one of `!bookTicker`. */
+export const bookTickerStreamName = (symbol: string): string => `${symbol.toLowerCase()}@bookTicker`;
 
 const bookTicker = z.object({ e: z.literal("bookTicker"), s: z.string(), b: decimal, a: decimal });
 
-/** Best bid / ask of one symbol from a `!bookTicker` event; null for any other message or a crossed / empty book. */
+/** Best bid / ask of one symbol from a `!bookTicker` or `<symbol>@bookTicker` event; null for any other message or a crossed / empty book. */
 export function parseBookTicker(raw: unknown): { symbol: string; bid: number; ask: number } | null {
   const parsed = bookTicker.safeParse(raw);
   if (!parsed.success) return null;

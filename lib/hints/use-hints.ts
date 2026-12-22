@@ -3,17 +3,22 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULTS } from "@/config/defaults";
 import type { BookStatus } from "@/lib/book/book-engine";
+import type { BookFrame } from "@/lib/book/order-book";
+import { bookTickerStreamName, parseBookTicker, spreadBps } from "@/lib/exchange/binance/all-market";
 import { hintSound } from "@/lib/notify/filter";
 import type { SoundPlayer } from "@/lib/notify/sounds";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import { isStale } from "@/lib/chart/stale";
 import type { Settings, TF } from "@/lib/types";
 import { readHintsHidden, writeHintsHidden } from "@/lib/view-state";
+import { browserWsManager } from "@/lib/ws/browser-manager";
+import { BookFeed, withoutTrades, type FilledBetween } from "./book-feed";
 import { BookWatch } from "./book-watch";
 import { HintCenter, type HintView } from "./center";
 import { ClientHintRunner } from "./client-runner";
 import { HintOutbox } from "./outbox";
-import { hintRuleSettings } from "./rules";
+import { hintRuleSettings, type ClientHintContext } from "./rules";
+import { SpreadWatch } from "./spread-watch";
 
 export interface UseHintsOptions {
   symbol: string;
@@ -24,6 +29,8 @@ export interface UseHintsOptions {
   clockOffsetMs: number;
   /** Local time of the last market data from the exchange. */
   lastDataAt: () => number;
+  /** USDT the aggressors filled of a Wall's bin between two moments (exchange time), from the symbol's trades. */
+  filledBetween: FilledBetween;
 }
 
 export interface UseHints extends HintView {
@@ -34,19 +41,23 @@ export interface UseHints extends HintView {
   candleClosed: () => void;
   /** Status of the shown order book; a null key while the strip is hidden. */
   bookStatus: (key: string | null, status: BookStatus) => void;
+  /** Every frame of the shown order book; null when the strip shows none (hidden, another symbol). */
+  bookFrame: (frame: BookFrame | null) => void;
 }
 
 /**
  * The Hints of the chart (PRD §11): server Hints from `/api/stream`, the browser's own rules, their cards, history,
  * sounds, and the `hints` table for the browser's ones.
  */
-export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt }: UseHintsOptions): UseHints {
+export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween }: UseHintsOptions): UseHints {
   const { hints: hub, signals } = useServerStream();
   const [center] = useState(() => new HintCenter());
   const [book] = useState(() => new BookWatch());
+  const [feed] = useState(() => new BookFeed());
+  const [spread] = useState(() => new SpreadWatch());
   const view = useSyncExternalStore(center.subscribe, center.get, center.get);
-  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt });
-  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt }; });
+  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween });
+  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween }; });
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
   useEffect(() => center.configure(settings.hints), [center, settings.hints]);
@@ -66,12 +77,43 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     [signals, center],
   );
 
+  // H19 alone reads the real-time quotes, up to hundreds a second: no stream while the rule is off
+  const spreadOn = hintRuleSettings(settings.hints, "H19").enabled;
+  useEffect(() => {
+    if (!spreadOn) return;
+    spread.prune(Date.now());
+    const ws = browserWsManager();
+    const offQuotes = ws.subscribe("public", [bookTickerStreamName(symbol)], (message) => {
+      const quote = parseBookTicker(message);
+      if (quote?.symbol === symbol) spread.tick(symbol, spreadBps(quote.bid, quote.ask));
+    });
+    const offStatus = ws.onStatus((route, status) => { if (route === "public" && status !== "open") spread.lost(); });
+    return () => {
+      offQuotes();
+      offStatus();
+      spread.lost();
+    };
+  }, [spread, symbol, spreadOn]);
+
   const runnerRef = useRef<ClientHintRunner | null>(null);
   useEffect(() => {
     const outbox = new HintOutbox();
+    const clientContext = (now: number): ClientHintContext => {
+      const { symbol: shown, lastDataAt: dataAt, filledBetween: filled } = latest.current;
+      const reading = feed.read(shown, now);
+      return {
+        dataAgeMs: now - dataAt(),
+        bookLostMs: book.lostMs(now),
+        walls: reading?.walls ?? [],
+        // without the trades' socket «no trades» would only mean that none were heard
+        pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
+        imbalance: reading?.imbalance ?? null,
+        spread: spread.read(shown, now),
+      };
+    };
     const runner = new ClientHintRunner({
       chart: () => latest.current,
-      context: () => ({ dataAgeMs: Date.now() - latest.current.lastDataAt(), bookLostMs: book.lostMs(Date.now()) }),
+      context: () => clientContext(Date.now()),
       now: () => Date.now() + latest.current.clockOffsetMs,
       enabled: (id) => hintRuleSettings(latest.current.settings.hints, id).enabled,
       onRaised: (raised) => {
@@ -94,7 +136,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
       runner.stop();
       runnerRef.current = null;
     };
-  }, [center, book]);
+  }, [center, book, feed, spread]);
 
   const dismiss = useCallback((id: string) => center.dismiss(id), [center]);
   const toggleHidden = useCallback(() => {
@@ -104,5 +146,6 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   }, [center]);
   const candleClosed = useCallback(() => runnerRef.current?.evaluate(), []);
   const bookStatus = useCallback((key: string | null, status: BookStatus) => book.update(key, status, Date.now()), [book]);
-  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus };
+  const bookFrame = useCallback((frame: BookFrame | null) => feed.update(frame, Date.now()), [feed]);
+  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame };
 }
