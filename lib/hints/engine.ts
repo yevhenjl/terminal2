@@ -8,6 +8,8 @@ interface RuleState {
   /** The Hint raised in the current run of the condition, or null (it came back within the cooldown). */
   hint: Hint | null;
   raisedAt: number;
+  /** `HintRule.left` was so at some moment since then. */
+  left?: boolean;
 }
 
 export interface HintStep {
@@ -74,6 +76,9 @@ export class HintEngine<Ctx> {
   ): void {
     const state = this.states.get(key)?.get(level);
     const held = state?.held ?? null;
+    // our clock ran ahead when it was raised and was put right since: the cooldown must not wait for that moment
+    if (state) state.raisedAt = Math.min(state.raisedAt, nowMs);
+    if (state && ctx && !state.left) state.left = rule.left?.(ctx, state.raisedAt);
     const payload = ctx && rule.evaluate({ ...ctx, active: held !== null, held });
     if (ctx === null || payload === null) {
       if (state) this.end(state, out.ended);
@@ -82,7 +87,7 @@ export class HintEngine<Ctx> {
     // another variant took over (the other side is liquidated now): what the Hint says is no longer so
     if (state && held && rule.variant && rule.variant(held) !== rule.variant(payload)) this.end(state, out.ended);
     // the hysteresis only keeps a Hint; a repeat has to reach the full threshold like the first one
-    const due = isDue(rule, state, held, tf, nowMs) && (!state || !rule.again || rule.again(ctx, state.raisedAt));
+    const due = isDue(rule, state, held, tf, nowMs) && (!state || !rule.left || state.left);
     const fresh = !due ? null
       : held === null ? payload : rule.evaluate({ ...ctx, active: false, held: null });
     if (fresh === null) {

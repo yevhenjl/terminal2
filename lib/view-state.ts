@@ -88,7 +88,7 @@ export function writeHintsHidden(hidden: boolean): void {
 
 const HINTS_RAISED = "scalp.view.hintsRaised";
 
-/** When the page's own Hints last came. Of this tab only: a new one starts with no cards, and may repeat them. */
+/** When the page's own Hints last came. Of this tab only: a new one shows no cards yet, so it may repeat them. */
 export function readHintsRaised(): RaisedAt[] {
   try {
     const stored: unknown = JSON.parse(sessionStorage.getItem(HINTS_RAISED) ?? "[]");

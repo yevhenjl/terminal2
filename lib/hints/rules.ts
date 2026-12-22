@@ -31,8 +31,8 @@ export interface HintRule<Ctx> {
   cooldownBars?: number;
   /** The Hint is about entering the condition: it does not repeat while the condition goes on. */
   oncePerRun?: boolean;
-  /** Past the cooldown, may the Hint raised at this moment (exchange time) come again? Without it, yes. */
-  again?: (ctx: Ctx, raisedAt: number) => boolean;
+  /** Whether the condition has clearly been left since `raisedAt` (exchange time): the Hint comes again only after that, besides the cooldown. */
+  left?: (ctx: Ctx, raisedAt: number) => boolean;
   /**
    * For a rule with a cooldown per level (H21, H22): the context narrowed to each level, by the level's key. Every level
    * has a state of its own, shared by the timeframes.
@@ -155,7 +155,7 @@ export interface ClientHintContext {
 /** A rule about the chart's candles, the lines drawn over them, or funding. */
 const chartRule = (
   id: RuleId<"client">, evaluate: HintRule<ClientHintContext>["evaluate"],
-  options: Pick<HintRule<ClientHintContext>, "oncePerRun" | "again" | "anyTf" | "variant" | "split"> = {},
+  options: Pick<HintRule<ClientHintContext>, "oncePerRun" | "left" | "anyTf" | "variant" | "split"> = {},
 ): HintRule<ClientHintContext> => ({
   id, severity: HINT_CATALOG[id].severity, scope: "client", ...cooldownOf(id), ...options, evaluate,
 });
@@ -318,13 +318,15 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
       ? { zone: zone.role, tf: levels.htf, from: zone.lo, to: zone.hi, s: zone.strength, dist: round(distPct, 3) } : null;
   }, {
     anyTf: true, split: (ctx) => withLevels(ctx, zoneLevels(ctx)),
-    // one Hint a stay. The candles tell of a stay's end also when the page watched another chart or was reloaded meanwhile
-    again: ({ chart }, raisedAt) => {
+    // one Hint a stay. The candles tell of a stay's end also when the page watched another chart or was reloaded meanwhile;
+    // in the candle of the Hint itself only the price now does, because the price came to the zone in it
+    left: ({ chart }, raisedAt) => {
       const zone = chart?.levels?.zones[0];
       if (!chart || !zone) return false;
       const far = CFG.zone.leftPct / 100;
-      const left = ({ t, h, l }: Candle) => t >= raisedAt && (h > zone.hi * (1 + far) || l < zone.lo * (1 - far));
-      return chart.candles[0].t > raisedAt || chart.candles.some(left);
+      const away = (low: number, high: number) => high > zone.hi * (1 + far) || low < zone.lo * (1 - far);
+      const price = priceOf(chart);
+      return chart.candles[0].t > raisedAt || away(price, price) || chart.candles.some(({ t, h, l }) => t >= raisedAt && away(l, h));
     },
   }),
   chartRule("H22", ({ chart }) => {
