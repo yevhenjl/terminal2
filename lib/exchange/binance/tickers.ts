@@ -7,10 +7,13 @@ export interface MiniTicker {
   last: number;
   open24h: number;
   quoteVolume24h: number;
+  /** Event time (`E`), ms: a frame can come seconds after it. */
+  ts: number;
 }
 
 const miniTicker = z.object({
   e: z.literal("24hrMiniTicker"),
+  E: z.number(),
   s: z.string(),
   c: decimal,
   o: decimal,
@@ -28,8 +31,8 @@ export function parseMiniTickerFrame(raw: unknown): MiniTicker[] | null {
   for (const item of raw) {
     const parsed = miniTicker.safeParse(item);
     if (!parsed.success) continue;
-    const { s, c, o, q } = parsed.data;
-    out.push({ symbol: s, last: c, open24h: o, quoteVolume24h: q });
+    const { E, s, c, o, q } = parsed.data;
+    out.push({ symbol: s, last: c, open24h: o, quoteVolume24h: q, ts: E });
   }
   return out;
 }

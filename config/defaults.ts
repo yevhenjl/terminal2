@@ -534,6 +534,9 @@ export const DEFAULTS = {
     retryMaxSec: 300,
     // The server's last price tells which side a new alert starts on only while it is this fresh
     priceFreshSec: 2,
+    // The exchange's price frames can come seconds late (5.6 s seen live), and a price from before the alert must not fire
+    // it. One more than this old is not late: the clocks disagree (a recording is played, ours is not measured yet)
+    priceLateMaxSec: 60,
     // The page's report that it saw a crossing first: tried for a minute, longer than a restart of the server
     report: { attempts: 12, retrySec: 5 },
     // «Не сохранено» over the chart

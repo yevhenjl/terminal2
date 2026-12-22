@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
+import type { MiniTicker } from "@/lib/exchange/binance/tickers";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { Candle, PriceAlert, Side, TF } from "@/lib/types";
 import type { WsManager } from "@/lib/ws/ws-manager";
@@ -21,6 +22,9 @@ export interface AlertWatcherOptions {
   log?: Logger;
 }
 
+/** One symbol of a `!miniTicker@arr` frame. `ts`: its event time, ms. */
+export type PriceTick = Pick<MiniTicker, "symbol" | "last" | "ts">;
+
 export interface AlertListener {
   /** The set of active alerts, or one of them, changed other than by firing. */
   onChanged: () => void;
@@ -34,6 +38,9 @@ export class AlertError extends Error {
   }
 }
 
+/** `since`: when its level was set, exchange time; what the price was before that says nothing about it. 0: before this process. */
+interface Watched extends StoredAlert { since: number }
+
 type ClosedCandle = Pick<Candle, "t" | "c">;
 
 /**
@@ -42,11 +49,11 @@ type ClosedCandle = Pick<Candle, "t" | "c">;
  * would do for 5m and 15m of the Universe only, and an alert may be about any symbol and timeframe.
  */
 export class AlertWatcher {
-  private readonly active = new Map<string, StoredAlert>();
-  /** The last price of every symbol, and when it came. */
+  private readonly active = new Map<string, Watched>();
+  /** The last price of every symbol, and the moment it is from. */
   private readonly prices = new Map<string, { last: number; at: number }>();
   /** Firings the table did not take, by alert id; written again until it does. */
-  private readonly unsaved = new Map<string, { firing: AlertFiring; watched: StoredAlert }>();
+  private readonly unsaved = new Map<string, { firing: AlertFiring; watched: Watched }>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The last closed candle by `SYMBOL|tf`, for the timeframes that close alerts wait for. */
   private readonly closes = new Map<string, ClosedCandle | null>();
@@ -145,26 +152,28 @@ export class AlertWatcher {
   }
 
   /** One `!miniTicker@arr` frame. */
-  onPrices(ticks: readonly { symbol: string; last: number }[]): void {
-    const at = this.opts.now();
-    const now = new Map(ticks.map((t) => [t.symbol, t.last]));
-    for (const [symbol, last] of now) this.prices.set(symbol, { last, at });
+  onPrices(ticks: readonly PriceTick[]): void {
+    const now = this.opts.now();
+    const came = new Map(ticks.map(({ symbol, last, ts }) => [symbol, { last, at: priceTime(ts, now) }]));
+    for (const [symbol, price] of came) this.prices.set(symbol, price);
     for (const watched of [...this.active.values()]) {
-      const price = now.get(watched.alert.symbol);
-      if (watched.alert.trigger === "tick" && price !== undefined) this.step(watched, price);
+      const price = came.get(watched.alert.symbol);
+      if (watched.alert.trigger === "tick" && price !== undefined && price.at >= watched.since) this.step(watched, price.last);
     }
   }
 
-  private find(id: string): StoredAlert {
+  private find(id: string): Watched {
     this.load();
-    const known = this.active.get(id) ?? this.unsaved.get(id)?.watched ?? this.opts.store().get(id);
-    if (!known) throw new AlertError(404, "no such alert");
-    return known;
+    const known = this.active.get(id) ?? this.unsaved.get(id)?.watched;
+    if (known) return known;
+    const stored = this.opts.store().get(id);
+    if (!stored) throw new AlertError(404, "no such alert");
+    return { ...stored, since: 0 };
   }
 
   private load(): void {
     if (this.loaded) return;
-    for (const stored of this.opts.store().active()) this.active.set(stored.alert.id, stored);
+    for (const stored of this.opts.store().active()) this.active.set(stored.alert.id, { ...stored, since: 0 });
     this.loaded = true;
     this.watchCloses();
   }
@@ -180,8 +189,8 @@ export class AlertWatcher {
   }
 
   /** Stores the alert and watches it; `keep`: its level is the same, so is the side the price was on. */
-  private put(alert: PriceAlert, { seen, keep }: { seen?: number; keep?: StoredAlert }): void {
-    const watched: StoredAlert = { alert, cross: keep?.cross ?? NO_SIDE };
+  private put(alert: PriceAlert, { seen, keep }: { seen?: number; keep?: Watched }): void {
+    const watched: Watched = { alert, cross: keep?.cross ?? NO_SIDE, since: keep?.since ?? this.opts.now() };
     if (!keep) {
       const price = alert.trigger === "tick" ? (seen ?? this.freshPrice(alert.symbol)) : this.closes.get(closeKey(alert))?.c;
       if (price !== undefined) watched.cross = cross(NO_SIDE, alert.price, price).state;
@@ -200,7 +209,7 @@ export class AlertWatcher {
     return known && this.opts.now() - known.at <= CFG.priceFreshSec * 1000 ? known.last : undefined;
   }
 
-  private step(watched: StoredAlert, price: number, candleTime?: number): void {
+  private step(watched: Watched, price: number, candleTime?: number): void {
     const { state, crossed } = cross(watched.cross, watched.alert.price, price);
     if (state === watched.cross) return;
     watched.cross = state;
@@ -211,7 +220,7 @@ export class AlertWatcher {
     this.write(() => this.opts.store().save(watched));
   }
 
-  private fire(watched: StoredAlert, side: Side, price: number, candleTime?: number): void {
+  private fire(watched: Watched, side: Side, price: number, candleTime?: number): void {
     const firing = fire(watched.alert, this.opts.now(), side, price, candleTime);
     watched.alert = firing.alert;
     if (!firing.alert.active) {
@@ -295,6 +304,12 @@ export class AlertWatcher {
     }
   }
 }
+
+/**
+ * The moment a price is from, by the exchange's clock. Clocks that clearly disagree say nothing about its age, and then it
+ * is the moment it came.
+ */
+const priceTime = (ts: number, now: number): number => (ts < now && now - ts <= CFG.priceLateMaxSec * 1000 ? ts : now);
 
 const closeKey = ({ symbol, tf }: Pick<PriceAlert, "symbol" | "tf">): string => `${symbol}|${tf}`;
 const splitKey = (key: string): [string, TF] => key.split("|") as [string, TF];
