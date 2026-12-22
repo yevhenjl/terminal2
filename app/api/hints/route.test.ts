@@ -40,3 +40,29 @@ test("a Hint of a symbol with a non-Latin name goes through, and does not take t
   expect((await post({ hints: [other] })).status).toBe(204);
   expect(journal.recent(1)[0].symbol).toBe("龙虾USDT");
 });
+
+test("the table tells when each rule last raised a Hint of a symbol, for the cooldowns after a restart", () => {
+  const hints = [1000, 2000].map((ts) => makeHint({ ruleId: "H09", ts, symbol: "ETHUSDT", tf: "15m", payload: { oi: 2, price: 1 } }));
+  const h14 = makeHint({ ruleId: "H14", ts: 1500, symbol: "ETHUSDT", payload: { crowd: "long" } });
+  const own = new HintJournal(openDb(":memory:"));
+  own.record([...hints, h14]);
+  expect(own.lastRaised(0)).toEqual(expect.arrayContaining([
+    { ruleId: "H09", symbol: "ETHUSDT", tf: "15m", ts: 2000 }, { ruleId: "H14", symbol: "ETHUSDT", ts: 1500 },
+  ]));
+  expect(own.lastRaised(1501)).toHaveLength(1);
+});
+
+test("rows older than 90 days are deleted, at most once an hour", () => {
+  const own = new HintJournal(openDb(":memory:"));
+  const day = 86_400_000;
+  const add = (ts: number) => own.record([makeHint({ ruleId: "H09", ts, symbol: "ETHUSDT", tf: "15m", payload: { oi: 2, price: 1 } })]);
+  const stored = () => own.recent().map((h) => h.ts);
+  add(0);
+  add(60_000);
+  add(90 * day);
+  expect(stored()).toEqual([90 * day, 60_000, 0]); // exactly 90 days old: kept
+  add(90 * day + 60_001);
+  expect(stored()).toHaveLength(4); // within the hour after the last deletion
+  add(90 * day + 3_600_000);
+  expect(stored()).toEqual([90 * day + 3_600_000, 90 * day + 60_001, 90 * day]);
+});

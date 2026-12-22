@@ -186,7 +186,7 @@ export class RatingEngine {
   }
 
   /** Funding per 8 h in percent (PRD §2: rate₈ₕ = rate · 8 / fundingIntervalHours); null until both are known. */
-  private funding8hPct(symbol: string): number | null {
+  funding8hPct(symbol: string): number | null {
     const f = this.funding.get(symbol);
     if (!f || !this.fundingIntervals) return null;
     const interval = this.fundingIntervals.get(symbol) ?? DEFAULTS.funding.normalize.defaultIntervalH;

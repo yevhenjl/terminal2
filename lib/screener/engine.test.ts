@@ -3,6 +3,7 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
 import Database from "better-sqlite3";
 import { migrate } from "@/lib/db/migrate";
+import { HintJournal } from "@/lib/hints/journal";
 import { LiquidationStore } from "@/lib/liquidations/store";
 import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
@@ -527,5 +528,162 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
     expect(journal.find((j) => j.symbol === "SOLUSDT" && j.event === "raised")?.payload).toMatchObject({ sr: 74.2 });
     expect(journal.find((j) => j.symbol === "DOGEUSDT")?.payload).not.toHaveProperty("sr");
     engine.stop();
+  });
+});
+
+describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
+  function setupRules(over: Partial<ConstructorParameters<typeof ScreenerEngine>[0]> = {}) {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const db = new Database(":memory:");
+    migrate(db);
+    const candles = Array.from({ length: 12 }, (_, i) => ({ t: i, qv: 2_000_000, closed: true })) as Candle[]; // 400K a minute
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => [],
+      members: () => new Set(["SOLUSDT"]), rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+      closed5m: (s: string) => (s === "SOLUSDT" ? candles : null),
+    } as unknown as BreakoutScreener;
+    const rating = {
+      start: () => {}, stop: () => {}, tick: () => null, latest: () => ({ rows: [], betas: { BTCUSDT: 1, SOLUSDT: 1.4, DOGEUSDT: 0.8 } }),
+      instantSr: () => null,
+    } as unknown as RatingEngine;
+    const journal = new HintJournal(db);
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [],
+      now: () => Date.now(), log: quietLog, breakout, rating, hintJournal: (h) => journal.record(h), lastHints: (since) => journal.lastRaised(since),
+      liquidations: new LiquidationTracker({ ws, store: () => new LiquidationStore(db), log: quietLog }), ...over,
+    });
+    const sent: { hints: string[]; ended: string[] }[] = [];
+    engine.onEvent((e) => {
+      if (e.type === "hint") sent.push({ hints: e.data.hints.map((h) => `${h.ruleId} ${h.symbol}`).sort(), ended: e.data.ended });
+    });
+    return { engine, journal, sent };
+  }
+  const all = (btc: number, sol: number, doge: number) => frame(mini("BTCUSDT", btc), mini("SOLUSDT", sol), mini("DOGEUSDT", doge));
+  /** The stream goes on for `ms`, with another coin's price only: nobody's price here moves. */
+  const live = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 10_000) {
+      frame(mini("QUIETUSDT", 1));
+      await advance(Math.min(left, 10_000));
+    }
+  };
+
+  test("H20 for the symbols with β > 1, in the same event as the derived Hints of that second", async () => {
+    const { engine, sent, journal } = setupRules();
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await live(300_000);
+    all(101, 106, 101);
+    await advance(3000);
+    expect(sent).toEqual([{ hints: ["H05 SOLUSDT", "H20 SOLUSDT"], ended: [] }]);
+    expect(journal.recent().find((h) => h.ruleId === "H20")).toMatchObject({ tf: "5m", payload: { side: "long", pct: 1, beta: 1.4 } });
+    engine.stop();
+  });
+
+  test("H11 from the live stream at half the hour's average minute; its end is published once the minute is over", async () => {
+    const { engine, sent, journal } = setupRules();
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    const liquidate = (s: string, usdt: number) => server.push("market", { e: "forceOrder", o: { s, S: "SELL", ap: "1", z: String(usdt), T: Date.now() } });
+    liquidate("SOLUSDT", 150_000);
+    liquidate("DOGEUSDT", 99_999); // outside the Universe: from 50M in 24 h, below the floor of 100K
+    await advance(30_000);
+    expect(sent).toEqual([]);
+    liquidate("SOLUSDT", 50_000);
+    await advance(1000);
+    expect(sent).toEqual([{ hints: ["H11 SOLUSDT"], ended: [] }]);
+    const [hint] = journal.recent();
+    expect(hint).toMatchObject({ severity: "critical", tf: "1m", payload: { liquidated: "long", usdt: 200_000, threshold: 200_000 } });
+    await advance(60_000);
+    expect(sent.slice(1)).toEqual([{ hints: [], ended: [hint.id] }]);
+    engine.stop();
+  });
+
+  test("H09 compares the price of 15 minutes ago with the OI change of the same 15 minutes", async () => {
+    let oi: number | null = 1.996; // shown as 2.00, still below the threshold
+    const { engine, sent } = setupRules({ oiChange15m: (s) => (s === "SOLUSDT" ? oi : null) });
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await live(14 * 60_000);
+    frame(mini("SOLUSDT", 100.6));
+    await live(30_000);
+    expect(sent).toEqual([]); // no price of 15 minutes ago yet
+    await live(60_000);
+    expect(sent).toEqual([]);
+    oi = 2;
+    await advance(1000);
+    expect(sent).toEqual([{ hints: ["H09 SOLUSDT"], ended: [] }]);
+    engine.stop();
+  });
+
+  test("no H09 and no H20 from prices carried over a gap of the stream, until a whole window has passed after it", async () => {
+    const { engine, sent } = setupRules({ oiChange15m: (s) => (s === "SOLUSDT" ? 5 : null) });
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await live(60_000);
+    frame(mini("SOLUSDT", 101));
+    await advance(16 * 60_000); // the stream is gone, Bybit's OI is not
+    expect(sent).toEqual([]);
+    all(102, 102, 100); // ten minutes of drift are not a move of five
+    await live(299_000);
+    expect(sent).toEqual([]);
+    frame(mini("BTCUSDT", 103.1));
+    await live(3000);
+    expect(sent).toEqual([{ hints: ["H20 SOLUSDT"], ended: [] }]);
+    engine.stop();
+  });
+
+  test("H11 outside the Universe takes the average minute of the last 24 hours", async () => {
+    const { engine, sent } = setupRules();
+    engine.start();
+    await advance(100);
+    frame(mini("DOGEUSDT", 1, 1, 720_000_000)); // 500K a minute
+    const liquidate = (usdt: number) => server.push("market", { e: "forceOrder", o: { s: "DOGEUSDT", S: "BUY", ap: "1", z: String(usdt), T: Date.now() } });
+    liquidate(249_000);
+    await advance(2000);
+    expect(sent).toEqual([]);
+    liquidate(1000);
+    await advance(2000);
+    expect(sent).toEqual([{ hints: ["H11 DOGEUSDT"], ended: [] }]);
+    engine.stop();
+  });
+
+  test("a source that fails for one symbol is logged once and stops no other symbol's Hint", async () => {
+    const { engine, sent } = setupRules({
+      funding8hPct: (s) => { if (s === "BTCUSDT") throw new Error("boom"); return s === "DOGEUSDT" ? 0.06 : null; },
+    });
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(5000);
+    expect(sent).toEqual([{ hints: ["H14 DOGEUSDT"], ended: [] }]);
+    expect(quietLog.warn).toHaveBeenCalledTimes(1);
+    engine.stop();
+  });
+
+  test("H14 for any listed symbol, by funding or by the ratio; a restart within the hour does not repeat it", async () => {
+    const over = {
+      funding8hPct: (s: string) => (s === "BTCUSDT" ? 0.06 : 0.01), longShortRatio: (s: string) => (s === "DOGEUSDT" ? 2.7 : null),
+    };
+    const { engine, sent, journal } = setupRules(over);
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(5000);
+    expect(sent).toEqual([{ hints: ["H14 BTCUSDT", "H14 DOGEUSDT"], ended: [] }]);
+    engine.stop();
+
+    const next = setupRules({ ...over, lastHints: (since) => journal.lastRaised(since) });
+    next.engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(3_580_000);
+    expect(next.sent).toEqual([]);
+    await advance(30_000);
+    expect(next.sent).toHaveLength(1);
+    next.engine.stop();
   });
 });

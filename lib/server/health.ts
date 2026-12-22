@@ -1,6 +1,7 @@
 import type { ClockState } from "@/lib/clock/clock-sync";
 import type { RestState } from "@/lib/exchange/binance/rate-limiter";
 import type { WsRouteHealth } from "@/lib/ws/ws-manager";
+import type { LongShortState } from "./long-short";
 import type { OiFallbackState } from "./oi-fallback";
 
 export interface ScreenerStats {
@@ -13,6 +14,8 @@ export interface ScreenerStats {
   candidates: string[];
   /** The OI fallback queue (PRD §10.3): symbols it follows, its `/futures/data` requests in 5 min and its cap. */
   oiFallback: OiFallbackState;
+  /** The long/short ratio queue (PRD §2, hint H14): symbols answered, its `/futures/data` requests in 5 min and its cap. */
+  longShort: LongShortState;
 }
 
 export type WsHealth = WsRouteHealth<string> & { name: string };

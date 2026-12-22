@@ -6,7 +6,7 @@ PRD: §11.3 (H09, H10, H11, H14, H20), §2 (long/short ratio). Original task: T1
 
 **Blocked by:** 30 Tracer: hints engine and signal-derived Hints; 11 Bybit market-wide OI; 13 Candidates and Focus; 28 SR wired through the screener; 29 Liquidations
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each rule unit-tested at threshold edges incl. hysteresis
-- [ ] Long/short ratio fetched only for Candidates, within `/futures/data` limits
+- [x] Each rule unit-tested at threshold edges incl. hysteresis
+- [x] Long/short ratio fetched only for Candidates, within `/futures/data` limits

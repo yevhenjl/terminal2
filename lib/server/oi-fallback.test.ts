@@ -58,6 +58,9 @@ describe("OiFallback (PRD §10.3)", () => {
     expect(fallback.changePct("NEWUSDT", 45)).toBeCloseTo(10, 9);
     expect(fallback.changePct("NEWUSDT", 75)).toBeNull(); // not in the hour
     expect(fallback.changePct("BTCUSDT", 15)).toBeNull(); // not followed
+    vi.setSystemTime(T0 + 7 * 60_000 + 1);
+    expect(fallback.changePct("NEWUSDT", 15, 7)).toBeNull(); // too old to be set against the price of the last 15 minutes
+    expect(fallback.changePct("NEWUSDT", 15)).not.toBeNull();
     vi.setSystemTime(T0 + 16 * 60_000); // no refresh for 15 minutes past the newest close
     expect(fallback.changePct("NEWUSDT", 15)).toBeNull();
   });
@@ -104,9 +107,9 @@ describe("OiFallback (PRD §10.3)", () => {
     expect(sentAt.length).toBeGreaterThan(1000); // it does work at full pace...
     for (let i = 0; i < sentAt.length; i++) {
       const inWindow = sentAt.filter((t) => t > sentAt[i] - 300_000 && t <= sentAt[i]).length;
-      expect(inWindow).toBeLessThanOrEqual(fallback.cap5m); // ...but never above 500 in any 5 minutes
+      expect(inWindow).toBeLessThanOrEqual(fallback.state().cap5m); // ...but never above 500 in any 5 minutes
     }
-    expect(fallback.cap5m).toBe(500);
+    expect(fallback.state().cap5m).toBe(500);
   });
 
   test("stops while the whole IP is near the /futures/data limit (charts count too)", async () => {

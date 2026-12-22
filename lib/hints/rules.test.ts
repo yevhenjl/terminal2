@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { HintEngine } from "./engine";
-import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, type HintRule } from "./rules";
+import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SERVER_RULES, type HintRule, type ServerHintContext } from "./rules";
 import { hintText } from "./texts";
 
 const AT = { symbol: "BTCUSDT", tf: "5m" as const };
@@ -11,8 +11,8 @@ const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
 
 test("every text fits 80 characters, with small and large numbers; a tiny price keeps its digits", () => {
   const payloads = [
-    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws" },
-    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book" },
+    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long" },
+    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short" },
   ];
   for (const id of HINT_RULE_IDS) for (const p of payloads) expect(hintText(id, p).length).toBeLessThanOrEqual(80);
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
@@ -20,9 +20,9 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");
 });
 
-test("rule defaults: on, every severity; H03 and H05 are silent, their Signal already sounds", () => {
+test("rule defaults: on, every severity; H03 and H05 are silent (their Signal sounds), info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H09", "H14"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");
@@ -82,11 +82,144 @@ test("a rule that is switched off ends its Hint; `release` ends them all and kee
 
 test("H16: data older than 5 s, or a book out of sync for more than 2 s; a book that is loading or hidden is fine", () => {
   const h16 = CLIENT_RULES.find((r) => r.id === "H16")!;
-  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ dataAgeMs, bookLostMs, active });
+  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ dataAgeMs, bookLostMs, active, held: active ? {} : null });
   expect(at(5000, null)).toBeNull();
   expect(at(5001, null)).toEqual({ reason: "ws", ageSec: 5 });
   expect(at(4500, null, true)).toEqual({ reason: "ws", ageSec: 4 });
   expect(at(100, 2000)).toBeNull();
   expect(at(100, 2001)).toEqual({ reason: "book", ageSec: 2 });
   expect(at(100, null, true)).toBeNull();
+});
+
+/** One server rule on its own, once a second; `raised` / `ended` / `on` / `off` after each step. */
+function serverRule(id: string) {
+  const engine = new HintEngine(SERVER_RULES.filter((r) => r.id === id));
+  const quiet: ServerHintContext = {
+    oiChg15mPct: null, priceChg15mPct: null, liquidations: { long: 0, short: 0 }, cascadeUsdt: null,
+    funding8hPct: null, longShortRatio: null, btcChg5mPct: null, beta: null,
+  };
+  return (ctx: Partial<ServerHintContext>, sec: number) => {
+    const { raised, ended } = engine.step({ symbol: "SOLUSDT" }, { ...quiet, ...ctx }, sec * 1000);
+    return { hint: raised[0], raised: raised.length, ended: ended.length };
+  };
+}
+const NOTHING = { hint: undefined, raised: 0, ended: 0 };
+
+test("H09: OI +2% with the price +0.5% over 15 minutes; lets go 15% below; repeats after 15 minutes", () => {
+  const step = serverRule("H09");
+  expect(step({ oiChg15mPct: 1.99, priceChg15mPct: 0.5 }, 0)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: 2, priceChg15mPct: 0.49 }, 1)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: 3, priceChg15mPct: -2 }, 2)).toEqual(NOTHING); // new shorts: the price does not follow the OI
+  expect(step({ oiChg15mPct: 3 }, 3)).toEqual(NOTHING);
+  const { hint } = step({ oiChg15mPct: 2, priceChg15mPct: 0.5 }, 4);
+  expect(hint).toMatchObject({
+    ruleId: "H09", severity: "info", tf: "15m", text: "OI растёт вместе с ценой, движение поддержано", payload: { side: "long", oi: 2, price: 0.5 },
+  });
+  expect(step({ oiChg15mPct: 1.71, priceChg15mPct: 0.43 }, 5)).toEqual(NOTHING); // holds
+  expect(step({ oiChg15mPct: 1.69, priceChg15mPct: 0.5 }, 6).ended).toBe(1);
+  expect(step({ oiChg15mPct: 5, priceChg15mPct: 5 }, 903)).toEqual(NOTHING); // the cooldown goes on
+  expect(step({ oiChg15mPct: 5, priceChg15mPct: 5 }, 904).raised).toBe(1);
+});
+
+test("H10: the price +0.5% while OI falls by 1.5%; lets go 15% below; repeats after 15 minutes", () => {
+  const step = serverRule("H10");
+  expect(step({ oiChg15mPct: -1.49, priceChg15mPct: 1 }, 0)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: -3, priceChg15mPct: 0.49 }, 1)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: 3, priceChg15mPct: 1 }, 2)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: -1.5, priceChg15mPct: 0.5 }, 3).hint).toMatchObject({
+    ruleId: "H10", severity: "warning", tf: "15m", text: "Рост на закрытии шортов (сквиз), импульс может угаснуть", payload: { oi: -1.5, price: 0.5 },
+  });
+  expect(step({ oiChg15mPct: -1.28, priceChg15mPct: 0.43 }, 4)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: -1.27, priceChg15mPct: 0.5 }, 5).ended).toBe(1);
+  expect(step({ oiChg15mPct: -2, priceChg15mPct: 1 }, 902)).toEqual(NOTHING);
+  expect(step({ oiChg15mPct: -2, priceChg15mPct: 1 }, 903).raised).toBe(1);
+});
+
+test("H11: one side liquidated for `liq.cascade` in a minute; the sides are not added up; repeats after 3 minutes", () => {
+  const step = serverRule("H11");
+  const cascadeUsdt = 200_000;
+  expect(step({ cascadeUsdt, liquidations: { long: 199_999, short: 150_000 } }, 0)).toEqual(NOTHING);
+  expect(step({ cascadeUsdt: null, liquidations: { long: 9e9, short: 0 } }, 1)).toEqual(NOTHING); // turnover unknown
+  const { hint } = step({ cascadeUsdt, liquidations: { long: 200_000, short: 10 } }, 2);
+  expect(hint).toMatchObject({ ruleId: "H11", severity: "critical", tf: "1m", text: "Каскад ликвидаций лонгов: 200K за минуту" });
+  expect(hint!.payload).toEqual({ liquidated: "long", usdt: 200_000, threshold: 200_000 }); // no `side`: the marker is no arrow up
+  expect(step({ cascadeUsdt, liquidations: { long: 170_000, short: 0 } }, 3)).toEqual(NOTHING);
+  expect(step({ cascadeUsdt, liquidations: { long: 169_999, short: 0 } }, 4).ended).toBe(1);
+  expect(step({ cascadeUsdt, liquidations: { long: 0, short: 1_250_000 } }, 181)).toEqual(NOTHING);
+  expect(step({ cascadeUsdt, liquidations: { long: 0, short: 1_250_000 } }, 182).hint!.text).toBe("Каскад ликвидаций шортов: 1.3M за минуту");
+});
+
+test("H14: funding per 8 h from 0.05% or to −0.03%, or 2.5 longs per short; no timeframe; repeats after an hour", () => {
+  const payloadOf = (ctx: Partial<ServerHintContext>) => serverRule("H14")(ctx, 0).hint?.payload;
+  expect(payloadOf({ funding8hPct: 0.0499, longShortRatio: 2.49 })).toBeUndefined();
+  expect(payloadOf({ funding8hPct: -0.0299 })).toBeUndefined();
+  expect(payloadOf({ funding8hPct: 0.05 })).toEqual({ crowd: "long", reason: "funding", funding8h: 0.05 });
+  expect(payloadOf({ funding8hPct: -0.03, longShortRatio: 3 })).toEqual({ crowd: "short", reason: "funding", funding8h: -0.03, ratio: 3 });
+  expect(payloadOf({ longShortRatio: 2.5 })).toEqual({ crowd: "long", reason: "ratio", ratio: 2.5 });
+
+  const step = serverRule("H14");
+  const { hint } = step({ funding8hPct: -0.03 }, 0);
+  expect(hint).toMatchObject({ severity: "info", text: "Толпа в шортах, риск выноса" });
+  expect(hint).not.toHaveProperty("tf");
+  expect(step({ funding8hPct: -0.026 }, 1)).toEqual(NOTHING);
+  expect(step({ funding8hPct: -0.025 }, 2).ended).toBe(1);
+  expect(step({ funding8hPct: 0.06 }, 3599)).toEqual(NOTHING);
+  expect(step({ funding8hPct: 0.06 }, 3600).hint!.text).toBe("Толпа в лонгах, риск выноса");
+  expect(step({ funding8hPct: 0.043 }, 3601)).toEqual(NOTHING);
+  expect(step({ funding8hPct: 0.042 }, 3602).ended).toBe(1);
+  const ratio = serverRule("H14");
+  ratio({ longShortRatio: 2.5 }, 0);
+  expect(ratio({ longShortRatio: 2.13 }, 1)).toEqual(NOTHING);
+  expect(ratio({ longShortRatio: 2.12 }, 2).ended).toBe(1);
+});
+
+test("H20: BTC ±1% in 5 minutes for a symbol with β above 1 (BTC itself has 1); repeats after 5 minutes", () => {
+  const step = serverRule("H20");
+  expect(step({ btcChg5mPct: 0.99, beta: 1.5 }, 0)).toEqual(NOTHING);
+  expect(step({ btcChg5mPct: 1, beta: 1 }, 1)).toEqual(NOTHING);
+  expect(step({ btcChg5mPct: 1 }, 2)).toEqual(NOTHING);
+  expect(step({ btcChg5mPct: -1, beta: 1.01 }, 3).hint).toMatchObject({
+    severity: "warning", tf: "5m", text: "BTC двигается -1%, монета усилит движение", payload: { side: "short", pct: -1, beta: 1.01 },
+  });
+  expect(step({ btcChg5mPct: -0.86, beta: 0.9 }, 4)).toEqual(NOTHING);
+  expect(step({ btcChg5mPct: -0.84, beta: 1.5 }, 5).ended).toBe(1);
+  expect(step({ btcChg5mPct: 1.24, beta: 1.5 }, 302)).toEqual(NOTHING);
+  expect(step({ btcChg5mPct: 1.24, beta: 1.5 }, 303).hint!.text).toBe("BTC двигается +1.2%, монета усилит движение");
+});
+
+test("a rule's own timeframe wins over the evaluation's; restored Hints keep their cooldown", () => {
+  const engine = new HintEngine([{ ...rule(60), tf: "15m" as const }]);
+  engine.restore([
+    { ruleId: "H16", symbol: "BTCUSDT", tf: "15m", ts: 10_000 }, { ruleId: "H16", symbol: "BTCUSDT", tf: "15m", ts: 5000 },
+  ]);
+  expect(engine.step(AT, { x: 11 }, 69_999).raised).toEqual([]);
+  expect(engine.step(AT, { x: 11 }, 70_000).raised).toMatchObject([{ tf: "15m" }]);
+});
+
+test("a repeat needs the full threshold: inside the hysteresis band the Hint only holds", () => {
+  const engine = new HintEngine([rule(60)]);
+  const [first] = engine.step(AT, { x: 11 }, 0).raised;
+  expect(engine.step(AT, { x: 9 }, 60_000)).toEqual({ raised: [], ended: [] });
+  const repeat = engine.step(AT, { x: 10.1 }, 61_000);
+  expect(repeat.ended).toEqual([first]);
+  expect(repeat.raised).toMatchObject([{ payload: { x: 10.1 } }]);
+});
+
+test("H11: when the cascade goes over to the other side, the card about the first one ends at once", () => {
+  const step = serverRule("H11");
+  const at = (long: number, short: number, sec: number) => step({ cascadeUsdt: 200_000, liquidations: { long, short } }, sec);
+  expect(at(250_000, 0, 0).hint!.payload.liquidated).toBe("long");
+  expect(at(250_000, 3_000_000, 30)).toEqual(NOTHING); // both: what the card says is still so
+  expect(at(100_000, 3_000_000, 31)).toEqual({ hint: undefined, raised: 0, ended: 1 }); // the cooldown is the rule's, not the side's
+  expect(at(0, 180_000, 180)).toEqual(NOTHING);
+  expect(at(0, 200_000, 181).hint!.payload).toMatchObject({ liquidated: "short", usdt: 200_000 });
+  expect(at(190_000, 0, 182).ended).toBe(1); // longs have a threshold of their own to reach
+});
+
+test("H14: a reason that raised nothing gets no hysteresis from another one", () => {
+  const step = serverRule("H14");
+  expect(step({ funding8hPct: 0.05, longShortRatio: 2.2 }, 0).raised).toBe(1);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.2 }, 1).ended).toBe(1);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.2 }, 3601)).toEqual(NOTHING);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.5 }, 3602).hint!.payload.reason).toBe("ratio");
 });

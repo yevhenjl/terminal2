@@ -62,3 +62,21 @@ test("H16 comes within half a second of the data going stale, sounds, is sent to
   expect(result.current.toasts).toEqual([]);
   unmount();
 });
+
+test("a critical Hint of a server rule leaves when the server says its condition is over, or the stream breaks", () => {
+  const { result, unmount } = setup();
+  const cascade = (ts: number) => makeHint({ ruleId: "H11", ts, symbol: "BTCUSDT", tf: "1m", payload: { liquidated: "long", usdt: 250_000 } });
+  const [first, second] = [cascade(1000), cascade(2000)];
+  act(() => hub.push([first]));
+  expect(result.current.toasts).toEqual([first]);
+  act(() => hub.push([second], [first.id]));
+  expect(result.current.toasts).toEqual([second]);
+  act(() => hub.disconnected());
+  expect(result.current.toasts).toEqual([]);
+  expect(result.current.history).toHaveLength(2);
+  // a derived one stays: the page itself sees when its Signal is over
+  act(() => hub.push([makeHint({ ruleId: "H05", ts: 3000, symbol: "BTCUSDT", tf: "5m", eventId: "i1", payload: { side: "long", pct: 6 } })]));
+  act(() => hub.disconnected());
+  expect(result.current.toasts.map((h) => h.ruleId)).toEqual(["H05"]);
+  unmount();
+});

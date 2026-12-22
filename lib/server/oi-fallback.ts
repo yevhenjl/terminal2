@@ -2,9 +2,9 @@ import { DEFAULTS } from "@/config/defaults";
 import { tfMs } from "@/lib/chart/countdown";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { OIPoint } from "@/lib/types";
+import { FuturesDataQuota } from "./futures-data-quota";
 
 const CFG = DEFAULTS.candidates.oiFallback;
-const FD = DEFAULTS.rest.futuresData;
 const MIN = 60_000;
 
 export interface OiFallbackOptions {
@@ -44,16 +44,15 @@ export class OiFallback {
   /** The period whose point a successful answer lacked once already. */
   private readonly missed = new Map<string, number>();
   private readonly inFlight = new Set<string>();
-  /** When each of our own requests was sent (local clock), for the 5-minute window. */
-  private sent: number[] = [];
+  private readonly quota: FuturesDataQuota;
   private followed: string[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly log: Logger;
   private readonly periodMs = tfMs(CFG.period);
-  readonly cap5m = Math.floor(FD.limit * CFG.maxFrac);
 
   constructor(private readonly opts: OiFallbackOptions) {
     this.log = opts.log ?? consoleLogger;
+    this.quota = new FuturesDataQuota(CFG, opts.futuresDataUsed);
   }
 
   /** Idempotent. */
@@ -69,22 +68,21 @@ export class OiFallback {
 
   /**
    * ΔOI over `minutes` in percent from the last two points that far apart, or null: not followed, no answer yet,
-   * the newest point is stale, or the older point is missing (Binance skips periods without trades).
+   * the newest point is stale (older than `maxAgeMin`), or the older point is missing (Binance skips periods without trades).
    */
-  changePct(symbol: string, minutes: number): number | null {
+  changePct(symbol: string, minutes: number, maxAgeMin: number = CFG.staleMin): number | null {
     const points = this.points.get(symbol);
     const last = points?.at(-1);
     if (!points || !last) return null;
     // the point at t is the value at the candle's close, t + period
-    if (this.opts.now() - (last.t + this.periodMs) > CFG.staleMin * MIN) return null;
+    if (this.opts.now() - (last.t + this.periodMs) > maxAgeMin * MIN) return null;
     const before = points.find((p) => p.t === last.t - minutes * MIN);
     if (!before || before.oi <= 0) return null;
     return (last.oi / before.oi - 1) * 100;
   }
 
   state(): OiFallbackState {
-    this.prune(Date.now());
-    return { symbols: [...this.followed], requests5m: this.sent.length, cap5m: this.cap5m };
+    return { symbols: [...this.followed], requests5m: this.quota.used(), cap5m: this.quota.cap5m };
   }
 
   /** Once a second: follow the wanted symbols that Bybit lacks and ask for those whose newest point is due. */
@@ -98,7 +96,6 @@ export class OiFallback {
 
   private step(): void {
     const local = Date.now();
-    this.prune(local);
     this.followed = this.opts.wanted().filter((s) => this.safeAbsent(s));
     const keep = new Set(this.followed);
     for (const symbol of [...this.points.keys()]) if (!keep.has(symbol)) this.points.delete(symbol);
@@ -115,18 +112,13 @@ export class OiFallback {
       const newest = this.points.get(symbol)?.at(-1)?.t ?? -Infinity;
       if (newest >= expectedT || (this.doneFor.get(symbol) ?? -Infinity) >= expectedT) continue;
       if (local - (this.lastTry.get(symbol) ?? -Infinity) < CFG.retrySec * 1000) continue;
-      if (!this.hasRoom()) break;
+      if (!this.quota.hasRoom()) break;
       this.request(symbol, local, expectedT);
     }
   }
 
-  private hasRoom(): boolean {
-    if (this.sent.length >= this.cap5m) return false;
-    return this.opts.futuresDataUsed() < FD.limit - CFG.reserve;
-  }
-
   private request(symbol: string, local: number, expectedT: number): void {
-    this.sent.push(local);
+    this.quota.take();
     this.lastTry.set(symbol, local);
     this.inFlight.add(symbol);
     void this.opts.load(symbol)
@@ -153,12 +145,5 @@ export class OiFallback {
     } catch {
       return false;
     }
-  }
-
-  private prune(local: number): void {
-    const from = local - FD.windowSec * 1000;
-    let i = 0;
-    while (i < this.sent.length && this.sent[i] <= from) i++;
-    if (i > 0) this.sent = this.sent.slice(i);
   }
 }

@@ -6,6 +6,7 @@ import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
 import { parseOiHistRows } from "@/lib/exchange/binance/open-interest";
+import { parseLongShortRatio } from "@/lib/exchange/binance/long-short";
 import { tfMs } from "@/lib/chart/countdown";
 import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
@@ -19,6 +20,7 @@ import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi
 import { FocusStore, evaluatedSymbols as evaluated } from "./focus";
 import type { WsHealth } from "./health";
 import { OiFallback } from "./oi-fallback";
+import { LongShortRatios } from "./long-short";
 import { loadFundingInfo } from "./funding-info";
 import { RatingEngine } from "@/lib/rating/rating-engine";
 import { RatingSnapshots } from "@/lib/rating/snapshots";
@@ -54,6 +56,7 @@ interface Runtime {
   bybitOi: BybitOiService | null;
   focus: FocusStore;
   oiFallback: OiFallback | null;
+  longShort: LongShortRatios | null;
   liquidations: LiquidationStore | null;
   hints: HintJournal | null;
 }
@@ -71,6 +74,7 @@ function runtime(): Runtime {
     bybitOi: null,
     focus: new FocusStore(),
     oiFallback: null,
+    longShort: null,
     liquidations: null,
     hints: null,
   });
@@ -142,8 +146,11 @@ export function screenerEngine(): ScreenerEngine {
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
       hintJournal: (hints) => hintJournal().record(hints),
+      lastHints: (sinceTs) => hintJournal().lastRaised(sinceTs),
+      funding8hPct: (symbol) => rating.funding8hPct(symbol),
+      longShortRatio: (symbol) => longShortRatios().ratio(symbol),
       impulseMode: () => settings().impulseMode,
-      oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
+      oiChange15m: (symbol, maxAgeMin) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin, maxAgeMin),
       breakout,
       rating,
       liquidations: new LiquidationTracker({ ws, store: liquidationStore }),
@@ -275,12 +282,35 @@ export function oiFallback(): OiFallback {
   return rt.oiFallback;
 }
 
-/** Starts the screener engine, Bybit OI and the OI fallback (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
+/** Long/short ratio of accounts (PRD §2) for Focus and Candidates, one per process; off with FIXTURES=1. */
+export function longShortRatios(): LongShortRatios {
+  const rt = runtime();
+  if (!rt.longShort) {
+    const clock = serverClock();
+    rt.longShort = new LongShortRatios({
+      wanted: evaluatedSymbols,
+      load: async (symbol) => {
+        const result = await fetchBinance(
+          "/futures/data/globalLongShortAccountRatio", { symbol, period: DEFAULTS.candidates.longShort.period, limit: "1" },
+        );
+        if (!result.ok) throw new Error(`globalLongShortAccountRatio ${symbol} answered ${result.error.status}`);
+        return parseLongShortRatio(await result.response.json());
+      },
+      futuresDataUsed: () => restLimiter.state().futuresData.used,
+      now: () => clock.exchangeNow(),
+      enabled: !fixturesEnabled(),
+    });
+  }
+  return rt.longShort;
+}
+
+/** Starts the screener engine, Bybit OI, the OI fallback and the long/short ratios (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
 export function startScreener(): ScreenerEngine {
   const engine = screenerEngine();
   engine.start();
   bybitOi().start();
   oiFallback().start();
+  longShortRatios().start();
   return engine;
 }
 

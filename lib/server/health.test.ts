@@ -13,6 +13,7 @@ const base: HealthInput = {
   screener: {
     started: true, symbols: 517, focus: ["BTCUSDT"], candidates: ["ETHUSDT"],
     oiFallback: { symbols: [], requests5m: 0, cap5m: 500 },
+    longShort: { symbols: 0, requests5m: 0, cap5m: 200 },
   },
   memory: { rss: 200 * 1024 * 1024, heapUsed: 80 * 1024 * 1024 },
 };
