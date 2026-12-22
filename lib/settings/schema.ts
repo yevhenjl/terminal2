@@ -52,6 +52,7 @@ export const settingsSchema = {
     anchors: z.array(z.object({ symbol: z.string(), t: finite })).max(DEFAULTS.vwap.maxAnchors),
   }),
   riskUsdt: finite.positive(),
+  depositUsdt: finite.min(0),
   bookSource: z.enum(["bybit", "binance", "sum"]),
   rpi: z.boolean(),
   bookShow: z.boolean(),
@@ -95,13 +96,14 @@ export function defaultSettings(): Settings {
     htfLevels: DEFAULTS.levels.htf,
     vwap: { session: false, bands: true, anchors: [] }, // bands only show with the lines (`V`), so on by default
     riskUsdt: DEFAULTS.risk.usdt,
+    depositUsdt: DEFAULTS.risk.depositUsdt,
     bookSource: DEFAULTS.book.source,
     rpi: false,
     bookShow: true, // PRD §6: the strip is part of the main chart; `B` hides it
     bookScale: DEFAULTS.book.strip.scale,
     heatmap: { ...DEFAULTS.book.heatmap.tfs }, // PRD §6: on by default for 5m; `T` switches it for the shown timeframe
     directionMode: DEFAULTS.rating.directionMode,
-    reversalPlan: false,
+    reversalPlan: true, // PRD §1: the verdict and the plan at a glance; `X` hides the plan
     impulseMode: DEFAULTS.screener.impulse.mode,
     cvdAnchor: DEFAULTS.chart.cvdAnchor,
   };

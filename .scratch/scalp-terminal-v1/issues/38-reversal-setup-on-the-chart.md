@@ -6,8 +6,8 @@ PRD: §4 «Плашка разворота», §10.7 «Отображение н
 
 **Blocked by:** 37 Reversal Setup engine (server only); 34 Price Alerts
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] e2e on pump-and-fade fixture shows badge transitions and the rectangle at Trigger
-- [ ] Dragging SL recalculates R:R and size to 1 tick
-- [ ] Browser never computes state or E itself
+- [x] e2e on pump-and-fade fixture shows badge transitions and the rectangle at Trigger
+- [x] Dragging SL recalculates R:R and size to 1 tick
+- [x] Browser never computes state or E itself

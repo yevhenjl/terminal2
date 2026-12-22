@@ -5,7 +5,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
 import type { ScoredZone } from "@/lib/levels/zones";
-import type { ReversalPlan, Side } from "@/lib/types";
+import type { PlanCosts, ReversalPlan, Side } from "@/lib/types";
 import type { Point } from "./leg";
 
 const CFG = DEFAULTS.reversal;
@@ -13,8 +13,9 @@ const CFG = DEFAULTS.reversal;
 export interface PlanInput {
   /** Side of the trade: short after a rise. */
   side: Side;
-  /** Close of the trigger candle. */
+  /** Close of the trigger candle, and when it closed. */
   entry: number;
+  entryT: number;
   a: Point;
   b: Point;
   /** The furthest price of the candles after B when it is beyond B. */
@@ -33,12 +34,14 @@ export interface PlanInput {
   riskUsdt: number;
 }
 
-/** Costs of the round trip as a share of the price: two taker fees, the spread and the slippage. */
-export function costShare(spreadBps: number | null, takerFeeBps: number): number {
+/** Costs of the round trip: two taker fees, the spread and the slippage. */
+export function planCosts(spreadBps: number | null, takerFeeBps: number): PlanCosts {
   const { spreadMult, plusBps, defaultBps } = DEFAULTS.backtest.slippageBps;
-  const slippage = spreadBps === null ? defaultBps : spreadMult * spreadBps + plusBps;
-  return (2 * takerFeeBps + (spreadBps ?? 0) + slippage) / 10_000;
+  return { feeBps: 2 * takerFeeBps, spreadBps, slippageBps: spreadBps === null ? defaultBps : spreadMult * spreadBps + plusBps };
 }
+
+/** The same as a share of the price. */
+export const costShare = ({ feeBps, spreadBps, slippageBps }: PlanCosts): number => (feeBps + (spreadBps ?? 0) + slippageBps) / 10_000;
 
 /** R:R after costs of each take, and the size that loses `riskUsdt` at the stop, costs included. */
 export function planNumbers({ side, entry, sl, tp, cost, riskUsdt }: {
@@ -56,8 +59,17 @@ export function planNumbers({ side, entry, sl, tp, cost, riskUsdt }: {
 export const paysOff = ({ rrNet: [tp1, tp2] }: Pick<ReversalPlan, "rrNet">): boolean => tp1 >= CFG.minRrNet.tp1 && tp2 >= CFG.minRrNet.tp2;
 
 /** Where the stop goes after TP1: the entry moved by the costs, so that the rest of the position loses nothing. */
-export const breakEven = ({ side, entry }: Pick<ReversalPlan, "side" | "entry">, spreadBps: number | null, takerFeeBps: number): number =>
-  entry * (1 + (side === "long" ? 1 : -1) * costShare(spreadBps, takerFeeBps));
+export const breakEven = ({ side, entry, costs }: Pick<ReversalPlan, "side" | "entry" | "costs">): number =>
+  entry * (1 + (side === "long" ? 1 : -1) * costShare(costs));
+
+/** The plan with its entry, stop or takes at other prices: R:R, size and «широкий стоп» follow, by the same rules. */
+export function replan(plan: ReversalPlan, lines: Partial<Pick<ReversalPlan, "entry" | "sl" | "tp">>): ReversalPlan {
+  return complete({ ...plan, ...lines });
+}
+
+const complete = <T extends Omit<ReversalPlan, "rrNet" | "sizeQty" | "sizeUsdt" | "wideStop">>(plan: T) => ({
+  ...plan, ...planNumbers({ ...plan, cost: costShare(plan.costs) }), wideStop: Math.abs(plan.sl - plan.entry) > CFG.maxStopAtr * plan.atr,
+});
 
 /** Null when the price has come back past A: nothing of the leg is left to take. */
 export function tradePlan(x: PlanInput): ReversalPlan | null {
@@ -73,10 +85,10 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
 
   const tp = takes(x, entry, at);
   if (!tp) return null;
-  return {
-    side: x.side, entry, sl, tp, ...planNumbers({ side: x.side, entry, sl, tp, cost: costShare(x.spreadBps, x.takerFeeBps), riskUsdt: x.riskUsdt }),
-    timeStopBars: CFG.timeStopBars, wideStop: Math.abs(sl - entry) > CFG.maxStopAtr * x.atr, anchorA: x.a, anchorB: x.b,
-  };
+  return complete({
+    side: x.side, entry, sl, tp, riskUsdt: x.riskUsdt, timeStopBars: CFG.timeStopBars, anchorA: x.a, anchorB: x.b,
+    entryT: x.entryT, atr: x.atr, costs: planCosts(x.spreadBps, x.takerFeeBps),
+  });
 }
 
 /**

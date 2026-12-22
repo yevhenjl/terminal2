@@ -224,6 +224,8 @@ export const DEFAULTS = {
     alpha: { zone: 0.15, zoneFlash: 0.4, emphasized: 0.6, level: 0.4, leg: 0.9 },
     // §7 item 4: the Swing Leg A–B is drawn dashed (dash, gap in px)
     legDash: [6, 4],
+    // width of the column of «1.618 — 102.83» at the right edge; the labels of the Trade Plan keep off it
+    labelColumnPx: 92,
     // An `Alt+click` this far above the High or below the Low still counts as a click on the candle
     clickSlackPx: 4,
     // §4 colors: 1.414 / 1.618 accent, the rest muted grey
@@ -503,6 +505,14 @@ export const DEFAULTS = {
     // Bin of the leg's POC, a multiple of ATR5
     pocBinAtr: 0.1,
     minRrNet: { tp1: 1.0, tp2: 1.5 },
+    // «Лимитом»: a retest of the broken level at most maxAtr·ATR₅ from the entry, dropped after so many 1m candles
+    limitEntry: { maxAtr: 0.3, bars: 3 },
+    // The plan on the chart: how near its line the pointer has to be to drag it, the opacity of the bands; a plan
+    // that does not pay and a cancelled one are grey
+    style: {
+      stop: "#ef5350", take: "#26a69a", entry: "#d1d4dc", grey: "#8b9098", trigger: "#ffb300",
+      band: { stop: 0.16, take: [0.2, 0.13, 0.07] as readonly [number, number, number], grey: 0.07 }, cancelledAlpha: 0.45, grabPx: 5,
+    },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],
     timeStopBars: 6,
@@ -519,7 +529,11 @@ export const DEFAULTS = {
     maxOnDemandStreams: 20,
   },
 
-  risk: { usdt: 10 },
+  risk: {
+    usdt: 10,
+    // 0 = not set: the plan card then shows no minimal leverage
+    depositUsdt: 0,
+  },
 
   fee: FEE,
 

@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Wall } from "@/lib/book/walls";
+import { setBookWalls } from "@/lib/reversal/book-walls";
+import type { ReversalRow } from "@/lib/reversal/events";
+import { replan, tradePlan } from "@/lib/reversal/plan";
+import { PlanEdits } from "@/lib/reversal/plan-lines";
+import { ReversalPanel, type ReversalPanelProps } from "./reversal-panel";
+
+const TRIGGER_AT = 1_797_954_240_000;
+/** Short from 105 at ATR₅ 0.6: SL 106.15, TP 103.67 / 102.95 / 102.23. */
+const plan = tradePlan({
+  side: "short", entry: 105, entryT: TRIGGER_AT, a: { t: 0, price: 99.9 }, b: { t: 1, price: 106 }, atr: 0.6, tickSize: "0.01", spreadBps: 2,
+  anchoredVwap: null, sessionVwap: null, poc: null, zones: [], riskUsdt: 10, takerFeeBps: 5,
+})!;
+const row = (over: Partial<ReversalRow> = {}): ReversalRow => ({
+  id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: { vwap: 1, climax: 0.5, liq: 0 }, reasons: ["+3.1σ от VWAP"], calibrated: false,
+  side: "short", a: plan.anchorA, b: plan.anchorB, level: 105.15, oneMinute: "ok", noData: ["oiFunding"], since: 1, ...over,
+});
+
+const setup = (over: Partial<ReversalPanelProps> = {}) => {
+  const props: ReversalPanelProps = { row: row(), show: true, onToggle: vi.fn(), edits: new PlanEdits(), depositUsdt: 0, clockOffsetMs: 0, ...over };
+  render(<ReversalPanel {...props} />);
+  return props;
+};
+const badge = () => screen.getByTestId("reversal-badge").textContent;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(TRIGGER_AT + 30_000);
+});
+afterEach(() => {
+  cleanup();
+  setBookWalls(null);
+  vi.useRealTimers();
+});
+
+test("the verdict in each state; the plan card only while there is something to wait for", () => {
+  const seen = [
+    row({ state: "trendAlive", e: 35 }), row(), row({ level: null }), row({ side: "long", oneMinute: "none" }), row({ state: "trigger", plan }),
+    row({ state: "cancelled", plan, b: { t: 1, price: 106.2 } }), row({ state: "cancelled" }),
+  ].map((r) => {
+    setup({ row: r });
+    const out = [badge(), screen.queryByTestId("reversal-card") !== null];
+    cleanup();
+    return out;
+  });
+  expect(seen).toEqual([
+    ["Тренд живE 35против движения не входить", false],
+    ["Истощение ростаE 79ждите слом у 105.15", true],
+    ["Истощение ростаE 79ждите слом структуры", true],
+    ["Истощение паденияE 79нет 1m данных: триггер пока невозможен", true],
+    ["Триггер шортаE 79", true],
+    ["ОтменаE 79новый экстремум 106.2", false],
+    ["ОтменаE 79нет триггера за 30 минут", false],
+  ]);
+  setup({ row: null });
+  expect(screen.queryByTestId("reversal-badge")).toBeNull();
+});
+
+test("state and E are shown as they came, whatever the components would add up to", () => {
+  setup({ row: row({ state: "trendAlive", e: 12, components: { vwap: 1, ema: 1, climax: 1, flow: 1 } }) });
+  expect(badge()).toContain("Тренд живE 12");
+});
+
+test("the card: E by component, costs, size and the history line", () => {
+  setup({ row: row({ state: "trigger", plan }), depositUsdt: 200 });
+  const component = (key: string) => screen.getByTestId("reversal-components").querySelector(`[data-component=${key}]`)!.textContent;
+  expect([component("vwap"), component("climax"), component("liq"), component("oiFunding")]).toEqual(["От VWAP100%", "Объём50%", "Ликвидации0%", "OI и fundingнет данных"]);
+  expect(screen.getByTestId("plan-rr").textContent).toBe("0.91 / 1.47 / 2.02");
+  // 10 / (1.15 + 0.147) coins
+  expect(screen.getByTestId("plan-size").textContent).toMatch(/^7\.71 SOL · 810 USDT · риск 10 USDT$/);
+  expect(screen.getByTestId("plan-leverage").textContent).toBe("от ×5");
+  expect(screen.getByTestId("plan-costs").textContent).toBe("0.14%: комиссии 0.1%, спред 0.02%, проскальз. 0.02%");
+  expect(screen.getByTestId("plan-warning").textContent).toBe("не окупает издержки");
+  expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, 30% на TP2, 20% на TP3");
+  expect(screen.getByTestId("reversal-history").textContent).toBe("В похожих случаях: нет данных, не откалиброван бэктестом");
+});
+
+test("a TP1 nearer than the costs: the stop cannot go to break-even at once", () => {
+  setup({ row: row({ state: "trigger", plan: replan(plan, { tp: [104.95, 102.95, 102.23] }) }) });
+  expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, когда цена его пройдёт, 30% на TP2");
+});
+
+test("«лимитом» goes 3 minutes after the Trigger", () => {
+  setup({ row: row({ state: "trigger", plan }) });
+  expect(screen.getByTestId("plan-limit").textContent).toMatch(/^105\.15 до \d\d:\d\d · R:R 1\.16 /);
+  act(() => { vi.advanceTimersByTime(151_000); });
+  expect(screen.queryByTestId("plan-limit")).toBeNull();
+});
+
+test("the trader's stop changes the numbers; the button takes it back", () => {
+  const { edits } = setup({ row: row({ state: "trigger", plan }) });
+  expect(screen.queryByTestId("plan-reset")).toBeNull();
+  act(() => edits.set("r1", { sl: 105.5, tp: plan.tp }));
+  expect(screen.getByTestId("plan-entry").textContent).toBe("105 · SL 105.5");
+  expect(screen.getByTestId("plan-rr").textContent).toBe("1.83 / 2.94 / 4.05");
+  expect(screen.queryByTestId("plan-warning")).toBeNull();
+  fireEvent.click(screen.getByTestId("plan-reset"));
+  expect(screen.getByTestId("plan-entry").textContent).toBe("105 · SL 106.15");
+});
+
+test("Walls past the top are context, only while the book of this symbol is shown", () => {
+  setup();
+  expect(screen.queryByTestId("reversal-walls")).toBeNull();
+  const wall = { side: "ask", from: 106.4, to: 106.5, price: 106.45, usdt: 1_240_000, confirmed: true } as Wall;
+  act(() => setBookWalls({ symbol: "SOLUSDT", walls: [wall] }));
+  expect(screen.getByTestId("reversal-walls").textContent).toBe("Плотности над вершиной: 1.2M у 106.45");
+  act(() => setBookWalls({ symbol: "BTCUSDT", walls: [wall] }));
+  expect(screen.queryByTestId("reversal-walls")).toBeNull();
+});
+
+test("a server that has been away for 3 seconds is told: a cancelled plan would still stand here", () => {
+  setup();
+  expect(screen.queryByTestId("reversal-offline")).toBeNull();
+  act(() => { vi.advanceTimersByTime(3100); });
+  expect(screen.getByTestId("reversal-offline")).toBeDefined();
+});
+
+test("a click on the verdict hides the card, the verdict stays", () => {
+  const { onToggle } = setup();
+  fireEvent.click(screen.getByTestId("reversal-badge"));
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  cleanup();
+  setup({ show: false });
+  expect(screen.queryByTestId("reversal-card")).toBeNull();
+  expect(badge()).toContain("Истощение роста");
+});

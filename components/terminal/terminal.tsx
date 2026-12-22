@@ -7,6 +7,7 @@ import { HintHistory } from "@/components/hints/hint-history";
 import { HintToasts } from "@/components/hints/hint-toasts";
 import { RecommendedButton } from "@/components/recommended/recommended-button";
 import { RecommendedPanel } from "@/components/recommended/recommended-panel";
+import { ReversalPanel } from "@/components/reversal/reversal-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
@@ -23,8 +24,11 @@ import { useHints } from "@/lib/hints/use-hints";
 import { useSignalNotifications } from "@/lib/notify/use-signal-notifications";
 import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
+import { setBookWalls } from "@/lib/reversal/book-walls";
+import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
 import type { SoundKind } from "@/lib/notify/filter";
+import type { BookFrame } from "@/lib/book/order-book";
 import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useRating, useSignals } from "@/lib/stream/use-server-stream";
@@ -221,6 +225,30 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setHtfLevels]);
+  // `X` and a click on the verdict show and hide the plan of a Reversal Setup (PRD §4, §10.7), saved like `F`
+  const planShowRef = useRef(settings.reversalPlan);
+  useEffect(() => { planShowRef.current = settings.reversalPlan; }, [settings.reversalPlan]);
+  const togglePlan = useCallback(() => {
+    planShowRef.current = !planShowRef.current;
+    update({ reversalPlan: planShowRef.current });
+  }, [update]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "KeyX" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      togglePlan();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [togglePlan]);
+  // An Impulse row opens its coin with the plan visible (PRD §10.2)
+  const openImpulse = (next: string) => {
+    openSymbol(next);
+    if (!planShowRef.current) togglePlan();
+  };
+  const reversalRow = reversals.find((r) => r.symbol === symbol) ?? null;
+  const [planEdits] = useState(() => new PlanEdits());
+  const reversal = useMemo(() => ({ row: reversalRow, show: settings.reversalPlan, edits: planEdits }), [reversalRow, settings.reversalPlan, planEdits]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -273,7 +301,8 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     filledBetween: (side, from, to, sinceMs, untilMs) => tape.tape.filledBetween(side, from, to, sinceMs, untilMs),
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
   });
-  const { candleClosed, toggleHidden: toggleHintsHidden } = hints;
+  const { candleClosed, toggleHidden: toggleHintsHidden, bookFrame: hintsBookFrame } = hints;
+  const onBookFrame = useCallback((frame: BookFrame | null) => { hintsBookFrame(frame); setBookWalls(frame?.status === "live" ? frame : null); }, [hintsBookFrame]);
   // Price Alerts (PRD §13.4): drawn and edited on the chart; one that fires is told whatever its symbol
   const alerts = useAlerts({ symbol, ticker, notify: settings.notify, player, clockOffsetMs: browserClock?.offsetMs ?? 0, onOpen: openSymbol });
   const onLastCandle = useCallback((candle: Candle) => {
@@ -347,10 +376,16 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels} tape={tape} alerts={alerts}
-            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={hints.bookFrame} onChartReader={hints.chartReader} onTickSize={hints.tickSize}
+            htfLevels={settings.htfLevels} tape={tape} alerts={alerts} reversal={reversal}
+            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={hints.tickSize}
           />
-          <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
+          <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
+            <ReversalPanel
+              row={reversalRow} show={settings.reversalPlan} onToggle={togglePlan} edits={planEdits}
+              depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
+            />
+            <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
+          </div>
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}
           {panel === "hints" && (
@@ -359,7 +394,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           {panel === "recommended" && (
             <RecommendedPanel
               impulses={impulses} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} activeSymbol={symbol}
-              onSelect={openSymbol} onOpenBreakout={openBreakout} onClose={closePanel}
+              onSelect={openSymbol} onOpenImpulse={openImpulse} onOpenBreakout={openBreakout} onClose={closePanel}
             />
           )}
         </main>

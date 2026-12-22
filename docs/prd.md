@@ -764,9 +764,9 @@ SR = \max\!\left(0,\; 20 s_{eff} + 15 s_{cost} + 15 s_{act} + 15 s_{setup} + 10 
 - **Тейки** (ближайшие уровни под ценой, по порядку): TP1 — ближайший из Fib 0,382 колена A → B и anchored VWAP от A; TP2 — Fib 0,5 или VWAP сессии; TP3 — Fib 0,618, POC колена или база пробоя (уровень, откуда началось колено). Если перед тейком стоит зона старшего ТФ с S ≥ 6, тейк переносится на 2 тика перед ней (поправок по плотностям в версии 1.0 нет — ADR-0002).
 - **Окупаемость:** R:R считается после издержек c = 2·fee\_taker + спред + проскальзывание. TP1 ДОЛЖЕН давать R:R ≥ 1,0, TP2 ≥ 1,5; иначе план серый с пометкой «не окупает издержки».
 - **Сопровождение (подсказка, не исполнение):** 50% на TP1 и стоп в безубыток + издержки, 30% на TP2, 20% на TP3. Временной стоп: если TP1 не взят за 6 свечей 5m, выход.
-- **Размер позиции:** qty = риск\_USDT / (|SL − вход| + c·вход), риск в USDT задаётся в настройках (по умолчанию 10 USDT). Показываются qty, номинал в USDT и минимальное плечо.
+- **Размер позиции:** qty = риск\_USDT / (|SL − вход| + c·вход), риск в USDT задаётся в настройках (по умолчанию 10 USDT). Показываются qty, номинал в USDT и минимальное плечо = номинал / депозит, вверх до целого (депозит `depositUsdt` задаётся в настройках; пока он 0, плечо не показывается).
 
-**Отображение на основном графике.** Прямоугольник позиции, как у инструмента «Позиция» в торговых терминалах: красная зона до SL, зелёные зоны до TP1–TP3, у каждой линии цена, расстояние в % и в R. Метки SL и TP дублируются на шкале цен. Перетаскивание линии SL или TP мышью пересчитывает R:R и размер. Карточка плана показывает E с раскладкой по компонентам, состояние, издержки и строку «В похожих случаях: TP1 раньше SL в 58% (n = 214), ожидание +0,12R» из последнего бэктеста (без бэктеста — «нет данных», а состояние «Триггер» показывается как info, а не critical). Клавиша X показывает или скрывает план.
+**Отображение на основном графике.** Прямоугольник позиции, как у инструмента «Позиция» в торговых терминалах: красная зона до SL, зелёные зоны до TP1–TP3, у каждой линии цена, расстояние в % и в R. Метки SL и TP дублируются на шкале цен. Перетаскивание линии SL или TP мышью пересчитывает R:R и размер; SL остаётся по убыточную сторону входа, тейки — по прибыльную и в своём порядке. Сервер ведёт свой план, сдвинутые линии видит только открытая вкладка. Карточка плана показывает E с раскладкой по компонентам, состояние, издержки и строку «В похожих случаях: TP1 раньше SL в 58% (n = 214), ожидание +0,12R» из последнего бэктеста (без бэктеста — «нет данных», а состояние «Триггер» показывается как info, а не critical). Клавиша X показывает или скрывает план.
 
 **Калькулятор позиции для ручного плана.** Тот же прямоугольник можно поставить на любой свече: Shift+клик ставит вход, затем клик ставит SL, тейки предлагаются по тем же правилам. Это работает без сигнала и закрывает задачу «выставить TP и SL по данным основного окна».
 
@@ -1156,11 +1156,16 @@ export type ReversalState = 'trendAlive' | 'exhaustion' | 'trigger' | 'cancelled
 export interface ReversalComponents { vwap: number; ema: number; climax: number;
   flow: number; oiFunding: number; liq: number; level: number;
   candle: number; btc: number; } // каждый 0..1; без данных — исключается; стакана в E нет
+export interface PlanCosts { feeBps: number; // комиссия тейкера за вход и выход вместе
+  spreadBps: number | null; slippageBps: number; } // null — спред неизвестен
 export interface ReversalPlan { side: Side; entry: number; sl: number;
   tp: [number, number, number]; rrNet: [number, number, number];
   sizeQty: number; sizeUsdt: number; riskUsdt: number; timeStopBars: number;
   wideStop: boolean; anchorA: { t: number; price: number };
-  anchorB: { t: number; price: number }; }
+  anchorB: { t: number; price: number };
+  entryT: number; // момент входа: закрытие свечи-триггера
+  atr: number;    // ATR₅ в момент входа: от него «широкий стоп» и «лимитом»
+  costs: PlanCosts; }
 export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
   e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;
   reasons: string[]; calibrated: boolean; }
@@ -1215,10 +1220,11 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] }; // 5: V — обе линии; полосы σ; якоря Alt+Shift+клик, один на символ
-  riskUsdt: number; bookSource: BookSource; rpi: boolean;
+  riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан
+  bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log'; // 6: B — полоса стакана; ширина полосы: линейная / корень / логарифм
   heatmap: Record<TF, boolean>; // 6: T — тепловая карта стакана для показанного ТФ; по умолчанию только 5m
-  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean;
+  directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
   cvdAnchor: 'firstVisible' | 'utcDay'; } // 8: начало CVD — первая видимая свеча или 00:00 UTC
 ```
@@ -1305,8 +1311,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | reversal.maxStopAtr | 2 × ATR5 (шире — пометка «широкий стоп») | 10.7 |
 | reversal.minRrNet | TP1 ≥ 1.0, TP2 ≥ 1.5 после издержек | 10.7 |
 | reversal.exitSplit / timeStopBars | 50 / 30 / 20 % / 6 свечей 5m | 10.7 |
+| reversal.limitEntry | вход «лимитом»: ретест сломанного уровня не дальше 0.3 × ATR5 от входа, 3 свечи 1m | 10.7 |
 | reversal.maxPlanBars | 24 свечи 5m: план закрыт, даже если TP1 взят | 10.7 |
-| risk.usdt | 10 USDT на сделку | 10.7 |
+| risk.usdt / depositUsdt | 10 USDT на сделку / 0 (депозит не задан) | 10.7 |
 | fee.takerBps / makerBps | 5 / 2 (VIP0, без скидки BNB) | 10.7, 12 |
 | liq.cascade | ликвидации одной стороны за 1 мин ≥ max(100 000 USDT; 0.5 × средний минутный оборот за час) | 8, H11 |
 | screener.impulse.repeat | не раньше 15 мин или при +2.5% к прошлому сигналу | 10.2 |
