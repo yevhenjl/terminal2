@@ -14,6 +14,7 @@ import { readHintsHidden, writeHintsHidden } from "@/lib/view-state";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import { BookFeed, withoutTrades, type FilledBetween } from "./book-feed";
 import { BookWatch } from "./book-watch";
+import type { ChartReader } from "./chart-reading";
 import { HintCenter, type HintView } from "./center";
 import { ClientHintRunner } from "./client-runner";
 import { HintOutbox } from "./outbox";
@@ -31,6 +32,8 @@ export interface UseHintsOptions {
   lastDataAt: () => number;
   /** USDT the aggressors filled of a Wall's bin between two moments (exchange time), from the symbol's trades. */
   filledBetween: FilledBetween;
+  /** Exchange time of the symbol's next funding charge; null while unknown. */
+  nextFundingAt: () => number | null;
 }
 
 export interface UseHints extends HintView {
@@ -43,21 +46,24 @@ export interface UseHints extends HintView {
   bookStatus: (key: string | null, status: BookStatus) => void;
   /** Every frame of the shown order book; null when the strip shows none (hidden, another symbol). */
   bookFrame: (frame: BookFrame | null) => void;
+  /** The chart hands over the reader of its candles and lines; null when it is gone. */
+  chartReader: (read: ChartReader | null) => void;
 }
 
 /**
  * The Hints of the chart (PRD §11): server Hints from `/api/stream`, the browser's own rules, their cards, history,
  * sounds, and the `hints` table for the browser's ones.
  */
-export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween }: UseHintsOptions): UseHints {
+export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }: UseHintsOptions): UseHints {
   const { hints: hub, signals } = useServerStream();
   const [center] = useState(() => new HintCenter());
   const [book] = useState(() => new BookWatch());
   const [feed] = useState(() => new BookFeed());
   const [spread] = useState(() => new SpreadWatch());
   const view = useSyncExternalStore(center.subscribe, center.get, center.get);
-  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween });
-  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween }; });
+  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt });
+  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }; });
+  const readChart = useRef<ChartReader | null>(null);
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
   useEffect(() => center.configure(settings.hints), [center, settings.hints]);
@@ -99,10 +105,16 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   useEffect(() => {
     const outbox = new HintOutbox();
     const clientContext = (now: number): ClientHintContext => {
-      const { symbol: shown, lastDataAt: dataAt, filledBetween: filled } = latest.current;
+      const { symbol: shown, tf: shownTf, lastDataAt: dataAt, filledBetween: filled } = latest.current;
       const reading = feed.read(shown, now);
+      const dataAgeMs = now - dataAt();
+      // a price that stopped coming is no longer the price
+      const chart = isStale(now, dataAt()) ? null : (readChart.current?.() ?? null);
       return {
-        dataAgeMs: now - dataAt(),
+        nowMs: now + latest.current.clockOffsetMs,
+        chart: chart?.symbol === shown && chart.tf === shownTf ? chart : null,
+        nextFundingAt: latest.current.nextFundingAt(),
+        dataAgeMs,
         bookLostMs: book.lostMs(now),
         walls: reading?.walls ?? [],
         // without the trades' socket «no trades» would only mean that none were heard
@@ -147,5 +159,6 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const candleClosed = useCallback(() => runnerRef.current?.evaluate(), []);
   const bookStatus = useCallback((key: string | null, status: BookStatus) => book.update(key, status, Date.now()), [book]);
   const bookFrame = useCallback((frame: BookFrame | null) => feed.update(frame, Date.now()), [feed]);
-  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame };
+  const chartReader = useCallback((read: ChartReader | null) => { readChart.current = read; }, []);
+  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader };
 }

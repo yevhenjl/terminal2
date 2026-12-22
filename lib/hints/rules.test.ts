@@ -4,7 +4,7 @@ import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SER
 import { hintText } from "./texts";
 
 /** A chart with fresh data and nothing in its book. */
-const CALM: ClientHintContext = { dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null };
+const CALM: ClientHintContext = { nowMs: 0, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null };
 const AT = { symbol: "BTCUSDT", tf: "5m" as const };
 /** A rule on one number, over 10, with a cooldown. */
 const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
@@ -13,10 +13,11 @@ const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
 
 test("every text fits 80 characters, with small and large numbers; a tiny price keeps its digits", () => {
   const payloads = [
-    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long", wall: "bid", price: 0.00000123, side: "long", bps: 0.05 },
-    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short", wall: "ask", price: 123456.785, side: "short", bps: 123.456 },
+    { level: 0.00000123, dist: 0.1234, rvol: 1.84, pct: -12.345, reason: "ws", liquidated: "long", usdt: 100_000, crowd: "long", wall: "bid", price: 0.00000123, side: "long", bps: 0.05, x: 3, min: 1, tf: "4h", from: 0.00000123, to: 0.00000125, s: 6, band: "lower" },
+    { level: 123456.78, dist: 0.3, rvol: "—", pct: 104.04, reason: "book", liquidated: "short", usdt: 123_456_789, crowd: "short", wall: "ask", price: 123456.785, side: "short", bps: 123.456, x: 123.45, min: 3, tf: "1w", from: 123456.7, to: 123999.9, s: 10, band: "upper" },
   ];
   for (const id of HINT_RULE_IDS) for (const p of payloads) expect(hintText(id, p).length).toBeLessThanOrEqual(80);
+  for (const side of ["long", "short"]) for (const level of ["PH", "zone"]) expect(hintText("H22", { ...payloads[1], side, level }).length).toBeLessThanOrEqual(80);
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
   expect(hintText("H03", payloads[1])).toBe("Пробой подтверждён объёмом ×—");
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");
@@ -24,7 +25,7 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
 
 test("rule defaults: on, every severity; H03 and H05 are silent (their Signal sounds), info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H09", "H13", "H14"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H09", "H12", "H13", "H14", "H17", "H18", "H21", "H26"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");

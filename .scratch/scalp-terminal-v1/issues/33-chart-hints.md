@@ -6,7 +6,7 @@ PRD: §11.3 (H08, H12, H15, H17, H18, H21, H22, H26), §5 (H21, H22). Original t
 
 **Blocked by:** 30 Tracer: hints engine and signal-derived Hints; 16 Delta and CVD volume modes; 18 Fib Swing Leg anchor; 19 Session and anchored VWAP; 25 HTF Zones and Zone Strength
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each rule unit-tested on candle fixtures, including H22 two-candle return
-- [ ] Per-level cooldowns for H21/H22 respected
+- [x] Each rule unit-tested on candle fixtures, including H22 two-candle return
+- [x] Per-level cooldowns for H21/H22 respected

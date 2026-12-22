@@ -3,8 +3,9 @@ import { makeHint, type HintInput } from "../lib/hints/rules";
 import type { BreakoutRow } from "../lib/screener/events";
 import { makeCandles, mockBackend } from "./support/backend";
 import { serveMarketSocket } from "./support/market-socket-server";
+import { CHART_HINTS_OFF } from "./support/settings";
 
-// Ticket 30: the Hints on the chart. The first test scripts `/api/stream`; the second gives the page a real
+// Tickets 30 and 33: the Hints on the chart. The first test scripts `/api/stream`; the second gives the page a real
 // market socket, because H16 speaks about live data that `context.setOffline` must really cut.
 
 const MIN = 60_000;
@@ -103,7 +104,7 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   await page.getByTestId("settings-button").click();
   await page.getByLabel("H04: включена").uncheck();
   await expect(chart(page)).toHaveAttribute("data-hints", `${last}:H03`);
-  expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...h16Off, H04: { enabled: false, sound: true, minSeverity: "info" } });
+  expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...CHART_HINTS_OFF, ...h16Off, H04: { enabled: false, sound: true, minSeverity: "info" } });
 });
 
 test("H16 within 6 s after the network is gone, away when the data is back, and stored on the server", async ({ page, context }) => {
@@ -141,4 +142,33 @@ test("a quiet symbol is not stale data: no trades for 7 s while its mark price k
   }
   await expect(page.getByTestId("stale-frame")).toBeVisible(); // the frame is about the candles alone
   await expect(page.getByTestId("hint-toast")).toHaveCount(0);
+});
+
+test("the chart's own rules: funding is near, the price comes into the Fib zone, a wick over the previous day's High closes back", async ({ page }) => {
+  const on = { enabled: true, sound: true, minSeverity: "info" as const };
+  const backend = await mockBackend(page, { settings: { htfLevels: "1d", hints: { H08: on, H18: on, H22: on } } });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-source", "network");
+  await expect(chart(page)).toHaveAttribute("data-htf-levels", /PH:/);
+  await expect(chart(page)).toHaveAttribute("data-fib-levels", /1\.618:/);
+  expect(await toasts(page)).toEqual([]);
+
+  backend.push({ e: "markPriceUpdate", E: Date.now(), s: "BTCUSDT", p: "45008.0", i: "45019.1", P: "45232.4", r: "0.0001", T: Date.now() + 100_000 });
+  await expect(page.locator('[data-testid="hint-toast"][data-rule="H18"]')).toHaveText(/Расчёт funding через 2 мин/);
+
+  const last = Number(await chart(page).getAttribute("data-last-t"));
+  const levels = Object.fromEntries((await chart(page).getAttribute("data-fib-levels"))!.split(" ").map((l) => l.split(":").map(Number)));
+  const kline = (c: number, h: number, closed: boolean) => backend.push({
+    e: "kline", E: Date.now(), s: "BTCUSDT",
+    k: { t: last, i: "5m", x: closed, n: 100, o: "45000", h: String(h), l: "44900", c: String(c), v: "10", q: "450000", Q: "200000" },
+  });
+  const inZone = (levels["1.414"] + levels["1.618"]) / 2;
+  kline(inZone, inZone, false);
+  await expect(page.locator('[data-testid="hint-toast"][data-rule="H08"]')).toHaveText(/Цена в зоне Fib 1\.414–1\.618/);
+
+  const ph = Number(/PH:([\d.]+)/.exec((await chart(page).getAttribute("data-htf-levels"))!)![1]);
+  kline(44_950, ph + 20, true);
+  await expect(page.locator('[data-testid="hint-toast"][data-rule="H22"]')).toHaveText(/Снятие ликвидности над 1д PH, возврат под уровень/);
+  // on the candle that swept the level, also when the next one has begun
+  await expect(chart(page)).toHaveAttribute("data-hints", new RegExp(`${last}:H22`));
 });

@@ -1,3 +1,4 @@
+import { tfMs } from "@/lib/chart/countdown";
 import type { Hint, TF } from "@/lib/types";
 import { makeHint, type HintPayload, type HintRule } from "./rules";
 
@@ -18,12 +19,13 @@ export interface HintStep {
 const stateKey = (ruleId: string, symbol: string, tf: TF | undefined) => `${ruleId}|${symbol}|${tf ?? ""}`;
 
 /**
- * Evaluates rule Hints (PRD §11.2), in the browser and in the screener alike. One state per rule, symbol and timeframe:
- * a Hint repeats no sooner than the rule's cooldown, also when its condition went away and came back. Pure state: time
- * comes in as `nowMs`.
+ * Evaluates rule Hints (PRD §11.2), in the browser and in the screener alike. One state per rule, symbol and timeframe
+ * (or per level, for a rule about price levels): a Hint repeats no sooner than the rule's cooldown, also when its
+ * condition went away and came back. Pure state: time comes in as `nowMs`.
  */
 export class HintEngine<Ctx> {
-  private readonly states = new Map<string, RuleState>();
+  /** By rule, symbol and timeframe, then by level (`HintRule.split`; "" for a rule without levels). */
+  private readonly states = new Map<string, Map<string, RuleState>>();
 
   constructor(private readonly rules: readonly HintRule<Ctx>[]) {}
 
@@ -31,7 +33,7 @@ export class HintEngine<Ctx> {
   restore(raised: readonly Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[]): void {
     for (const { ruleId, symbol, tf, ts } of raised) {
       const key = stateKey(ruleId, symbol, tf);
-      if (ts > (this.states.get(key)?.raisedAt ?? -Infinity)) this.states.set(key, { held: null, hint: null, raisedAt: ts });
+      if (ts > (this.states.get(key)?.get("")?.raisedAt ?? -Infinity)) this.states.set(key, new Map([["", { held: null, hint: null, raisedAt: ts }]]));
     }
   }
 
@@ -39,35 +41,54 @@ export class HintEngine<Ctx> {
     const out: HintStep = { raised: [], ended: [] };
     for (const rule of this.rules) {
       const tf = rule.anyTf ? undefined : (rule.tf ?? at.tf);
-      const key = stateKey(rule.id, at.symbol, tf);
-      const state = this.states.get(key);
-      const held = state?.held ?? null;
-      const payload = enabled(rule.id) ? rule.evaluate({ ...ctx, active: held !== null, held }) : null;
-      if (payload === null) {
-        if (state) this.end(state, out.ended);
+      // a level is the same one on every timeframe, and so is its cooldown
+      const key = stateKey(rule.id, at.symbol, rule.split ? undefined : tf);
+      const on = enabled(rule.id);
+      if (!rule.split) {
+        this.evaluate(rule, key, "", { symbol: at.symbol, tf }, on ? ctx : null, nowMs, out);
         continue;
       }
-      // another variant took over (the other side is liquidated now): what the Hint says is no longer so
-      if (state && held && rule.variant && rule.variant(held) !== rule.variant(payload)) this.end(state, out.ended);
-      const due = !state || (rule.cooldownSec > 0 ? nowMs - state.raisedAt >= rule.cooldownSec * 1000 : held === null);
-      // the hysteresis only keeps a Hint; a repeat has to reach the full threshold like the first one
-      const fresh = !due ? null : held === null ? payload : rule.evaluate({ ...ctx, active: false, held: null });
-      if (fresh === null) {
-        if (state) state.held = payload;
-        continue;
-      }
-      const hint = makeHint({ ruleId: rule.id, severity: rule.severity, ts: nowMs, symbol: at.symbol, tf, payload: fresh });
-      if (state?.hint) out.ended.push(state.hint); // the repeat takes the place of the one before it
-      this.states.set(key, { held: fresh, hint, raisedAt: nowMs });
-      out.raised.push(hint);
+      const levels = on ? rule.split(ctx) : new Map<string, Ctx>();
+      for (const [level, state] of this.states.get(key) ?? []) if (!levels.has(level)) this.end(state, out.ended);
+      for (const [level, narrowed] of levels) this.evaluate(rule, key, level, { symbol: at.symbol, tf }, narrowed, nowMs, out);
     }
     return out;
+  }
+
+  /** One rule, on one level if it has any; `ctx` null = the rule is off. */
+  private evaluate(
+    rule: HintRule<Ctx>, key: string, level: string, { symbol, tf }: { symbol: string; tf?: TF }, ctx: Ctx | null, nowMs: number, out: HintStep,
+  ): void {
+    const state = this.states.get(key)?.get(level);
+    const held = state?.held ?? null;
+    const payload = ctx && rule.evaluate({ ...ctx, active: held !== null, held });
+    if (ctx === null || payload === null) {
+      if (state) this.end(state, out.ended);
+      return;
+    }
+    // another variant took over (the other side is liquidated now): what the Hint says is no longer so
+    if (state && held && rule.variant && rule.variant(held) !== rule.variant(payload)) this.end(state, out.ended);
+    // the hysteresis only keeps a Hint; a repeat has to reach the full threshold like the first one
+    const fresh = !isDue(rule, state, held, tf, nowMs) ? null
+      : held === null ? payload : rule.evaluate({ ...ctx, active: false, held: null });
+    if (fresh === null) {
+      if (state) state.held = payload;
+      return;
+    }
+    const hint = makeHint({
+      ruleId: rule.id, severity: rule.severity, ts: nowMs, symbol, tf, payload: fresh, ...(level !== "" && { level }),
+      ...(typeof fresh.candle === "number" && { candleTime: fresh.candle }),
+    });
+    if (state?.hint) out.ended.push(state.hint); // the repeat takes the place of the one before it
+    const levels = this.states.get(key) ?? new Map<string, RuleState>();
+    this.states.set(key, levels.set(level, { held: fresh, hint, raisedAt: nowMs }));
+    out.raised.push(hint);
   }
 
   /** Nothing is evaluated for these any more (the chart moved on): every Hint still holding ends; cooldowns stay. */
   release(): Hint[] {
     const ended: Hint[] = [];
-    for (const state of this.states.values()) this.end(state, ended);
+    for (const levels of this.states.values()) for (const state of levels.values()) this.end(state, ended);
     return ended;
   }
 
@@ -76,4 +97,15 @@ export class HintEngine<Ctx> {
     state.held = null;
     state.hint = null;
   }
+}
+
+/** May the rule raise a Hint now? `held`: what its condition held with before this evaluation. */
+function isDue(
+  rule: Pick<HintRule<never>, "cooldownSec" | "cooldownBars" | "oncePerRun">, state: RuleState | undefined, held: HintPayload | null,
+  tf: TF | undefined, nowMs: number,
+): boolean {
+  if (!state) return true;
+  const cooldownMs = rule.cooldownBars !== undefined && tf ? rule.cooldownBars * tfMs(tf) : rule.cooldownSec * 1000;
+  if (cooldownMs === 0) return held === null;
+  return nowMs - state.raisedAt >= cooldownMs && !(rule.oncePerRun && state.hint);
 }
