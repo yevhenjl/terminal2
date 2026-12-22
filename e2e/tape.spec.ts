@@ -42,6 +42,7 @@ test("big-trade tape: merged prints above the threshold, newest on top; 5 thresh
 });
 
 test("context strip: BTC and ETH price with 5m / 1h change; a click opens the symbol", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 }); // PRD §4: on a narrower window ETH gives way first
   const backend = await mockBackend(page, { assets: true });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");

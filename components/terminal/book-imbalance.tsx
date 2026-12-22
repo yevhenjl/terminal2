@@ -9,22 +9,24 @@ export function BookImbalance({ symbol }: { symbol: string }) {
   const readout = useImbalance();
   if (!readout || readout.symbol !== symbol) return null;
   return (
-    <span
-      className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="book-imbalance"
-      title="Дисбаланс стакана (B − A) / (B + A): +1 давят покупатели, −1 давят продавцы"
+    <div
+      className="text-xs leading-4 text-muted-foreground" data-testid="book-imbalance"
+      title="Дисбаланс стакана (B − A) / (B + A) в полосах ±0.5% и ±1% от середины: +1 давят покупатели, −1 давят продавцы"
     >
-      Дисбаланс
-      {readout.bands.map((b) => (
-        <span
-          key={b.pct} data-testid={`book-imbalance-${b.pct}`} data-value={b.value ?? ""}
-          title={b.partial ? `Стакан источника не покрывает всю полосу ±${b.pct}%: значение по известной части` : undefined}
-        >
-          ±{b.pct}%{" "}
-          <span className={b.value === null ? "" : b.value > 0 ? "text-[#26a69a]" : b.value < 0 ? "text-[#ef5350]" : ""}>
-            {b.value === null ? "—" : `${b.partial ? "≈" : ""}${fmt(b.value)}`}
+      <div>Дисбаланс</div>
+      <div className="flex gap-2 tabular-nums">
+        {readout.bands.map((b) => (
+          <span
+            key={b.pct} data-testid={`book-imbalance-${b.pct}`} data-value={b.value ?? ""}
+            title={`Дисбаланс в полосе ±${b.pct}%${b.partial ? ": стакан источника не покрывает её всю, значение по известной части" : ""}`}
+          >
+            <span className="max-[1760px]:sr-only">±{b.pct}% </span>
+            <span className={b.value === null ? "" : b.value > 0 ? "text-[#26a69a]" : b.value < 0 ? "text-[#ef5350]" : ""}>
+              {b.value === null ? "—" : `${b.partial ? "≈" : ""}${fmt(b.value)}`}
+            </span>
           </span>
-        </span>
-      ))}
-    </span>
+        ))}
+      </div>
+    </div>
   );
 }

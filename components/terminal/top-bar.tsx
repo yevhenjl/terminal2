@@ -63,120 +63,135 @@ const HTF_OPTIONS: { value: Settings["htfLevels"]; label: string }[] = [
   { value: "4h", label: "4ч" }, { value: "1d", label: "1д" }, { value: "1w", label: "1н" }, { value: "off", label: "Выкл" },
 ];
 
+/** The page's heading; below 1760 px its room goes to the market data, and only screen readers get it. */
+export function AppTitle() {
+  return <h1 className="text-sm font-semibold tracking-tight whitespace-nowrap max-[1760px]:sr-only">Scalp Terminal</h1>;
+}
+
 export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 1 s at home, ≤ 300 ms on a VPS from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
+  // Everything fits from 1440 px (PRD §4). Three parts: the symbol's data and switches; the context strip, which takes what
+  // is left and drops ETH first; the status and the panel buttons, which never shrink and so never leave the screen
   return (
     <header
-      className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4"
+      className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4"
       data-testid="top-bar"
     >
-      <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
-      <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
-      <TfSwitcher tf={tf} onChange={onTfChange} />
-      <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
-      {onToggleFib && (
-        <button
-          type="button" onClick={onToggleFib} aria-pressed={!!fibOn} title="Сетка Фибоначчи (F)"
-          className={`rounded-md border px-2 py-0.5 text-xs ${fibOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
-          data-testid="fib-toggle"
-        >
-          Фибо
-        </button>
-      )}
-      {onToggleFibAnchor && (
-        <button
-          type="button" onClick={onToggleFibAnchor} aria-pressed={!!fibLegOn} title="Якорь Фибо: свеча / колено (Z)"
-          className={`rounded-md border px-2 py-0.5 text-xs ${fibLegOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
-          data-testid="fib-anchor-toggle"
-        >
-          Колено
-        </button>
-      )}
-      {onToggleVwap && (
-        <button
-          type="button" onClick={onToggleVwap} aria-pressed={!!vwapOn} title="VWAP сессии и привязанный (V; якорь — Alt+Shift+клик)"
-          className={`rounded-md border px-2 py-0.5 text-xs ${vwapOn ? "border-[#4da3ff] text-[#4da3ff]" : "border-input text-muted-foreground hover:text-foreground"}`}
-          data-testid="vwap-toggle"
-        >
-          VWAP
-        </button>
-      )}
-      {onToggleBook && (
-        <button
-          type="button" onClick={onToggleBook} aria-pressed={!!bookOn} title="Полоса стакана (B)"
-          className={`rounded-md border px-2 py-0.5 text-xs ${bookOn ? "border-[#26a69a] text-[#26a69a]" : "border-input text-muted-foreground hover:text-foreground"}`}
-          data-testid="book-toggle"
-        >
-          Стакан
-        </button>
-      )}
-      {onToggleHeatmap && (
-        <button
-          type="button" onClick={onToggleHeatmap} aria-pressed={!!heatmapOn} title="Тепловая карта стакана под свечами (T)"
-          className={`rounded-md border px-2 py-0.5 text-xs ${heatmapOn ? "border-[#ff9100] text-[#ff9100]" : "border-input text-muted-foreground hover:text-foreground"}`}
-          data-testid="heatmap-toggle"
-        >
-          Карта
-        </button>
-      )}
-      {onHtfLevelsChange && (
-        <div className="flex items-center gap-0.5 text-xs" role="group" aria-label="Уровни старшего ТФ (L)" title="Уровни старшего ТФ (L)" data-testid="htf-levels">
-          <span className="mr-1 text-muted-foreground">Уровни:</span>
-          {HTF_OPTIONS.map(({ value, label }) => (
+      <div className="flex min-w-0 items-center gap-3 overflow-x-clip whitespace-nowrap">
+        <AppTitle />
+        <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
+        <TfSwitcher tf={tf} onChange={onTfChange} />
+        <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
+        <div className="flex items-center gap-1">
+          {onToggleFib && (
             <button
-              key={value} type="button" onClick={() => onHtfLevelsChange(value)} aria-pressed={htfLevels === value}
-              className={`rounded-md border px-1.5 py-0.5 ${htfLevels === value ? "border-[#9aa0a6] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-              data-testid={`htf-levels-${value}`}
+              type="button" onClick={onToggleFib} aria-pressed={!!fibOn} title="Сетка Фибоначчи (F)"
+              className={`rounded-md border px-1.5 py-0.5 text-xs ${fibOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
+              data-testid="fib-toggle"
             >
-              {label}
+              Фибо
             </button>
-          ))}
+          )}
+          {onToggleFibAnchor && (
+            <button
+              type="button" onClick={onToggleFibAnchor} aria-pressed={!!fibLegOn} title="Якорь Фибо: свеча / колено (Z)"
+              className={`rounded-md border px-1.5 py-0.5 text-xs ${fibLegOn ? "border-[#f5c518] text-[#f5c518]" : "border-input text-muted-foreground hover:text-foreground"}`}
+              data-testid="fib-anchor-toggle"
+            >
+              Колено
+            </button>
+          )}
+          {onToggleVwap && (
+            <button
+              type="button" onClick={onToggleVwap} aria-pressed={!!vwapOn} title="VWAP сессии и привязанный (V; якорь — Alt+Shift+клик)"
+              className={`rounded-md border px-1.5 py-0.5 text-xs ${vwapOn ? "border-[#4da3ff] text-[#4da3ff]" : "border-input text-muted-foreground hover:text-foreground"}`}
+              data-testid="vwap-toggle"
+            >
+              VWAP
+            </button>
+          )}
+          {onToggleBook && (
+            <button
+              type="button" onClick={onToggleBook} aria-pressed={!!bookOn} title="Полоса стакана (B)"
+              className={`rounded-md border px-1.5 py-0.5 text-xs ${bookOn ? "border-[#26a69a] text-[#26a69a]" : "border-input text-muted-foreground hover:text-foreground"}`}
+              data-testid="book-toggle"
+            >
+              Стакан
+            </button>
+          )}
+          {onToggleHeatmap && (
+            <button
+              type="button" onClick={onToggleHeatmap} aria-pressed={!!heatmapOn} title="Тепловая карта стакана под свечами (T)"
+              className={`rounded-md border px-1.5 py-0.5 text-xs ${heatmapOn ? "border-[#ff9100] text-[#ff9100]" : "border-input text-muted-foreground hover:text-foreground"}`}
+              data-testid="heatmap-toggle"
+            >
+              Карта
+            </button>
+          )}
         </div>
-      )}
-      {bookOn && <BookImbalance symbol={symbol} />}
-      {onOpenContext && <div className="ml-auto"><ContextStrip symbol={symbol} onOpen={onOpenContext} /></div>}
-      {clockWarningMs !== null && (
-        <span className={`${onOpenContext ? "" : "ml-auto "}text-xs text-yellow-500`} data-testid="clock-warning">
-          Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с
+        {onHtfLevelsChange && (
+          <div className="text-xs leading-4" role="group" aria-label="Уровни старшего ТФ (L)" title="Уровни старшего ТФ (L)" data-testid="htf-levels">
+            <div className="text-muted-foreground">Уровни</div>
+            <div className="-ml-1 flex items-center">
+              {HTF_OPTIONS.map(({ value, label }) => (
+                <button
+                  key={value} type="button" onClick={() => onHtfLevelsChange(value)} aria-pressed={htfLevels === value}
+                  className={`-my-0.5 rounded px-1 py-0.5 ${htfLevels === value ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  data-testid={`htf-levels-${value}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {bookOn && <BookImbalance symbol={symbol} />}
+      </div>
+      {onOpenContext && <ContextStrip symbol={symbol} onOpen={onOpenContext} />}
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        {clockWarningMs !== null && (
+          <span className="w-32 text-xs leading-4 text-yellow-500" data-testid="clock-warning">
+            Часы расходятся с биржей на {(Math.abs(clockWarningMs) / 1000).toFixed(1)} с
+          </span>
+        )}
+        <span
+          className="flex items-center gap-2 text-xs leading-4 text-muted-foreground"
+          data-testid="connection"
+          title={latency ? `Задержка цены: p50 ${latency.p50} мс, p95 ${latency.p95} мс (${latency.count} сделок)` : undefined}
+          data-latency-p50={latency?.p50} data-latency-p95={latency?.p95}
+        >
+          <span className={`size-2 shrink-0 rounded-full ${dot}`} aria-hidden />
+          <span className="w-min">{label}</span>
         </span>
-      )}
-      <span
-        className={`${clockWarningMs === null && !onOpenContext ? "ml-auto " : ""}flex items-center gap-2 text-xs text-muted-foreground`}
-        data-testid="connection"
-        title={latency ? `Задержка цены: p50 ${latency.p50} мс, p95 ${latency.p95} мс (${latency.count} сделок)` : undefined}
-        data-latency-p50={latency?.p50} data-latency-p95={latency?.p95}
-      >
-        <span className={`size-2 rounded-full ${dot}`} aria-hidden />
-        {label}
-      </span>
-      {onToggleSound && (
+        {onToggleSound && (
+          <button
+            type="button" onClick={onToggleSound} aria-pressed={!!soundOn}
+            aria-label="Звук сигналов (M)" title={soundOn ? "Звук сигналов включён (M)" : "Звук сигналов выключен (M)"}
+            className={soundOn ? "text-muted-foreground hover:text-foreground" : "text-yellow-500 hover:text-yellow-400"}
+            data-testid="sound-toggle" data-sound={soundOn ? "on" : "off"}
+          >
+            {soundOn ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
+          </button>
+        )}
+        {onToggleHints && (
+          <button
+            type="button" onClick={onToggleHints} aria-pressed={!!hintsOpen} aria-label="История подсказок (Shift+H)"
+            title={hintsHidden ? "История подсказок (Shift+H). Карточки скрыты, H — показать" : "История подсказок (Shift+H)"}
+            className={hintsHidden ? "text-yellow-500 hover:text-yellow-400" : "text-muted-foreground hover:text-foreground"}
+            data-testid="hints-button" data-hints={hintsHidden ? "hidden" : "shown"}
+          >
+            {hintsHidden ? <BellOff className="size-4" aria-hidden /> : <Bell className="size-4" aria-hidden />}
+          </button>
+        )}
         <button
-          type="button" onClick={onToggleSound} aria-pressed={!!soundOn}
-          aria-label="Звук сигналов (M)" title={soundOn ? "Звук сигналов включён (M)" : "Звук сигналов выключен (M)"}
-          className={soundOn ? "text-muted-foreground hover:text-foreground" : "text-yellow-500 hover:text-yellow-400"}
-          data-testid="sound-toggle" data-sound={soundOn ? "on" : "off"}
+          type="button" onClick={onOpenSettings} aria-label="Настройки" title="Настройки"
+          className="text-muted-foreground hover:text-foreground" data-testid="settings-button"
         >
-          {soundOn ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
+          <GearIcon className="size-4" aria-hidden />
         </button>
-      )}
-      {onToggleHints && (
-        <button
-          type="button" onClick={onToggleHints} aria-pressed={!!hintsOpen} aria-label="История подсказок (Shift+H)"
-          title={hintsHidden ? "История подсказок (Shift+H). Карточки скрыты, H — показать" : "История подсказок (Shift+H)"}
-          className={hintsHidden ? "text-yellow-500 hover:text-yellow-400" : "text-muted-foreground hover:text-foreground"}
-          data-testid="hints-button" data-hints={hintsHidden ? "hidden" : "shown"}
-        >
-          {hintsHidden ? <BellOff className="size-4" aria-hidden /> : <Bell className="size-4" aria-hidden />}
-        </button>
-      )}
-      <button
-        type="button" onClick={onOpenSettings} aria-label="Настройки" title="Настройки"
-        className="text-muted-foreground hover:text-foreground" data-testid="settings-button"
-      >
-        <GearIcon className="size-4" aria-hidden />
-      </button>
+      </div>
     </header>
   );
 }

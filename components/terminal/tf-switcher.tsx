@@ -9,7 +9,7 @@ export interface TfSwitcherProps {
 // Hotkeys 1–4 (PRD §4) are shown on the buttons' tooltips
 export function TfSwitcher({ tf, onChange }: TfSwitcherProps) {
   return (
-    <div className="flex items-center gap-1" role="group" aria-label="Таймфрейм" data-testid="tf-switcher">
+    <div className="flex items-center" role="group" aria-label="Таймфрейм" data-testid="tf-switcher">
       {TIMEFRAMES.map((option, i) => (
         <button
           key={option}
@@ -18,7 +18,7 @@ export function TfSwitcher({ tf, onChange }: TfSwitcherProps) {
           aria-pressed={tf === option}
           title={`${option} (${i + 1})`}
           data-testid={`tf-${option}`}
-          className={`rounded px-2 py-0.5 text-xs font-medium ${
+          className={`rounded px-1.5 py-0.5 text-xs font-medium ${
             tf === option ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"
           }`}
         >

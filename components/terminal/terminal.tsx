@@ -10,7 +10,7 @@ import { RecommendedPanel } from "@/components/recommended/recommended-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
 import { RestBanner } from "@/components/terminal/rest-banner";
-import { TopBar } from "@/components/terminal/top-bar";
+import { AppTitle, TopBar } from "@/components/terminal/top-bar";
 import { TradeTape } from "@/components/terminal/trade-tape";
 import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
@@ -45,8 +45,8 @@ export function Terminal() {
 function TerminalSkeleton() {
   return (
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4" data-testid="top-bar">
-        <h1 className="text-sm font-semibold tracking-tight">Scalp Terminal</h1>
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4" data-testid="top-bar">
+        <AppTitle />
       </header>
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График" />
