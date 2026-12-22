@@ -6,7 +6,6 @@ import { inZone } from "@/lib/fib/levels";
 import { rvol } from "@/lib/indicators/core";
 import { cvdDivergence } from "@/lib/indicators/delta";
 import { choppiness, efficiencyRatio } from "@/lib/indicators/scalp";
-import { shouldProject } from "@/lib/indicators/volume";
 import { isInside, isSwept, type SweepLevel } from "@/lib/levels/sweep";
 import type { Candle, Hint, Settings, Severity, Side, TF } from "@/lib/types";
 import { closedTail, type ChartReading } from "./chart-reading";
@@ -32,6 +31,8 @@ export interface HintRule<Ctx> {
   cooldownBars?: number;
   /** The Hint is about entering the condition: it does not repeat while the condition goes on. */
   oncePerRun?: boolean;
+  /** Past the cooldown, may the Hint raised at this moment (exchange time) come again? Without it, yes. */
+  again?: (ctx: Ctx, raisedAt: number) => boolean;
   /**
    * For a rule with a cooldown per level (H21, H22): the context narrowed to each level, by the level's key. Every level
    * has a state of its own, shared by the timeframes.
@@ -68,7 +69,7 @@ export const HINT_CATALOG = {
   // info rules are silent by default: PRD §13.1 has sounds for warning and critical
   H06: { severity: "info", scope: "client", title: "Цена у плотности", sound: false },
   H07: { severity: "warning", scope: "client", title: "Плотность снята", sound: true },
-  // with the grid on the last candle it comes several times an hour: a card, no sound
+  // with the grid on the last candle it can come every 6 candles: a card, no sound
   H08: { severity: "warning", scope: "client", title: "Цена в зоне Fib 1.414–1.618", sound: false },
   H09: { severity: "info", scope: "server", title: "OI растёт вместе с ценой", sound: false },
   H10: { severity: "warning", scope: "server", title: "Рост на закрытии шортов", sound: true },
@@ -154,7 +155,7 @@ export interface ClientHintContext {
 /** A rule about the chart's candles, the lines drawn over them, or funding. */
 const chartRule = (
   id: RuleId<"client">, evaluate: HintRule<ClientHintContext>["evaluate"],
-  options: Pick<HintRule<ClientHintContext>, "oncePerRun" | "anyTf" | "variant" | "split"> = {},
+  options: Pick<HintRule<ClientHintContext>, "oncePerRun" | "again" | "anyTf" | "variant" | "split"> = {},
 ): HintRule<ClientHintContext> => ({
   id, severity: HINT_CATALOG[id].severity, scope: "client", ...cooldownOf(id), ...options, evaluate,
 });
@@ -258,6 +259,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     if (!chart?.fibZone) return null;
     const from = Math.min(...chart.fibZone);
     const to = Math.max(...chart.fibZone);
+    if (from === to) return null; // a candle of a few ticks: rounded to the tick, the zone is one price
     const pad = held?.from === from && held.to === to ? (to - from) * CFG.hysteresisFrac : 0;
     const price = priceOf(chart);
     return inZone(price, from - pad, to + pad) ? { from, to, price } : null;
@@ -268,7 +270,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     const candle = chart.candles.at(-1)!;
     const ms = tfMs(chart.tf);
     const elapsed = candle.closed ? ms : nowMs - candle.t;
-    if (elapsed < ms && !shouldProject(elapsed, ms)) return null;
+    if (elapsed < CFG.volume.fromFrac * ms) return null;
     const x = rvol(candle.qv, elapsed, ms, before.map((c) => c.qv), CFG.volume.smaPeriod);
     return x !== null && atLeast(x, CFG.volume.mult, active) ? { x: round(x, 2), candle: candle.t } : null;
   }, { oncePerRun: true, variant: candleVariant }),
@@ -314,7 +316,17 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     const distPct = (Math.max(0, zone.lo - price, price - zone.hi) / price) * 100;
     return atMost(distPct, CFG.zone.nearPct, active)
       ? { zone: zone.role, tf: levels.htf, from: zone.lo, to: zone.hi, s: zone.strength, dist: round(distPct, 3) } : null;
-  }, { anyTf: true, oncePerRun: true, split: (ctx) => withLevels(ctx, zoneLevels(ctx)) }),
+  }, {
+    anyTf: true, split: (ctx) => withLevels(ctx, zoneLevels(ctx)),
+    // one Hint a stay. The candles tell of a stay's end also when the page watched another chart or was reloaded meanwhile
+    again: ({ chart }, raisedAt) => {
+      const zone = chart?.levels?.zones[0];
+      if (!chart || !zone) return false;
+      const far = CFG.zone.leftPct / 100;
+      const left = ({ t, h, l }: Candle) => t >= raisedAt && (h > zone.hi * (1 + far) || l < zone.lo * (1 - far));
+      return chart.candles[0].t > raisedAt || chart.candles.some(left);
+    },
+  }),
   chartRule("H22", ({ chart }) => {
     const level = chart?.levels && sweepLevel(chart.levels);
     if (!level || !isInside(priceOf(chart), level)) return null;

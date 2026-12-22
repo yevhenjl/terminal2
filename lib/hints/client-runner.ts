@@ -1,6 +1,6 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { Hint, TF } from "@/lib/types";
-import { HintEngine } from "./engine";
+import { HintEngine, type RaisedAt } from "./engine";
 import { CLIENT_RULES, type ClientHintContext, type HintRule } from "./rules";
 
 export interface ClientHintRunnerOptions {
@@ -12,6 +12,8 @@ export interface ClientHintRunnerOptions {
   enabled: (ruleId: string) => boolean;
   onRaised: (hints: Hint[]) => void;
   onEnded: (hints: Hint[]) => void;
+  /** Outlives a reload of the page, so that it does not repeat what was just said. */
+  memory?: { read: () => RaisedAt[]; write: (raised: RaisedAt[]) => void };
   rules?: readonly HintRule<ClientHintContext>[];
 }
 
@@ -24,6 +26,7 @@ export class ClientHintRunner {
 
   constructor(private readonly opts: ClientHintRunnerOptions) {
     this.engine = new HintEngine(opts.rules ?? CLIENT_RULES);
+    if (opts.memory) this.engine.recall(opts.memory.read());
   }
 
   start(): void {
@@ -40,14 +43,17 @@ export class ClientHintRunner {
   }
 
   private run(): void {
-    const { chart, context, now, enabled, onRaised, onEnded } = this.opts;
+    const { chart, context, now, enabled, onRaised, onEnded, memory } = this.opts;
     const at = chart();
+    const nowMs = now();
     const key = `${at.symbol}|${at.tf}`;
     // the old chart's conditions are not watched any more: their cards go
     const released = key === this.lastChart ? [] : this.engine.release();
     this.lastChart = key;
-    const { raised, ended } = this.engine.step(at, context(), now(), enabled);
+    const { raised, ended } = this.engine.step(at, context(), nowMs, enabled);
     if (released.length + ended.length > 0) onEnded([...released, ...ended]);
-    if (raised.length > 0) onRaised(raised);
+    if (raised.length === 0) return;
+    onRaised(raised);
+    memory?.write(this.engine.raisedSince(nowMs - DEFAULTS.hints.rememberHours * 3_600_000));
   }
 }

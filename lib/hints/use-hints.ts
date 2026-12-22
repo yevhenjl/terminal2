@@ -10,7 +10,7 @@ import type { SoundPlayer } from "@/lib/notify/sounds";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import { isStale } from "@/lib/chart/stale";
 import type { Settings, TF } from "@/lib/types";
-import { readHintsHidden, writeHintsHidden } from "@/lib/view-state";
+import { readHintsHidden, readHintsRaised, writeHintsHidden, writeHintsRaised } from "@/lib/view-state";
 import { browserWsManager } from "@/lib/ws/browser-manager";
 import { BookFeed, withoutTrades, type FilledBetween } from "./book-feed";
 import { BookWatch } from "./book-watch";
@@ -136,6 +136,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         outbox.add(raised);
       },
       onEnded: (ended) => { for (const hint of ended) center.end(hint.id); },
+      memory: { read: readHintsRaised, write: writeHintsRaised },
     });
     runnerRef.current = runner;
     runner.start();

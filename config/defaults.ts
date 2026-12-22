@@ -585,8 +585,9 @@ export const DEFAULTS = {
     closeFreshSec: 60,
     // H22: so many closes before the sweep on the inner side of the level
     sweep: { insideBars: 6 },
-    // H12: projected volume of the candle against the SMA of the smaPeriod candles before it
-    volume: { mult: 3, smaPeriod: 20 },
+    // H12: projected volume of the candle against the SMA of the smaPeriod candles before it, from this part of the candle
+    // on: on 7 days of 10 coins, half of the candles named from a quarter on closed below ×3
+    volume: { mult: 3, smaPeriod: 20, fromFrac: 0.5 },
     // H15: the newest closed candle against the rest of the last `bars`
     divergence: { bars: 20 },
     // H17: ER below this and CHOP above `rating.chopThreshold`, over the rating's own windows
@@ -594,14 +595,17 @@ export const DEFAULTS = {
     // H18: the funding charge is closer than this
     funding: { soonMin: 3 },
     // H21 / H22: HTF Zones of this Zone Strength and more. One already spoken of may lose a point: the Fib zone, a
-    // confluence, moves with every candle. H21: the price inside or this close, %
-    zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2 },
+    // confluence, moves with every candle. H21: the price inside or this close, %; it speaks of a zone again only when the
+    // price has been leftPct away from it in between
+    zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5 },
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it
     cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30 },
-    // Cooldowns in candles of the chart's timeframe
-    cooldownBars: { H08: 1, H12: 1, H15: 3 },
+    // Cooldowns in candles of the chart's timeframe. H08: the grid moves with every candle, and one candle gave 81 a day on 5m
+    cooldownBars: { H08: 6, H12: 1, H15: 3 },
+    // A reload of the page does not forget what its rules said in the last hours
+    rememberHours: 24,
     // The bell keeps this many hints of the session
     historyMax: 200,
     // Hints of symbols that are not on the chart, kept per symbol for when the trader opens it

@@ -1,6 +1,8 @@
 // View-only state (PRD §3): what the screen looked like, not what the trader configured.
 // Settings that the server needs live in the server `settings` table instead.
 
+import type { RaisedAt } from "@/lib/hints/engine";
+
 export type PanelId = "settings" | "recommended" | "hints";
 const PANELS: readonly PanelId[] = ["settings", "recommended", "hints"];
 const LAST_PANEL = "scalp.view.lastPanel";
@@ -79,6 +81,28 @@ export function writeHintsHidden(hidden: boolean): void {
   try {
     if (hidden) localStorage.setItem(HINTS_HIDDEN, "1");
     else localStorage.removeItem(HINTS_HIDDEN);
+  } catch {
+    // view state is best effort
+  }
+}
+
+const HINTS_RAISED = "scalp.view.hintsRaised";
+
+/** When the page's own Hints last came. Of this tab only: a new one starts with no cards, and may repeat them. */
+export function readHintsRaised(): RaisedAt[] {
+  try {
+    const stored: unknown = JSON.parse(sessionStorage.getItem(HINTS_RAISED) ?? "[]");
+    if (!Array.isArray(stored)) return [];
+    return (stored as Partial<RaisedAt>[]).filter((r): r is RaisedAt =>
+      typeof r?.key === "string" && typeof r.level === "string" && typeof r.at === "number");
+  } catch {
+    return [];
+  }
+}
+
+export function writeHintsRaised(raised: readonly RaisedAt[]): void {
+  try {
+    sessionStorage.setItem(HINTS_RAISED, JSON.stringify(raised));
   } catch {
     // view state is best effort
   }
