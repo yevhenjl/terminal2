@@ -23,6 +23,16 @@ export function formatHistoryStart(t: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+const LABEL_PAD = 2;
+
+/**
+ * Left edge of the text «история с HH:MM»: at the start of the history, or further left when it would run under what
+ * takes `inset` px at the right edge of the pane (the order book strip with its source switch, the period level labels).
+ */
+export function historyLabelX(historyX: number, textWidth: number, paneWidth: number, inset: number): number {
+  return Math.max(LABEL_PAD, Math.min(historyX + LABEL_PAD, paneWidth - inset - textWidth - 2 * LABEL_PAD));
+}
+
 /**
  * The order book heatmap of PRD §6 as a pane primitive under the candles (`zOrder: 'bottom'`): for each visible candle
  * with history a column of bins of Δ_hm, coloured by the bin's average USDT over the candle, y from the series'
@@ -36,8 +46,9 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
   /** The last draw's rectangles with their shade, kept while the frame, the view and the pane size are the same. */
   private cache: { key: string; cells: Cell[]; historyX: number | null } | null = null;
   private shown = false;
-  /** Rectangles of the last draw and whether it labelled the history's start (read by the e2e tests through the page). */
-  drawn = { cells: 0, label: false };
+  private labelInset = 0;
+  /** Rectangles of the last draw and the edges of its «история с HH:MM», px (read by the e2e tests through the page). */
+  drawn: { cells: number; label: { left: number; right: number } | null } = { cells: 0, label: null };
   private readonly views: readonly IPanePrimitivePaneView[];
 
   constructor(private readonly chart: IChartApi, private readonly series: ISeriesApi<SeriesType, Time>) {
@@ -56,14 +67,21 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
     this.frame = frame;
     this.frameId++;
     this.cache = null;
-    if (!frame) this.drawn = { cells: 0, label: false };
+    if (!frame) this.drawn = { cells: 0, label: null };
     this.params?.requestUpdate();
   }
 
   setShown(shown: boolean): void {
     if (shown === this.shown) return;
     this.shown = shown;
-    this.drawn = { cells: 0, label: false };
+    this.drawn = { cells: 0, label: null };
+    this.params?.requestUpdate();
+  }
+
+  /** Width at the right edge of the pane the history label keeps clear of: the order book strip and the period level labels while shown. */
+  setLabelInset(px: number): void {
+    if (px === this.labelInset) return;
+    this.labelInset = px;
     this.params?.requestUpdate();
   }
 
@@ -129,7 +147,7 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
     if (!frame) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const { cells, historyX } = this.cachedLayout(mediaSize.width, mediaSize.height);
-      this.drawn = { cells: cells.length, label: false };
+      this.drawn = { cells: cells.length, label: null };
       if (cells.length === 0) return;
       for (const cell of cells) {
         if (cell.shade <= 0) continue;
@@ -138,16 +156,17 @@ export class HeatmapPrimitive implements IPanePrimitive<Time> {
       }
       if (historyX !== null && frame.since !== null) {
         // «история с HH:MM» at the left edge of the history: the books have no past, there is nothing before it
-        const x = Math.max(2, historyX + 2);
         ctx.font = "10px sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         const text = `история с ${formatHistoryStart(frame.since)}`;
+        const width = ctx.measureText(text).width;
+        const x = historyLabelX(historyX, width, mediaSize.width, this.labelInset);
         ctx.fillStyle = "rgba(0,0,0,0.55)";
-        ctx.fillRect(x - 2, 4, ctx.measureText(text).width + 4, 13);
+        ctx.fillRect(x - LABEL_PAD, 4, width + 2 * LABEL_PAD, 13);
         ctx.fillStyle = "#9aa0a6";
         ctx.fillText(text, x, 5);
-        this.drawn.label = true;
+        this.drawn.label = { left: x - LABEL_PAD, right: x + width + LABEL_PAD };
       }
     });
   }
