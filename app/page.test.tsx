@@ -134,3 +134,10 @@ test("the gear sets the Impulse mode to «Волатильность» on the se
   fireEvent.change(screen.getByLabelText("Импульс ≥5%/5m: считать"), { target: { value: "volatility" } });
   await waitFor(() => expect(puts).toContainEqual({ impulseMode: "volatility" }));
 });
+
+test("the chart hands its readings to the Hints: with a prop missing their rules would be silent for ever", async () => {
+  render(<Home />);
+  await screen.findByTestId("candle-chart");
+  const props = chartProps.mock.lastCall![0];
+  for (const name of ["onBookStatus", "onBookFrame", "onChartReader", "onTickSize"]) expect(props[name], name).toBeTypeOf("function");
+});

@@ -5,7 +5,6 @@ import { BinanceBook } from "@/lib/book/binance-book";
 import type { BybitBookEngine } from "@/lib/book/book-engine";
 import { BybitBook } from "@/lib/book/bybit-book";
 import { OrderBook, type BookFrame } from "@/lib/book/order-book";
-import { spreadBps } from "@/lib/exchange/binance/all-market";
 import { parseBinanceDepthMessage, parseBinanceSnapshot } from "@/lib/exchange/binance/depth";
 import { parseBybitDelta, parseBybitSnapshot } from "@/lib/exchange/bybit/orderbook";
 import { parseRecording } from "@/lib/fixtures/recording";
@@ -83,7 +82,7 @@ class Replay {
       this.frame = this.ob.frame({ from: 46_700, to: 47_600, heightPx: 800, tickSize: "0.1" });
       this.feed.update(this.frame, now);
       const { bid, ask } = this.binance.best();
-      this.spread.tick(AT.symbol, spreadBps(bid!, ask! + this.widen));
+      this.spread.tick(AT.symbol, bid!, ask! + this.widen);
       if (Number.isInteger(this.sec)) this.evaluate(now);
     }
     return this;
@@ -96,7 +95,7 @@ class Replay {
   private evaluate(now: number): void {
     const reading = this.feed.read(AT.symbol, now);
     this.raised.push(...this.engine.step(AT, {
-      nowMs: now, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now),
+      nowMs: now, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now, 0.1),
       pulledWalls: withoutTrades(reading?.vanished ?? [], (...args) => this.tape.filledBetween(...args)),
     }, now).raised);
   }
@@ -187,7 +186,9 @@ test("H13: 0.4 of the ±0.5% band for more than 10 s; again only after 2 minutes
 
 test("H19: the spread of the recorded quotes, widened; again only after 5 minutes", () => {
   r.to(320).widen = 5;
-  r.to(323);
+  r.to(324);
+  expect(r.of("H19")).toEqual([]); // wide, but not for 5 seconds yet
+  r.to(327);
   expect(r.of("H19")).toMatchObject([{ severity: "warning" }]);
   const [{ payload, text, ts }] = r.of("H19");
   expect(Number(payload.bps)).toBeGreaterThan(3 * Number(payload.median));
