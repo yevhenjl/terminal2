@@ -113,3 +113,13 @@ test("stops while the whole IP is near the /futures/data limit", async () => {
   expect(load).toHaveBeenCalledTimes(1);
   ratios.stop();
 });
+
+test("with more symbols than requests every one gets its turn", async () => {
+  const { ratios, load, want } = setup();
+  const symbols = Array.from({ length: 260 }, (_, i) => `C${i}USDT`);
+  want(symbols);
+  ratios.start();
+  await vi.advanceTimersByTimeAsync(2 * P);
+  expect(new Set(load.mock.calls.flat()).size).toBe(260);
+  ratios.stop();
+});

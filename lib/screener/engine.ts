@@ -45,8 +45,8 @@ export interface ScreenerEngineOptions {
   longShortRatio?: (symbol: string) => number | null;
   /** «Импульс» mode from the server settings, read every second. */
   impulseMode?: () => ImpulseMode;
-  /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown. */
-  oiChange15m?: (symbol: string) => number | null;
+  /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown, or older than `maxAgeMin`. */
+  oiChange15m?: (symbol: string, maxAgeMin?: number) => number | null;
   /** Breakout 15m over the Universe (PRD §10.3); without it the engine runs the Impulse only. */
   breakout?: BreakoutScreener;
   /** Scalp Rating of the Universe (PRD §10.6); needs `breakout` for the Universe and its 5m candles. */
@@ -84,6 +84,8 @@ const CFG = DEFAULTS.screener;
 const IMPULSE = CFG.impulse;
 const OI_MIN = DEFAULTS.bybit.oiChangeMin;
 const MIN_MS = 60_000;
+const DAY_MIN = 1440;
+const PRICE_GAP_MS = DEFAULTS.hints.priceGapSec * 1000;
 // Cold-start requests in flight at once; the REST limiter paces them anyway
 const COLD_START_CONCURRENCY = 4;
 
@@ -116,6 +118,10 @@ export class ScreenerEngine {
   private readonly emittedImpulses = new Map<string, string>();
   /** The same for Breakout rows, by `SYMBOL:side`. */
   private readonly emittedBreakouts = new Map<string, string>();
+  /** When the last `!miniTicker@arr` frame came (exchange ms), and when the last gap between two of them ended. */
+  private frameAt = -Infinity;
+  private gapEndedAt = -Infinity;
+  private hintsFailing = false;
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
@@ -226,6 +232,8 @@ export class ScreenerEngine {
     const items = parseMiniTickerFrame(message);
     if (!items) return;
     const now = this.opts.now();
+    if (this.frameAt !== -Infinity && now - this.frameAt > PRICE_GAP_MS) this.gapEndedAt = now;
+    this.frameAt = now;
     for (const t of items) {
       const state = this.state(t.symbol);
       state.last = t.last;
@@ -297,32 +305,51 @@ export class ScreenerEngine {
   /** The rule Hints of this second (PRD §11.3) for every listed symbol. */
   private hintStep(ts: number, sec: number): HintStep {
     const out: HintStep = { raised: [], ended: [] };
-    try {
-      const btcChg5mPct = this.states.get(DEFAULTS.rating.benchmark)?.ring.changePct(sec, CFG.change5mSec) ?? null;
-      const betas = this.opts.rating?.latest()?.betas ?? {};
-      for (const [symbol, state] of this.states) {
-        if (state.last === null || !this.listed?.has(symbol)) continue;
+    const btc = this.states.get(DEFAULTS.rating.benchmark);
+    const btcChg5mPct = this.pricesLive(ts, CFG.change5mSec * 1000) ? (btc?.ring.changePct(sec, CFG.change5mSec) ?? null) : null;
+    const betas = this.opts.rating?.latest()?.betas ?? {};
+    let failure: { symbol: string; error: string } | null = null;
+    for (const [symbol, state] of this.states) {
+      if (state.last === null || !this.listed?.has(symbol)) continue;
+      try {
         const { raised, ended } = this.hintRules.step({ symbol }, this.hintContext(symbol, state, ts, btcChg5mPct, betas[symbol] ?? null), ts);
         out.raised.push(...raised);
         out.ended.push(...ended);
+      } catch (error) {
+        failure ??= { symbol, error: String(error) };
       }
-    } catch (error) {
-      this.log.warn("screener: rule hints failed", { error: String(error) });
     }
+    // once per outage, not every second
+    if (failure && !this.hintsFailing) this.log.warn("screener: rule hints failed", failure);
+    this.hintsFailing = failure !== null;
     return out;
+  }
+
+  /**
+   * Whether the prices of the last `windowMs` came from a running stream. Without it they are carried forward: against
+   * the live OI they would give H09, and the first price after the gap would look like a move of five minutes.
+   */
+  private pricesLive(ts: number, windowMs: number): boolean {
+    return ts - this.frameAt <= PRICE_GAP_MS && ts - this.gapEndedAt >= windowMs;
   }
 
   private hintContext(symbol: string, state: SymbolState, ts: number, btcChg5mPct: number | null, beta: number | null): ServerHintContext {
     const { liquidations, breakout } = this.opts;
-    const before = state.minutes.priceAt(Math.floor(ts / MIN_MS) - OI_MIN);
+    const before = this.pricesLive(ts, OI_MIN * MIN_MS) ? state.minutes.priceAt(Math.floor(ts / MIN_MS) - OI_MIN) : null;
     const lastMinute = liquidations?.lastMinute(symbol) ?? { long: 0, short: 0 };
+    let cascadeUsdt: number | null = null;
     // the turnover is only looked up when something was liquidated: for most symbols that is hardly ever
-    const candles = lastMinute.long + lastMinute.short > 0 ? (breakout?.closed5m(symbol) ?? null) : null;
+    if (lastMinute.long + lastMinute.short > 0) {
+      const candles = breakout?.closed5m(symbol) ?? null;
+      const hour = candles && hourTurnoverPerMin(candles, 5 * MIN_MS, DEFAULTS.liq.cascade.turnoverAvgMin);
+      // no hour of candles (outside the Universe, warming up, a gap): the average minute of the last 24 h stands in
+      cascadeUsdt = cascadeThreshold(hour ?? (state.quoteVolume24h > 0 ? state.quoteVolume24h / DAY_MIN : null));
+    }
     return {
-      oiChg15mPct: this.oiChange(symbol, null),
+      oiChg15mPct: this.oiChange(symbol, null, DEFAULTS.candidates.oiFallback.hintMaxAgeMin),
       priceChg15mPct: before === null || before === 0 || state.last === null ? null : (state.last / before - 1) * 100,
       liquidations: lastMinute,
-      cascadeUsdt: candles && cascadeThreshold(hourTurnoverPerMin(candles, 5 * MIN_MS, DEFAULTS.liq.cascade.turnoverAvgMin)),
+      cascadeUsdt,
       funding8hPct: this.opts.funding8hPct?.(symbol) ?? null,
       longShortRatio: this.opts.longShortRatio?.(symbol) ?? null,
       btcChg5mPct,
@@ -510,9 +537,9 @@ export class ScreenerEngine {
   }
 
   /** `decimals`: null = as it is, for a threshold. */
-  private oiChange(symbol: string, decimals: number | null = 2): number | null {
+  private oiChange(symbol: string, decimals: number | null = 2, maxAgeMin?: number): number | null {
     try {
-      const value = this.opts.oiChange15m?.(symbol) ?? null;
+      const value = this.opts.oiChange15m?.(symbol, maxAgeMin) ?? null;
       return value === null || !Number.isFinite(value) ? null : decimals === null ? value : round(value, decimals);
     } catch (error) {
       this.log.warn("screener: OI change unreadable", { symbol, error: String(error) });

@@ -559,13 +559,20 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     return { engine, journal, sent };
   }
   const all = (btc: number, sol: number, doge: number) => frame(mini("BTCUSDT", btc), mini("SOLUSDT", sol), mini("DOGEUSDT", doge));
+  /** The stream goes on for `ms`, with another coin's price only: nobody's price here moves. */
+  const live = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 10_000) {
+      frame(mini("QUIETUSDT", 1));
+      await advance(Math.min(left, 10_000));
+    }
+  };
 
   test("H20 for the symbols with β > 1, in the same event as the derived Hints of that second", async () => {
     const { engine, sent, journal } = setupRules();
     engine.start();
     await advance(100);
     all(100, 100, 100);
-    await advance(300_000);
+    await live(300_000);
     all(101, 106, 101);
     await advance(3000);
     expect(sent).toEqual([{ hints: ["H05 SOLUSDT", "H20 SOLUSDT"], ended: [] }]);
@@ -580,7 +587,7 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     all(100, 100, 100);
     const liquidate = (s: string, usdt: number) => server.push("market", { e: "forceOrder", o: { s, S: "SELL", ap: "1", z: String(usdt), T: Date.now() } });
     liquidate("SOLUSDT", 150_000);
-    liquidate("DOGEUSDT", 900_000); // outside the Universe: no turnover, no threshold
+    liquidate("DOGEUSDT", 99_999); // outside the Universe: from 50M in 24 h, below the floor of 100K
     await advance(30_000);
     expect(sent).toEqual([]);
     liquidate("SOLUSDT", 50_000);
@@ -593,30 +600,68 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     engine.stop();
   });
 
-  test("H09 compares the price of 15 minutes ago with the OI change of the same 15 minutes; a failing source stops nothing", async () => {
+  test("H09 compares the price of 15 minutes ago with the OI change of the same 15 minutes", async () => {
     let oi: number | null = 1.996; // shown as 2.00, still below the threshold
     const { engine, sent } = setupRules({ oiChange15m: (s) => (s === "SOLUSDT" ? oi : null) });
     engine.start();
     await advance(100);
     all(100, 100, 100);
-    await advance(14 * 60_000);
+    await live(14 * 60_000);
     frame(mini("SOLUSDT", 100.6));
-    await advance(30_000);
+    await live(30_000);
     expect(sent).toEqual([]); // no price of 15 minutes ago yet
-    await advance(60_000);
+    await live(60_000);
     expect(sent).toEqual([]);
     oi = 2;
     await advance(1000);
     expect(sent).toEqual([{ hints: ["H09 SOLUSDT"], ended: [] }]);
     engine.stop();
+  });
 
-    const broken = setupRules({ funding8hPct: () => { throw new Error("boom"); } });
-    broken.engine.start();
+  test("no H09 and no H20 from prices carried over a gap of the stream, until a whole window has passed after it", async () => {
+    const { engine, sent } = setupRules({ oiChange15m: (s) => (s === "SOLUSDT" ? 5 : null) });
+    engine.start();
     await advance(100);
     all(100, 100, 100);
-    await advance(1000);
-    expect(broken.engine.snapshot().tickers).toHaveLength(3);
-    broken.engine.stop();
+    await live(60_000);
+    frame(mini("SOLUSDT", 101));
+    await advance(16 * 60_000); // the stream is gone, Bybit's OI is not
+    expect(sent).toEqual([]);
+    all(102, 102, 100); // ten minutes of drift are not a move of five
+    await live(299_000);
+    expect(sent).toEqual([]);
+    frame(mini("BTCUSDT", 103.1));
+    await live(3000);
+    expect(sent).toEqual([{ hints: ["H20 SOLUSDT"], ended: [] }]);
+    engine.stop();
+  });
+
+  test("H11 outside the Universe takes the average minute of the last 24 hours", async () => {
+    const { engine, sent } = setupRules();
+    engine.start();
+    await advance(100);
+    frame(mini("DOGEUSDT", 1, 1, 720_000_000)); // 500K a minute
+    const liquidate = (usdt: number) => server.push("market", { e: "forceOrder", o: { s: "DOGEUSDT", S: "BUY", ap: "1", z: String(usdt), T: Date.now() } });
+    liquidate(249_000);
+    await advance(2000);
+    expect(sent).toEqual([]);
+    liquidate(1000);
+    await advance(2000);
+    expect(sent).toEqual([{ hints: ["H11 DOGEUSDT"], ended: [] }]);
+    engine.stop();
+  });
+
+  test("a source that fails for one symbol is logged once and stops no other symbol's Hint", async () => {
+    const { engine, sent } = setupRules({
+      funding8hPct: (s) => { if (s === "BTCUSDT") throw new Error("boom"); return s === "DOGEUSDT" ? 0.06 : null; },
+    });
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(5000);
+    expect(sent).toEqual([{ hints: ["H14 DOGEUSDT"], ended: [] }]);
+    expect(quietLog.warn).toHaveBeenCalledTimes(1);
+    engine.stop();
   });
 
   test("H14 for any listed symbol, by funding or by the ratio; a restart within the hour does not repeat it", async () => {

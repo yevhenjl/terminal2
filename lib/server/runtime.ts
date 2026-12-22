@@ -150,7 +150,7 @@ export function screenerEngine(): ScreenerEngine {
       funding8hPct: (symbol) => rating.funding8hPct(symbol),
       longShortRatio: (symbol) => longShortRatios().ratio(symbol),
       impulseMode: () => settings().impulseMode,
-      oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
+      oiChange15m: (symbol, maxAgeMin) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin, maxAgeMin),
       breakout,
       rating,
       liquidations: new LiquidationTracker({ ws, store: liquidationStore }),

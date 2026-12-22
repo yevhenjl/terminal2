@@ -82,7 +82,7 @@ test("a rule that is switched off ends its Hint; `release` ends them all and kee
 
 test("H16: data older than 5 s, or a book out of sync for more than 2 s; a book that is loading or hidden is fine", () => {
   const h16 = CLIENT_RULES.find((r) => r.id === "H16")!;
-  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ dataAgeMs, bookLostMs, active });
+  const at = (dataAgeMs: number, bookLostMs: number | null, active = false) => h16.evaluate({ dataAgeMs, bookLostMs, active, held: active ? {} : null });
   expect(at(5000, null)).toBeNull();
   expect(at(5001, null)).toEqual({ reason: "ws", ageSec: 5 });
   expect(at(4500, null, true)).toEqual({ reason: "ws", ageSec: 4 });
@@ -194,4 +194,32 @@ test("a rule's own timeframe wins over the evaluation's; restored Hints keep the
   ]);
   expect(engine.step(AT, { x: 11 }, 69_999).raised).toEqual([]);
   expect(engine.step(AT, { x: 11 }, 70_000).raised).toMatchObject([{ tf: "15m" }]);
+});
+
+test("a repeat needs the full threshold: inside the hysteresis band the Hint only holds", () => {
+  const engine = new HintEngine([rule(60)]);
+  const [first] = engine.step(AT, { x: 11 }, 0).raised;
+  expect(engine.step(AT, { x: 9 }, 60_000)).toEqual({ raised: [], ended: [] });
+  const repeat = engine.step(AT, { x: 10.1 }, 61_000);
+  expect(repeat.ended).toEqual([first]);
+  expect(repeat.raised).toMatchObject([{ payload: { x: 10.1 } }]);
+});
+
+test("H11: when the cascade goes over to the other side, the card about the first one ends at once", () => {
+  const step = serverRule("H11");
+  const at = (long: number, short: number, sec: number) => step({ cascadeUsdt: 200_000, liquidations: { long, short } }, sec);
+  expect(at(250_000, 0, 0).hint!.payload.liquidated).toBe("long");
+  expect(at(250_000, 3_000_000, 30)).toEqual(NOTHING); // both: what the card says is still so
+  expect(at(100_000, 3_000_000, 31)).toEqual({ hint: undefined, raised: 0, ended: 1 }); // the cooldown is the rule's, not the side's
+  expect(at(0, 180_000, 180)).toEqual(NOTHING);
+  expect(at(0, 200_000, 181).hint!.payload).toMatchObject({ liquidated: "short", usdt: 200_000 });
+  expect(at(190_000, 0, 182).ended).toBe(1); // longs have a threshold of their own to reach
+});
+
+test("H14: a reason that raised nothing gets no hysteresis from another one", () => {
+  const step = serverRule("H14");
+  expect(step({ funding8hPct: 0.05, longShortRatio: 2.2 }, 0).raised).toBe(1);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.2 }, 1).ended).toBe(1);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.2 }, 3601)).toEqual(NOTHING);
+  expect(step({ funding8hPct: 0.01, longShortRatio: 2.5 }, 3602).hint!.payload.reason).toBe("ratio");
 });

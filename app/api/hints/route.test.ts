@@ -51,3 +51,18 @@ test("the table tells when each rule last raised a Hint of a symbol, for the coo
   ]));
   expect(own.lastRaised(1501)).toHaveLength(1);
 });
+
+test("rows older than 90 days are deleted, at most once an hour", () => {
+  const own = new HintJournal(openDb(":memory:"));
+  const day = 86_400_000;
+  const add = (ts: number) => own.record([makeHint({ ruleId: "H09", ts, symbol: "ETHUSDT", tf: "15m", payload: { oi: 2, price: 1 } })]);
+  const stored = () => own.recent().map((h) => h.ts);
+  add(0);
+  add(60_000);
+  add(90 * day);
+  expect(stored()).toEqual([90 * day, 60_000, 0]); // exactly 90 days old: kept
+  add(90 * day + 60_001);
+  expect(stored()).toHaveLength(4); // within the hour after the last deletion
+  add(90 * day + 3_600_000);
+  expect(stored()).toEqual([90 * day + 3_600_000, 90 * day + 60_001, 90 * day]);
+});

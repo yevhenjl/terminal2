@@ -92,10 +92,14 @@ export class LongShortRatios {
     for (const [symbol, { triedAt }] of this.entries) if (!keep.has(symbol) && local - triedAt >= this.periodMs) this.entries.delete(symbol);
     // a period starts a little late here: its point is published a few seconds after the boundary
     const period = Math.floor((this.opts.now() - CFG.publishDelaySec * 1000) / this.periodMs) * this.periodMs;
-    for (const symbol of wanted) {
-      if (this.inFlight.size >= CFG.concurrency) break;
+    const due = wanted.filter((symbol) => {
       const entry = this.entries.get(symbol);
-      if (this.inFlight.has(symbol) || (entry && (entry.doneFor >= period || local - entry.triedAt < CFG.retrySec * 1000))) continue;
+      return !this.inFlight.has(symbol) && (!entry || (entry.doneFor < period && local - entry.triedAt >= CFG.retrySec * 1000));
+    });
+    // the longest without an answer first (Focus first among equals): with more symbols than requests all get their turn
+    const triedAt = (symbol: string) => this.entries.get(symbol)?.triedAt ?? 0;
+    for (const symbol of due.sort((a, b) => triedAt(a) - triedAt(b))) {
+      if (this.inFlight.size >= CFG.concurrency) break;
       if (!this.quota.hasRoom()) break;
       this.request(symbol, period, local);
     }

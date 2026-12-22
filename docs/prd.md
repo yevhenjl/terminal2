@@ -1254,6 +1254,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | hints.crowd | funding за 8 ч ≥ 0.05% или ≤ −0.03%; long/short ≥ 2.5 | 11.3, H14 |
 | hints.btcMove | BTC ±1% за 5 мин, β > 1 | 11.3, H20 |
 | hints.cooldownMin | H09 15, H10 15, H11 3, H14 60, H20 5 | 11.3 |
+| hints.priceGapSec | 30 (дольше без цен — H09, H10, H20 молчат и ждут полного окна) | 11.3 |
+| hints.retentionDays | 90 (срок хранения строк таблицы `hints`) | 11.4 |
 | hints.historyMax | 200 | 11.1 |
 | candidates.longShort | раз в 5 мин на символ, не более 200 из 1000 запросов `/futures/data` за 5 мин | 2, H14 |
 | backtest.kTp / kSl / horizonBars | 1 / 1 / 12; сетка: kTp {1, 1.5, 2}, kSl {0.75, 1}, horizon {6, 12, 24} | 12 |

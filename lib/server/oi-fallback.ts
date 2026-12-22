@@ -68,14 +68,14 @@ export class OiFallback {
 
   /**
    * ΔOI over `minutes` in percent from the last two points that far apart, or null: not followed, no answer yet,
-   * the newest point is stale, or the older point is missing (Binance skips periods without trades).
+   * the newest point is stale (older than `maxAgeMin`), or the older point is missing (Binance skips periods without trades).
    */
-  changePct(symbol: string, minutes: number): number | null {
+  changePct(symbol: string, minutes: number, maxAgeMin: number = CFG.staleMin): number | null {
     const points = this.points.get(symbol);
     const last = points?.at(-1);
     if (!points || !last) return null;
     // the point at t is the value at the candle's close, t + period
-    if (this.opts.now() - (last.t + this.periodMs) > CFG.staleMin * MIN) return null;
+    if (this.opts.now() - (last.t + this.periodMs) > maxAgeMin * MIN) return null;
     const before = points.find((p) => p.t === last.t - minutes * MIN);
     if (!before || before.oi <= 0) return null;
     return (last.oi / before.oi - 1) * 100;

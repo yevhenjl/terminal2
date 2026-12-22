@@ -337,6 +337,9 @@ export const DEFAULTS = {
       concurrency: 2,
       // A newest point older than this reads as «no data» (Binance stopped answering for the symbol)
       staleMin: 15,
+      // H09 and H10 set the OI against the price of the same minutes, so their point may be only about one period old
+      // (5 min, the publish delay and a retry)
+      hintMaxAgeMin: 7,
     },
     // Long/short ratio of the same symbols for H14 (§2): `globalLongShortAccountRatio` limit=1, once per 5m period.
     // Its share of the `/futures/data/*` cap comes on top of the OI fallback's; both stop at the same `reserve`
@@ -531,6 +534,10 @@ export const DEFAULTS = {
     bookDesyncSec: 2,
     // Server rules (§11.3). H09 / H10: price and OI over the same `bybit.oiChangeMin` minutes, both magnitudes in %
     oiMove: { pricePct: 0.5, oiRisePct: 2, oiFallPct: 1.5 },
+    // The price side of H09, H10 and H20 needs live prices: none for this long is a gap, and what follows it waits a whole window
+    priceGapSec: 30,
+    // Rows of the `hints` table live this long
+    retentionDays: 90,
     // H14: funding per 8 h in % (negative funding = the crowd is short), or accounts long / short
     crowd: { fundingLongPct: 0.05, fundingShortPct: 0.03, longShortRatio: 2.5 },
     // H20: the benchmark's 5m change in %, for symbols with β above minBeta
