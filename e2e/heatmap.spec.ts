@@ -85,6 +85,11 @@ test("keeps a column a second with Δ = 0.05% of the price, and draws the histor
   await bringBookIntoView(page);
   // drawn under that candle, with «история с HH:MM» at its left edge
   await expect.poll(async () => (await chart(page).getAttribute("data-heatmap-drawn")) ?? "", { timeout: 10_000 }).toMatch(/^[1-9]\d*:label$/);
+  // the history starts at the last candle, right by the strip: its label stays clear of the source switch above the strip
+  await expect.poll(async () => (await chart(page).getAttribute("data-heatmap-label")) ?? "").toMatch(/^[\d.]+:[\d.]+$/);
+  const labelRight = Number((await chart(page).getAttribute("data-heatmap-label"))!.split(":")[1]);
+  const chartX = (await chart(page).boundingBox())!.x;
+  expect(chartX + labelRight).toBeLessThanOrEqual((await page.getByTestId("book-source").boundingBox())!.x);
 
   await page.keyboard.press("t");
   await expect(chart(page)).toHaveAttribute("data-heatmap", "off");

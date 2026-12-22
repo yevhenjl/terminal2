@@ -189,7 +189,17 @@ test("«Сумма» of a symbol that is not on Bybit shows the Binance book alo
   await page.locator('[data-testid=asset-row][data-symbol=ETHUSDT]').click();
   await expect(chart(page)).toHaveAttribute("data-book-source", "binance", { timeout: 30_000 });
   await expect(page.getByTestId("book-source")).toHaveAttribute("data-shown", "binance");
-  await expect(page.getByTestId("book-source-sum")).toHaveText("Сумма → Binance");
+  await expect(page.getByTestId("book-source-sum")).toHaveText("Σ → Binance");
+  await expect(page.getByTestId("book-source-sum")).toHaveAccessibleName("Сумма → Binance");
+  // the longest header still is one line inside the strip: neither over its bars and status lines nor over the candles
+  const header = (await page.getByTestId("book-source").boundingBox())!;
+  expect(header.width).toBe(160);
+  for (const source of ["bybit", "binance", "sum"]) {
+    const button = (await page.getByTestId(`book-source-${source}`).boundingBox())!;
+    expect(button.height, source).toBeLessThanOrEqual(20);
+    expect(button.x, source).toBeGreaterThanOrEqual(header.x);
+    expect(button.x + button.width, source).toBeLessThanOrEqual(header.x + header.width);
+  }
 });
 
 test("the chart keeps ≥ 50 FPS with the strip on while it is zoomed and scrolled", async ({ page }) => {

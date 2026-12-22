@@ -1014,7 +1014,7 @@ export function CandleChart({
     primitive.setShown(heatmap);
     primitive.setFrame(null);
     container.dataset.heatmap = heatmap ? "on" : "off";
-    for (const key of ["heatmapStep", "heatmapColumns", "heatmapSince", "heatmapCandles", "heatmapDrawn"] as const) container.dataset[key] = "";
+    for (const key of ["heatmapStep", "heatmapColumns", "heatmapSince", "heatmapCandles", "heatmapDrawn", "heatmapLabel"] as const) container.dataset[key] = "";
     if (!heatmap) return;
     const candleMs = tfMs(tf);
     bookClient.onHeatmap((frame) => {
@@ -1029,7 +1029,9 @@ export function CandleChart({
     });
     const request = () => {
       if (document.hidden) return;
-      container.dataset.heatmapDrawn = `${primitive.drawn.cells}:${primitive.drawn.label ? "label" : ""}`;
+      const { cells, label } = primitive.drawn;
+      container.dataset.heatmapDrawn = `${cells}:${label ? "label" : ""}`;
+      container.dataset.heatmapLabel = label ? `${label.left}:${label.right}` : "";
       const tick = tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null;
       // Δ_hm is fixed at the first column in ticks of the symbol: nothing is asked before the tickSize is known
       if (tick === null) return;
@@ -1094,6 +1096,7 @@ export function CandleChart({
   useEffect(() => {
     const strip = bookShow ? DEFAULTS.book.strip.widthPx : 0;
     htfRef.current?.setLabelInset(strip);
+    heatmapRef.current?.setLabelInset(strip);
     fibRef.current?.setLabelInset(strip + (htfOn ? DEFAULTS.levels.style.labelColumnPx : 0));
   }, [bookShow, htfOn]);
 
@@ -1331,7 +1334,8 @@ const SOURCES: { source: BookSource; label: string }[] = [
   { source: "bybit", label: "Bybit" }, { source: "binance", label: "Binance" }, { source: "sum", label: "Сумма" },
 ];
 
-// Book Source switch in the header of the order book strip (PRD §6): Bybit / Binance / Сумма, saved in settings
+// Book Source switch in the header of the order book strip (PRD §6): Bybit / Binance / Сумма, saved in settings.
+// It must stay one line (`headerPx`) within the strip's width, so the fall-back to Binance is «Σ → Binance»
 function BookHeader({ right, chosen, shown, onChange }: {
   right: number; chosen: BookSource; shown: BookSource | null; onChange?: (source: BookSource) => void;
 }) {
@@ -1347,10 +1351,11 @@ function BookHeader({ right, chosen, shown, onChange }: {
           <button
             key={source} type="button" aria-pressed={on} disabled={!onChange} onClick={() => onChange?.(source)}
             title={on && fallback ? "Символа нет на Bybit: показан стакан Binance" : `Источник стакана: ${label}`}
-            className={`rounded border px-1 leading-4 ${on ? "border-[#26a69a] text-[#26a69a]" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+            aria-label={on && fallback ? "Сумма → Binance" : undefined}
+            className={`rounded border px-1 leading-4 whitespace-nowrap ${on ? "border-[#26a69a] text-[#26a69a]" : "border-transparent text-muted-foreground hover:text-foreground"}`}
             data-testid={`book-source-${source}`}
           >
-            {on && fallback ? `${label} → Binance` : label}
+            {on && fallback ? "Σ → Binance" : label}
           </button>
         );
       })}
