@@ -157,6 +157,7 @@ export class ScreenerEngine {
   }
 
   stop(): void {
+    if (this.started) this.opts.liquidations?.tick(this.opts.now()); // writes what came since the last second
     this.started = false;
     this.coldStarted = false; // a later start fills the buffer again
     this.opts.breakout?.stop();
@@ -300,11 +301,15 @@ export class ScreenerEngine {
   private restoreImpulses(): void {
     if (this.impulses.symbols().length > 0) return; // stopped and started within one process: nothing was forgotten
     try {
-      const lines = this.opts.loadImpulses?.(this.opts.now() - this.impulses.memoryMs) ?? [];
+      const now = this.opts.now();
+      const lines = this.opts.loadImpulses?.(now - this.impulses.memoryMs) ?? [];
       this.impulses.restore(lines.flatMap(({ event, payload }) => {
         const row = impulseRow.safeParse(payload);
         return row.success ? [{ raised: event === "raised", row: row.data }] : [];
-      }));
+      }), now);
+      // a page that connects before the first tick gets these rows in its `snapshot`: one that ends in that tick has to
+      // reach it as `removed`
+      for (const row of this.impulses.rows()) this.emittedImpulses.set(row.symbol, "");
     } catch (error) {
       this.log.warn("screener: journal unreadable, open Impulses not taken back", { error: String(error) });
     }
@@ -660,6 +665,7 @@ export class ScreenerEngine {
       });
     }
     state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
+    this.impulses.release(symbol);
   }
 }
 

@@ -126,7 +126,7 @@ test("does not send a Connection header (forbidden on HTTP/2)", () => {
   void res.body?.cancel();
 });
 
-test("the stop of the server ends the streams, and one opened after it ends after its snapshot", async () => {
+test("the stop of the server ends the streams, and one opened after it ends at once", async () => {
   const engine = fakeEngine();
   const open = () => createStreamResponse({ engine, signal: new AbortController().signal });
   const body = open().text();
@@ -136,7 +136,7 @@ test("the stop of the server ends the streams, and one opened after it ends afte
   expect(engine.listeners.size).toBe(0);
   const late = open();
   expect(late.status).toBe(200); // an error status would make EventSource give up for good
-  await late.text();
+  expect(await late.text()).toBe("");
   expect(engine.listeners.size).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
 });

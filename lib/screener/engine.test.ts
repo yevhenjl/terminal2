@@ -410,9 +410,35 @@ describe("ScreenerEngine: Impulse", () => {
     const { engine } = setupImpulse({ loadImpulses: () => first.journal });
     engine.start();
     await advance(1000);
+    expect(engine.snapshot().impulses).toMatchObject([{ state: "active" }]); // its price window may still fill
+    await advance(5 * 60_000);
     expect(engine.snapshot().impulses).toMatchObject([{ state: "tail" }]);
     await advance(10 * 60_000);
     expect(engine.snapshot().impulses).toEqual([]);
+    engine.stop();
+  });
+
+  test("an Impulse whose tail ran out while the server was down leaves the page that already had it", async () => {
+    const first = setupImpulse();
+    first.engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    await advance(301_000);
+    first.engine.stop();
+    expect(first.journal.map((l) => l.state)).toEqual(["active", "tail"]);
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+
+    const { engine, events } = setupImpulse({
+      loadImpulses: () => first.journal.map((l) => ({ ...l, event: "state" as const })),
+    });
+    engine.start();
+    expect(engine.snapshot().impulses).toHaveLength(1); // a page connects before the first tick
+    await advance(1000);
+    expect(engine.snapshot().impulses).toEqual([]);
+    expect(of(events, "diff")).toMatchObject([{ impulses: [], removed: ["SOLUSDT"] }]);
     engine.stop();
   });
 

@@ -170,14 +170,15 @@ describe("ImpulseTracker.restore: the journal's lines after a restart", () => {
   function restarted(run: (t: ImpulseTracker) => ReturnType<ImpulseTracker["step"]>) {
     const lines = run(new ImpulseTracker()).map((e) => ({ raised: e.type === "raised", row: e.row }));
     const t = new ImpulseTracker();
-    t.restore(lines);
+    t.restore(lines, T0 + MIN);
+    t.release("X"); // the price window is filled
     return t;
   }
 
   test("a move that goes on is the same Signal: nothing is raised again", () => {
     const t = restarted((old) => old.step("X", up(5), null, T0));
     expect(t.rows()).toMatchObject([{ symbol: "X", state: "active", since: T0 }]);
-    // the price buffer is empty at first, then the move is seen again
+    // a pause of the move, then it is back
     expect(t.step("X", null, null, T0 + MIN).map((e) => e.type)).toEqual(["state"]);
     expect(t.step("X", up(6), null, T0 + 2 * MIN)).toMatchObject([{ type: "state", row: { id: `impulse5m-X-long-${T0}`, state: "active", m5Pct: 6 } }]);
   });
@@ -207,5 +208,28 @@ describe("ImpulseTracker.restore: the journal's lines after a restart", () => {
     const over = restarted((old) => [...tail(old), ...old.step("X", null, null, T0 + 11 * MIN)]);
     expect(over.rows()).toEqual([]);
     expect(over.step("X", up(5), null, T0 + 12 * MIN).map((e) => e.type)).toEqual(["state"]); // still the old Signal
+  });
+
+  test("an active row waits for its price window, at most the window's own 5 minutes", () => {
+    const [raised] = new ImpulseTracker().step("X", up(5), null, T0);
+    const restart = (at: number) => {
+      const t = new ImpulseTracker();
+      t.restore([{ raised: true, row: raised.row }], at);
+      return t;
+    };
+    // the server is back 14 min 50 s after the raise, the window is filled 20 s later: still the same Signal
+    const late = restart(T0 + 14 * MIN + 50_000);
+    expect(late.step("X", null, null, T0 + 14 * MIN + 51_000)).toEqual([]);
+    expect(late.step("X", up(6), null, T0 + 15 * MIN + 10_000)).toEqual([]);
+    expect(late.rows()).toMatchObject([{ state: "active", since: T0, m5Pct: 6 }]);
+    expect(late.step("X", null, null, T0 + 15 * MIN + 11_000)).toMatchObject([{ type: "state", row: { state: "tail" } }]);
+
+    const released = restart(T0 + MIN);
+    released.release("X");
+    expect(released.step("X", null, null, T0 + MIN + 1000)).toMatchObject([{ type: "state", row: { state: "tail" } }]);
+
+    const alone = restart(T0 + MIN);
+    expect(alone.step("X", null, null, T0 + 6 * MIN - 1)).toEqual([]);
+    expect(alone.step("X", null, null, T0 + 6 * MIN)).toMatchObject([{ type: "state", row: { state: "tail" } }]);
   });
 });

@@ -92,6 +92,8 @@ interface SymbolEntry {
   current: ImpulseRow | null;
   /** The last Signal raised for each side, for the repeat rule. */
   last: Partial<Record<Side, Raised>>;
+  /** Taken back from the journal as active: until then «no condition» only means that the price window is not filled yet. */
+  heldUntil: number | null;
 }
 
 export interface ImpulseTrackerOptions {
@@ -122,7 +124,7 @@ export class ImpulseTracker {
     this.stepPct = opts.stepPct ?? CFG.repeat.stepPct;
   }
 
-  /** How far back `restore` needs the journal: an older Signal can no longer hold back a new one. */
+  /** How far back `restore` reads the journal: a Signal raised before that does not hold back a new one (PRD §10.2). */
   get memoryMs(): number {
     return Math.max(this.repeatMs, this.tailMs);
   }
@@ -130,15 +132,23 @@ export class ImpulseTracker {
   /**
    * Takes back what the tracker knew before a restart from the journal's lines of the last `memoryMs`, oldest first: the
    * Signals the repeat rule counts from, and the row of each symbol whose newest line is not its end. Without it a move
-   * that goes on would be raised again as new.
+   * that goes on would be raised again as new. An active row stays active until its symbol's price window is filled again:
+   * `release`, or the window's own length after the start.
    */
-  restore(lines: readonly { raised: boolean; row: ImpulseRow }[]): void {
+  restore(lines: readonly { raised: boolean; row: ImpulseRow }[], nowMs: number): void {
     for (const { raised, row } of lines) {
-      const entry = this.entries.get(row.symbol) ?? { current: null, last: {} };
+      const entry = this.entries.get(row.symbol) ?? { current: null, last: {}, heldUntil: null };
       this.entries.set(row.symbol, entry);
       if (raised) entry.last[row.side] = { ts: row.since, absMovePct: Math.abs(row.m5Pct), row };
       entry.current = row.state === "expired" ? null : row;
+      entry.heldUntil = row.state === "active" ? nowMs + CFG.windowSec * 1000 : null;
     }
+  }
+
+  /** The price window of the symbol is filled: from now on «no condition» is what the prices say. */
+  release(symbol: string): void {
+    const entry = this.entries.get(symbol);
+    if (entry) entry.heldUntil = null;
   }
 
   /** Every symbol the tracker remembers (a row, or repeat-rule memory). */
@@ -161,9 +171,11 @@ export class ImpulseTracker {
     let entry = this.entries.get(symbol);
     if (!entry) {
       if (!condition) return [];
-      entry = { current: null, last: {} };
+      entry = { current: null, last: {}, heldUntil: null };
       this.entries.set(symbol, entry);
     }
+    if (condition) entry.heldUntil = null;
+    else if (entry.heldUntil !== null && nowMs < entry.heldUntil) return [];
     const events: ImpulseEvent[] = [];
     const current = entry.current;
 
