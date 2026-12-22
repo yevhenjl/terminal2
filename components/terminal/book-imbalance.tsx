@@ -20,7 +20,7 @@ export function BookImbalance({ symbol }: { symbol: string }) {
             key={b.pct} data-testid={`book-imbalance-${b.pct}`} data-value={b.value ?? ""}
             title={`Дисбаланс в полосе ±${b.pct}%${b.partial ? ": стакан источника не покрывает её всю, значение по известной части" : ""}`}
           >
-            <span className="max-[1760px]:hidden">±{b.pct}% </span>
+            <span className="max-[1760px]:sr-only">±{b.pct}% </span>
             <span className={b.value === null ? "" : b.value > 0 ? "text-[#26a69a]" : b.value < 0 ? "text-[#ef5350]" : ""}>
               {b.value === null ? "—" : `${b.partial ? "≈" : ""}${fmt(b.value)}`}
             </span>

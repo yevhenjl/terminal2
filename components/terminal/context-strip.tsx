@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { DASH } from "@/lib/chart/header-format";
 import { baseAsset } from "@/lib/context/context-strip";
 import { useContextStrip } from "@/lib/context/use-context-strip";
@@ -11,13 +12,26 @@ const pct = (value: number | null) => (value === null ? DASH : `${value > 0 ? "+
 /**
  * «Полоса контекста» in the header (PRD §4): β of the active symbol to BTC over 24 h, from the server's last Scalp Rating
  * recalculation, then BTC and ETH price with the 5m and 1h change (a click opens the symbol). It fills the room the rest
- * of the header leaves; an entry that does not fit whole wraps to a second, clipped line — ETH first, β last.
+ * of the header leaves; an entry that does not fit whole wraps to a second, clipped line — ETH first, β last — where it
+ * is also hidden from the keyboard.
  */
 export function ContextStrip({ symbol, onOpen }: { symbol: string; onOpen: (symbol: string) => void }) {
   const rows = useContextStrip();
   const beta = useRating().betas[symbol];
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!strip.current || typeof IntersectionObserver === "undefined") return; // jsdom has none
+    // `visibility` keeps the entry's place in the layout, so it comes back when there is room again
+    const observer = new IntersectionObserver((entries) => {
+      for (const e of entries) (e.target as HTMLElement).style.visibility = e.intersectionRatio < 0.5 ? "hidden" : "";
+    }, { root: strip.current, threshold: 0.5 });
+    for (const button of strip.current.querySelectorAll("button")) observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <div className="flex h-8 min-w-0 flex-1 flex-wrap justify-end gap-x-2 overflow-clip text-xs leading-4 whitespace-nowrap" data-testid="context-strip">
+    <div ref={strip} className="flex h-8 min-w-0 flex-1 flex-wrap justify-end gap-x-2 overflow-clip text-xs leading-4 whitespace-nowrap" data-testid="context-strip">
+      {/* the first item of a line never wraps: without this empty one β would be cut, not dropped */}
+      <span className="h-8 w-0" aria-hidden />
       <div
         className="h-8 font-mono tabular-nums text-muted-foreground"
         title={beta === undefined

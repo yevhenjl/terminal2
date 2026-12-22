@@ -138,7 +138,7 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
               {HTF_OPTIONS.map(({ value, label }) => (
                 <button
                   key={value} type="button" onClick={() => onHtfLevelsChange(value)} aria-pressed={htfLevels === value}
-                  className={`rounded px-1 ${htfLevels === value ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`-my-0.5 rounded px-1 py-0.5 ${htfLevels === value ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
                   data-testid={`htf-levels-${value}`}
                 >
                   {label}
