@@ -101,6 +101,8 @@ function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset 
   const leverage = minLeverage(plan, depositUsdt);
   const { feeBps, spreadBps, slippageBps } = plan.costs;
   const [half, second, rest] = CFG.exitSplit;
+  // a TP1 nearer than the costs is reached before the price is past the break-even
+  const stopAfter = plan.rrNet[0] > 0 ? "" : ", когда цена его пройдёт";
   const digits = Math.max(...[plan.entry, plan.sl, ...plan.tp].map((p) => (plainPrice(p).split(".")[1] ?? "").length));
   return (
     <>
@@ -123,7 +125,7 @@ function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset 
           <Line name="Лимитом" testId="plan-limit">{plainPrice(limit.plan.entry)} до {clock(limit.until)} · R:R {ratios(limit.plan)}</Line>
         )}
         <Line name="Выход" testId="plan-exit">
-          {half}% на TP1 и стоп в {Number(breakEven(plan).toFixed(digits))}, {second}% на TP2, {rest}% на TP3; без TP1 к {clock(plan.entryT + plan.timeStopBars * 300_000)} — закрыть
+          {half}% на TP1 и стоп в {Number(breakEven(plan).toFixed(digits))}{stopAfter}, {second}% на TP2, {rest}% на TP3; без TP1 к {clock(plan.entryT + plan.timeStopBars * 300_000)} — закрыть
         </Line>
       </dl>
       {onReset && (

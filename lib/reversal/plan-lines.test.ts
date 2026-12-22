@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Wall } from "@/lib/book/walls";
 import { replan, tradePlan } from "./plan";
-import { dragLine, limitEntry, minLeverage, PlanEdits, wallsBeyond } from "./plan-lines";
+import { dragLine, limitEntry, minLeverage, PlanEdits, takeToDrag, wallsBeyond } from "./plan-lines";
 
 /** Short from 105, SL 106.15, TP 103.67 / 102.95 / 102.23. */
 const short = tradePlan({
@@ -31,6 +31,12 @@ test("the stop stays on the losing side, the takes on the winning one and in the
   expect(dragLine(long, "tp2", 99, "0.01").tp).toEqual([96.33, 97.77, 97.77]);
 });
 
+test("of takes at one price the furthest is dragged away from the entry, the nearest towards it", () => {
+  const shared = { sl: 106, tp: [103.5, 103.5, 102] as [number, number, number] };
+  expect([takeToDrag(shared, "tp1", true), takeToDrag(shared, "tp2", false)]).toEqual(["tp2", "tp1"]);
+  expect([takeToDrag(shared, "tp3", true), takeToDrag(shared, "tp3", false), takeToDrag(shared, "sl", true)]).toEqual(["tp3", "tp3", "sl"]);
+});
+
 test("«лимитом»: the broken level when it is a better entry within 0.3·ATR₅, for 3 minutes", () => {
   const limit = limitEntry(short, 105.15)!;
   expect(limit.until).toBe(1_440_000 + 180_000);
@@ -41,6 +47,10 @@ test("«лимитом»: the broken level when it is a better entry within 0.3�
   expect(limitEntry(short, null)).toBeNull();
   expect(limitEntry(long, 94.9)!.plan.entry).toBe(94.9);
   expect(limitEntry(long, 95.1)).toBeNull();
+  // the trader's stop is before the level: no entry past it
+  expect(limitEntry(replan(short, { sl: 105.08 }), 105.15)).toBeNull();
+  expect(limitEntry(replan(short, { sl: 105.15 }), 105.15)).toBeNull();
+  expect(limitEntry(replan(long, { sl: 94.92 }), 94.9)).toBeNull();
 });
 
 test("the least leverage carries the position with the deposit; none without a deposit", () => {

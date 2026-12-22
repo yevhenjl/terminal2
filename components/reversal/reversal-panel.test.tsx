@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Wall } from "@/lib/book/walls";
 import { setBookWalls } from "@/lib/reversal/book-walls";
 import type { ReversalRow } from "@/lib/reversal/events";
-import { tradePlan } from "@/lib/reversal/plan";
+import { replan, tradePlan } from "@/lib/reversal/plan";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { ReversalPanel, type ReversalPanelProps } from "./reversal-panel";
 
@@ -76,6 +76,11 @@ test("the card: E by component, costs, size and the history line", () => {
   expect(screen.getByTestId("plan-warning").textContent).toBe("не окупает издержки");
   expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, 30% на TP2, 20% на TP3");
   expect(screen.getByTestId("reversal-history").textContent).toBe("В похожих случаях: нет данных, не откалиброван бэктестом");
+});
+
+test("a TP1 nearer than the costs: the stop cannot go to break-even at once", () => {
+  setup({ row: row({ state: "trigger", plan: replan(plan, { tp: [104.95, 102.95, 102.23] }) }) });
+  expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, когда цена его пройдёт, 30% на TP2");
 });
 
 test("«лимитом» goes 3 minutes after the Trigger", () => {

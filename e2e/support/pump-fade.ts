@@ -47,7 +47,7 @@ export interface PumpFade {
   say: (row: ReversalRow | null) => void;
 }
 
-/** The chart of the pump-and-fade fixture, and a server whose Reversal Setup the test moves from state to state. */
+/** The chart of the pump-and-fade fixture (1m and 5m: the time shift does not keep longer candles whole), and a server whose Reversal Setup the test moves from state to state. */
 export async function mockPumpFade(page: Page, opts: BackendOptions = {}): Promise<PumpFade> {
   const backend = await mockBackend(page, { ...opts, settings: { lastSymbol: PUMP, fibShow: false, bookShow: false, ...opts.settings } });
   const at = PUMP_AT + SHOWN_MIN * MIN;

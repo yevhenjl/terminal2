@@ -133,6 +133,42 @@ test("dragging SL recalculates R:R and the size to the tick; Esc and the button 
   await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} grey`);
 });
 
+test("only a real drag on the chart moves a line: not the price scale, not a click, not after a lost release", async ({ page }) => {
+  const { rows, say } = await mockPumpFade(page);
+  say(rows.trigger);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} grey`);
+  await expect(chart(page)).toHaveAttribute("data-source", "network");
+  await page.waitForTimeout(500);
+  const toY = await priceToY(page);
+  const x = await planX(page);
+  const box = (await chart(page).boundingBox())!;
+
+  // a click with a shaking hand; it ends at `x`, clear of the «Алерт» button left of the pointer
+  await page.mouse.move(x + 20, toY(103.68));
+  await page.mouse.down();
+  await page.mouse.move(x, toY(103.68) + 1, { steps: 3 });
+  await page.mouse.up();
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} grey`);
+  await expect(page.getByTestId("plan-reset")).toHaveCount(0);
+
+  // another window takes the release: the line stays where it was then
+  await page.waitForTimeout(600);
+  await drag(page, x, toY(103.68), toY(103.4), false);
+  await page.evaluate(() => window.addEventListener("mouseup", (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+  await page.mouse.up();
+  const left = await chart(page).getAttribute("data-plan");
+  expect(left).not.toContain(PLAN);
+  await page.mouse.move(x, toY(104.2), { steps: 4 });
+  await expect(chart(page)).toHaveAttribute("data-plan", left!);
+  await page.getByTestId("plan-reset").click();
+
+  // the price scale at the height of the stop stretches as anywhere else; last, because the prices move with it
+  await page.waitForTimeout(600);
+  await drag(page, box.x + box.width - 25, toY(106.17), toY(106.17) + 30);
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} grey`);
+});
+
 test("«Алерт» on the stop line; with the alert there the stop can still be dragged", async ({ page }) => {
   const { rows, say } = await mockPumpFade(page);
   const server = await mockAlerts(page);

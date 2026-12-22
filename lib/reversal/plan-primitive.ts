@@ -118,7 +118,8 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
   /** The line that a press here would drag: the one whose label it is on, else the nearest within reach. */
   lineAt(x: number, y: number): PlanLine | null {
     const plan = this.live();
-    if (!plan) return null;
+    // right of the pane is the price scale, which is dragged itself
+    if (!plan || x >= (this.params?.chart.timeScale().width() ?? 0)) return null;
     for (const line of PLAN_LINES) {
       const box = this.boxes.get(line);
       if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return line;

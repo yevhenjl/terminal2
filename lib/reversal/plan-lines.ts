@@ -42,13 +42,26 @@ export function dragLine({ side, entry, sl, tp }: Pick<ReversalPlan, "side" | "e
 }
 
 /**
+ * The take to drag of those that stand at the price of `line`: the furthest one away from the entry, the nearest one
+ * towards it. The others would only be held by their neighbours.
+ */
+export function takeToDrag(levels: PlanLevels, line: PlanLine, away: boolean): PlanLine {
+  if (line === "sl") return line;
+  const shared = PLAN_LINES.filter((other) => other !== "sl" && linePrice(levels, other) === linePrice(levels, line));
+  return shared.at(away ? -1 : 0) ?? line;
+}
+
+export const sameLevels = (p: PlanLevels, q: PlanLevels): boolean => PLAN_LINES.every((line) => linePrice(p, line) === linePrice(q, line));
+
+/**
  * «Лимитом» (PRD §10.7): a better entry at a retest of the broken level, when that is within 0.3·ATR₅ of the market one.
- * It is dropped 3 minutes after the Trigger. Null when the level is further or was not broken (a sweep, H22).
+ * It is dropped 3 minutes after the Trigger. Null when the level is further, was not broken (a sweep, H22) or lies past the
+ * stop that the trader has moved.
  */
 export function limitEntry(plan: ReversalPlan, level: number | null): { plan: ReversalPlan; until: number } | null {
   if (level === null) return null;
   const better = (plan.side === "short" ? 1 : -1) * (level - plan.entry);
-  if (better <= 0 || better > CFG.limitEntry.maxAtr * plan.atr) return null;
+  if (better <= 0 || better > CFG.limitEntry.maxAtr * plan.atr || better >= Math.abs(plan.sl - plan.entry)) return null;
   return { plan: replan(plan, { entry: level }), until: plan.entryT + CFG.limitEntry.bars * MIN_MS };
 }
 

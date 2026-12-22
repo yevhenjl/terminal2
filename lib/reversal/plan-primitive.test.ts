@@ -51,6 +51,8 @@ test("a line is taken from the trigger candle on, the nearest one; a cancelled p
   expect(primitive.lineAt(500, 395)).toBeNull();
   expect(primitive.lineAt(500, 500)).toBeNull(); // the entry stays
   expect(primitive.lineAt(500, 633)).toBe("tp1");
+  expect(primitive.lineAt(999, 385)).toBe("sl");
+  expect(primitive.lineAt(1000, 385)).toBeNull(); // the price scale
   expect(primitive.levels().map((l) => [l.key, l.price, l.fromX])).toEqual([["plan|sl", 106.15, 40], ["plan|tp1", 103.67, 40], ["plan|tp2", 102.95, 40], ["plan|tp3", 102.23, 40]]);
   expect(primitive.priceAxisViews().map((v) => v.text())).toEqual(["106.15", "103.67", "102.95", "102.23"]);
   primitive.setFrame({ ...frame, cancelled: true });
