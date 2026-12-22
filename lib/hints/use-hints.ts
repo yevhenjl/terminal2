@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { DEFAULTS } from "@/config/defaults";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { BookFrame } from "@/lib/book/order-book";
-import { bookTickerStreamName, parseBookTicker, spreadBps } from "@/lib/exchange/binance/all-market";
+import { bookTickerStreamName, parseBookTicker } from "@/lib/exchange/binance/all-market";
 import { hintSound } from "@/lib/notify/filter";
 import type { SoundPlayer } from "@/lib/notify/sounds";
 import { useServerStream } from "@/lib/stream/use-server-stream";
@@ -48,6 +48,8 @@ export interface UseHints extends HintView {
   bookFrame: (frame: BookFrame | null) => void;
   /** The chart hands over the reader of its candles and lines; null when it is gone. */
   chartReader: (read: ChartReader | null) => void;
+  /** The tickSize of the chart's symbol is known. */
+  tickSize: (symbol: string, tickSize: string) => void;
 }
 
 /**
@@ -64,6 +66,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt });
   useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }; });
   const readChart = useRef<ChartReader | null>(null);
+  const knownTick = useRef<{ symbol: string; size: number } | null>(null);
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
   useEffect(() => center.configure(settings.hints), [center, settings.hints]);
@@ -91,7 +94,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     const ws = browserWsManager();
     const offQuotes = ws.subscribe("public", [bookTickerStreamName(symbol)], (message) => {
       const quote = parseBookTicker(message);
-      if (quote?.symbol === symbol) spread.tick(symbol, spreadBps(quote.bid, quote.ask));
+      if (quote?.symbol === symbol) spread.tick(symbol, quote.bid, quote.ask);
     });
     const offStatus = ws.onStatus((route, status) => { if (route === "public" && status !== "open") spread.lost(); });
     return () => {
@@ -120,7 +123,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         // without the trades' socket «no trades» would only mean that none were heard
         pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
         imbalance: reading?.imbalance ?? null,
-        spread: spread.read(shown, now),
+        spread: spread.read(shown, now, knownTick.current?.symbol === shown ? knownTick.current.size : null),
       };
     };
     const runner = new ClientHintRunner({
@@ -160,5 +163,6 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const bookStatus = useCallback((key: string | null, status: BookStatus) => book.update(key, status, Date.now()), [book]);
   const bookFrame = useCallback((frame: BookFrame | null) => feed.update(frame, Date.now()), [feed]);
   const chartReader = useCallback((read: ChartReader | null) => { readChart.current = read; }, []);
-  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader };
+  const tickSize = useCallback((of: string, size: string) => { knownTick.current = { symbol: of, size: Number(size) }; }, []);
+  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader, tickSize };
 }

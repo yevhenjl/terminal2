@@ -124,19 +124,23 @@ test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while th
   socket.streams.length = 0;
   const { result, rerender, data, unmount } = setup();
   expect(socket.streams).toEqual(["btcusdt@bookTicker"]);
+  act(() => result.current.tickSize("BTCUSDT", "0.1"));
   const quote = (ask: number, seconds: number) => act(() => {
-    for (const listener of socket.listeners) listener({ e: "bookTicker", s: "BTCUSDT", b: "1000", a: String(ask) });
-    for (let i = 0; i < seconds; i++) { data.at = Date.now(); vi.advanceTimersByTime(1000); }
+    for (let i = 0; i < seconds; i++) {
+      for (const listener of socket.listeners) listener({ e: "bookTicker", s: "BTCUSDT", b: "1000", a: String(ask) });
+      data.at = Date.now();
+      vi.advanceTimersByTime(1000);
+    }
   });
   quote(1000.1, 310);
-  quote(1001, 0);
+  quote(1001, 4);
   act(() => socket.status("public", "reconnecting"));
-  act(() => { for (let i = 0; i < 3; i++) { data.at = Date.now(); vi.advanceTimersByTime(1000); } });
-  expect(result.current.history).toEqual([]); // the last quote before the gap is not carried over it
+  quote(1001, 4);
+  expect(result.current.history).toEqual([]); // the seconds before the gap are not carried over it
   quote(1000.1, 2);
-  quote(1001, 1);
-  expect(result.current.history).toEqual([]); // that second still began with the narrow quote
-  quote(1001, 1);
+  quote(1001, 4);
+  expect(result.current.history).toEqual([]);
+  quote(1001, 2); // the first of the six still began with the narrow quote
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H19"]);
   rerender({ ...defaultSettings(), hints: { H19: { enabled: false, sound: false, minSeverity: "info" } } });
   expect(socket.listeners.size).toBe(0);

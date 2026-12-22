@@ -549,8 +549,9 @@ export const DEFAULTS = {
     wall: { nearPct: 0.3, pulledFrac: 0.7, pulledSec: 3, tradeSlackMs: 500, pulledNearPct: 0.5, movePct: 0.05, maxGapMs: 1000 },
     // H13: |imbalance| of the ±bandPct band (one of `book.imbalance.bandsPct`) for longer than holdSec
     imbalance: { bandPct: 0.5, min: 0.4, holdSec: 10 },
-    // H19: spread above mult × its median over medianMin minutes, one sample a second; silent until minSamples of them
-    spread: { mult: 3, medianMin: 60, minSamples: 300 },
+    // H19: spread above mult × its median over medianMin minutes, one sample a second; silent until minSamples of them.
+    // Where the median is a tick or two, 3 medians are passed all the time: so at least minTicks wide, holdSec seconds in a row
+    spread: { mult: 3, medianMin: 60, minSamples: 300, minTicks: 5, holdSec: 5 },
     // H15 / H22 speak of a candle that has just closed: only this long after its close
     closeFreshSec: 60,
     // H22: so many closes before the sweep on the inner side of the level

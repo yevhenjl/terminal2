@@ -60,48 +60,78 @@ test("withoutTrades: from half a second before the Wall was last whole until it 
 });
 
 describe("SpreadWatch", () => {
+  /** A quote around 10 000, where a spread of 1 bp is 1 USDT: 10 ticks of 0.1. */
+  const quote = (watch: SpreadWatch, symbol: string, bps: number) => watch.tick(symbol, 10_000 - bps / 2, 10_000 + bps / 2);
+  const read = (watch: SpreadWatch, symbol: string, now: number) => watch.read(symbol, now, 0.1);
   /** A minute-long history is not enough, five minutes are. */
   const warm = (watch: SpreadWatch, symbol = "X", from = 0) => {
-    watch.tick(symbol, 1);
+    quote(watch, symbol, 1);
     let last = null;
-    for (let i = -1; i < 300; i++) last = watch.read(symbol, from + i * 1000);
+    for (let i = -1; i < 300; i++) last = read(watch, symbol, from + i * 1000);
     return last;
   };
 
   test("silent until 5 minutes of samples; then the last second against the median", () => {
     const watch = new SpreadWatch();
-    watch.tick("X", 1);
-    expect(watch.read("X", -1000)).toBeNull(); // the second the first quote came in is not a whole one
-    for (let i = 0; i < 299; i++) expect(watch.read("X", i * 1000)).toBeNull();
-    expect(watch.read("X", 299_000)).toEqual({ bps: 1, medianBps: 1 });
+    quote(watch, "X", 1);
+    expect(read(watch, "X", -1000)).toBeNull(); // the second the first quote came in is not a whole one
+    for (let i = 0; i < 299; i++) expect(read(watch, "X", i * 1000)).toBeNull();
+    expect(read(watch, "X", 299_000)).toEqual({ bps: 1, medianBps: 1, ticks: 10, wideSec: 0 });
   });
 
   test("a second counts with its narrowest spread: a flicker is not a wide spread", () => {
     const watch = new SpreadWatch();
     warm(watch);
-    watch.tick("X", 9);
-    watch.tick("X", 1);
-    expect(watch.read("X", 300_000)!.bps).toBe(1);
-    watch.tick("X", 9);
-    expect(watch.read("X", 301_000)!.bps).toBe(1);
-    expect(watch.read("X", 301_100)!.bps).toBe(1); // an evaluation in between is not another second
-    expect(watch.read("X", 302_000)!.bps).toBe(9);
+    quote(watch, "X", 9);
+    quote(watch, "X", 1);
+    expect(read(watch, "X", 300_000)!.bps).toBe(1);
+    quote(watch, "X", 9);
+    expect(read(watch, "X", 301_000)!.bps).toBe(1);
+    expect(read(watch, "X", 301_100)!.bps).toBe(1); // an evaluation in between is not another second
+    expect(read(watch, "X", 302_000)!.bps).toBe(9);
   });
 
   test("a lost stream says nothing until it quotes again; the history of a symbol survives a look at another one", () => {
     const watch = new SpreadWatch();
     warm(watch);
     watch.lost();
-    expect(watch.read("X", 300_000)).toBeNull();
-    watch.tick("Y", 5);
-    expect(watch.read("X", 301_000)).toBeNull();
-    expect(watch.read("Y", 301_000)).toBeNull();
-    watch.tick("X", 9);
-    expect(watch.read("X", 302_000)).toBeNull(); // one quote is not a second of it
-    watch.tick("X", 2);
-    expect(watch.read("X", 303_000)).toEqual({ bps: 2, medianBps: 1 });
+    expect(read(watch, "X", 300_000)).toBeNull();
+    quote(watch, "Y", 5);
+    expect(read(watch, "X", 301_000)).toBeNull();
+    expect(read(watch, "Y", 301_000)).toBeNull();
+    quote(watch, "X", 9);
+    expect(read(watch, "X", 302_000)).toBeNull(); // one quote is not a second of it
+    quote(watch, "X", 2);
+    expect(read(watch, "X", 303_000)).toEqual({ bps: 2, medianBps: 1, ticks: 20, wideSec: 0 });
     watch.prune(302_000 + 3_600_000);
-    watch.tick("X", 2);
-    expect(watch.read("X", 302_000 + 3_600_000)).toBeNull();
+    quote(watch, "X", 2);
+    expect(read(watch, "X", 302_000 + 3_600_000)).toBeNull();
+  });
+
+  test("counts the seconds in a row the spread is wide; one without a quote neither adds nor breaks", () => {
+    const watch = new SpreadWatch();
+    warm(watch);
+    quote(watch, "X", 4);
+    let now = 300_000;
+    const second = (bps?: number) => {
+      if (bps !== undefined) quote(watch, "X", bps);
+      return read(watch, "X", (now += 1000))!.wideSec;
+    };
+    expect(read(watch, "X", now)!.wideSec).toBe(0); // it still began with the narrow quote
+    expect([second(4), second(4), second(4)]).toEqual([1, 2, 3]);
+    expect(read(watch, "X", now + 100)!.wideSec).toBe(3); // an evaluation in between is not another second
+    expect([second(), second(), second(4)]).toEqual([3, 3, 4]);
+    expect([second(1), second(4), second(4)]).toEqual([0, 0, 1]);
+    expect(watch.read("X", now + 1000, null)!.wideSec).toBe(0); // no tickSize
+    // 3 medians, but the coin's tick makes it 4 ticks
+    quote(watch, "X", 4);
+    watch.read("X", now + 2000, 1);
+    quote(watch, "X", 4);
+    expect(watch.read("X", now + 3000, 1)).toEqual({ bps: 4, medianBps: 1, ticks: 4, wideSec: 0 });
+    watch.lost();
+    quote(watch, "X", 4);
+    read(watch, "X", now + 4000);
+    quote(watch, "X", 4);
+    expect(read(watch, "X", now + 5000)!.wideSec).toBe(1);
   });
 });
