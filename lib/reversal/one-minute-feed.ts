@@ -68,6 +68,17 @@ export class OneMinuteFeed {
     before?.();
   }
 
+  /** Once a second: a symbol whose candles stopped coming (a dead stream, a refused subscription) asks REST for them. */
+  refresh(nowMs: number): void {
+    for (const [symbol, { series }] of this.followed) {
+      if (series.need() !== "none") continue;
+      const newest = series.forming() ?? series.closed().at(-1);
+      if (newest && nowMs - (newest.t + MIN_MS) <= CFG.staleSec * 1000) continue;
+      series.expire();
+      void this.load(symbol);
+    }
+  }
+
   stop(): void {
     this.follow(new Set());
   }
@@ -122,12 +133,10 @@ export class OneMinuteFeed {
   }
 }
 
-/** Who gets the streams (PRD §10.7): Focus first, then a live plan, then by E; see `reversal.onDemand.keepSlotE`. */
-export function pickStreams(
-  wanted: readonly { symbol: string; focus: boolean; trigger: boolean; e: number }[], has: ReadonlySet<string>, cap: number,
-): Set<string> {
+/** Who gets the streams (PRD §10.7): Focus first, then by E; see `reversal.onDemand.keepSlotE`. */
+export function pickStreams(wanted: readonly { symbol: string; focus: boolean; e: number }[], has: ReadonlySet<string>, cap: number): Set<string> {
   const rank = (w: (typeof wanted)[number]) => w.e + (has.has(w.symbol) ? CFG.keepSlotE : 0);
   return new Set([...wanted]
-    .sort((x, y) => Number(y.focus) - Number(x.focus) || Number(y.trigger) - Number(x.trigger) || rank(y) - rank(x) || x.symbol.localeCompare(y.symbol))
+    .sort((x, y) => Number(y.focus) - Number(x.focus) || rank(y) - rank(x) || x.symbol.localeCompare(y.symbol))
     .slice(0, cap).map((w) => w.symbol));
 }

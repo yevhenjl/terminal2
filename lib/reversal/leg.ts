@@ -42,7 +42,7 @@ export const beyond = (up: boolean, x: number, y: number): boolean => (up ? x > 
 /**
  * The newest strong move at `nowMs`: a ZigZag leg of at least 3·ATR₅ within 12 candles, the one still running (its B is
  * the extreme so far), one just before it, or the move of an Impulse. Null when there is none, or its B is older
- * than the time a Setup waits for its Trigger. `candles`: closed 5m candles and the forming one, ascending.
+ * than `leg.freshMin`. `candles`: closed 5m candles and the forming one, ascending.
  *
  * A leg is not waited to be confirmed: that takes a pullback of 1.5·ATR, and by then the structure is broken and TP1 passed.
  */
@@ -62,7 +62,7 @@ export function findMove(candles: readonly Candle[], atr: number, impulse: Impul
   }
   const run = impulse && impulseMove(candles, impulse);
   if (run) moves.push({ ...run, prev: legBefore(zz, candles, run.up, run.a.t) });
-  const fresh = moves.filter((m) => nowMs - (m.b.t + M5_MS) < CFG.cancel.noTriggerMin * 60_000);
+  const fresh = moves.filter((m) => nowMs - (m.b.t + M5_MS) < CFG.leg.freshMin * 60_000);
   // the newest B; a ZigZag leg before the Impulse on a tie: the chart's anchors stand on it
   return fresh.reduce<Move | null>((best, m) => (best === null || m.b.t > best.b.t ? m : best), null);
 }

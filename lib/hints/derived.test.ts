@@ -156,10 +156,10 @@ const changed = (row: ReversalRow) => ({ type: "state" as const, row, memo: {} a
 
 test("a Reversal Setup gives H23 when its level is known, H24 with the plan, H25 when a new extreme takes the plan away", () => {
   const at = 1_000_000;
-  expect(reversalHint({ type: "announce", row: reversal() }, at)).toMatchObject({
+  expect(reversalHint({ type: "announce", row: reversal(), memo: {} as ReversalMemo }, at)).toMatchObject({
     id: "H23:r1:exhaustion", severity: "warning", tf: "5m", candleTime: 900_000, text: "Истощение роста: E 79, ждите слом структуры у 105.05",
   });
-  expect(reversalHint({ type: "announce", row: reversal({ side: "long", level: null }) }, at)!.text).toBe("Истощение падения: E 79, ждите слом структуры");
+  expect(reversalHint({ type: "announce", row: reversal({ side: "long", level: null }), memo: {} as ReversalMemo }, at)!.text).toBe("Истощение падения: E 79, ждите слом структуры");
   // the 1m candle that closed at 960 s
   expect(reversalHint(changed(reversal({ state: "trigger", plan })), at)).toMatchObject({
     ruleId: "H24", severity: "info", tf: "1m", candleTime: 900_000, text: "Триггер шорта: вход 104.8, SL 106.17, TP1 103.68, R:R 0.6",

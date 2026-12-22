@@ -108,7 +108,7 @@ function takes(x: PlanInput, entry: number, at: (price: number) => number): [num
     .filter((edge) => d * (edge - entry) > 0).sort((p, q) => d * (p - q)).at(0);
   if (ahead !== undefined) {
     const before = at(d * (ahead - entry) > ticksBefore * tick ? ahead - d * ticksBefore * tick : entry + d * tick);
-    return out.map((p) => (d * (p - ahead) >= 0 ? before : p)) as [number, number, number];
+    return out.map((p) => (d * (p - before) > 0 ? before : p)) as [number, number, number];
   }
   return out as [number, number, number];
 }

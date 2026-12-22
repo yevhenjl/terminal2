@@ -54,6 +54,8 @@ export class ReversalEngine {
   private readonly feed: OneMinuteFeed;
   /** Rows as last sent, by symbol. */
   private readonly sent = new Map<string, string>();
+  /** When each symbol last needed the streams. */
+  private readonly neededAt = new Map<string, number>();
   private listener: ((step: ReversalStep) => void) | null = null;
   private readonly failing = new Set<string>();
   private started = false;
@@ -106,6 +108,7 @@ export class ReversalEngine {
   tick({ ts, focus, candidates, market }: ReversalContext): ReversalStep | null {
     const followed = new Set([...focus, ...candidates]);
     const changes: ReversalChange[] = [];
+    this.feed.refresh(ts);
     for (const symbol of new Set([...followed, ...this.tracker.symbols()])) {
       try {
         changes.push(...this.tracker.step(symbol, this.input(symbol, ts, market), followed.has(symbol), ts));
@@ -116,19 +119,30 @@ export class ReversalEngine {
         this.failing.add(symbol);
       }
     }
-    const waiting = this.tracker.rows().filter((r) => r.state === "exhaustion" || r.state === "trigger");
-    this.feed.follow(pickStreams(
-      waiting.map((r) => ({ symbol: r.symbol, focus: focus.has(r.symbol), trigger: r.state === "trigger", e: r.e })),
-      new Set(this.feed.symbols()), CFG.maxOnDemandStreams,
-    ));
+    this.followStreams(ts, focus);
     return this.publish(changes, ts);
+  }
+
+  private followStreams(ts: number, focus: ReadonlySet<string>): void {
+    const has = new Set(this.feed.symbols());
+    const wanted = this.tracker.rows().filter((r) => r.state === "exhaustion" || r.state === "trigger");
+    for (const { symbol } of wanted) this.neededAt.set(symbol, ts);
+    const picked = pickStreams(wanted.map(({ symbol, e }) => ({ symbol, focus: focus.has(symbol), e })), has, CFG.maxOnDemandStreams);
+    // a Setup that goes back and forth between two states would load its history every time
+    for (const [symbol, at] of this.neededAt) {
+      if (ts - at > CFG.onDemand.keepSec * 1000) this.neededAt.delete(symbol);
+      else if (has.has(symbol) && picked.size < CFG.maxOnDemandStreams) picked.add(symbol);
+    }
+    this.feed.follow(picked);
   }
 
   /** A price between two seconds, from the trades' stream or the `!miniTicker@arr` frame. */
   onPrice(symbol: string, price: number): void {
     if (this.side(symbol) === null) return;
     const ts = this.opts.now();
-    const step = this.publish(this.tracker.onPrice(symbol, price, ts), ts);
+    const changes = this.tracker.onPrice(symbol, price, ts);
+    if (changes.length === 0) return; // hundreds of trades a second
+    const step = this.publish(changes, ts);
     if (step) this.listener?.(step);
   }
 
@@ -148,14 +162,13 @@ export class ReversalEngine {
 
   /** Journal lines, Hints, and the rows that changed since they were last sent; null when nothing did. */
   private publish(changes: readonly ReversalChange[], ts: number): ReversalStep | null {
-    const entries = changes.flatMap((change): ReversalEntry[] => {
-      if (change.type === "announce") return [];
+    const entries = changes.map((change): ReversalEntry => {
       const { row, memo } = change;
       const ended = change.type === "ended";
-      return [{
+      return {
         reversalId: row.id, ts, symbol: row.symbol, side: row.side, state: ended ? "ended" : row.state, e: row.e,
         payload: { ...row, memo, ...(ended && { outcome: change.outcome }) },
-      }];
+      };
     });
     if (entries.length > 0) {
       try {

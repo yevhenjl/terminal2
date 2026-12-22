@@ -115,7 +115,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     id: 7,
     // Reversal Setups (PRD §3, §10.7): a line when one begins and at every change of its state; `state` is `ended` when it
-    // is over without a «Отмена». `reversal_id` is the Setup's own id, `payload` the row as sent, plus what a restart needs.
+    // is over without a «Отмена». A line may repeat the state: H23 was told, TP1 was reached. `reversal_id` is the Setup's own id, `payload` the row as sent, plus what a restart needs.
     sql: `CREATE TABLE reversals (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       reversal_id TEXT NOT NULL,

@@ -45,7 +45,9 @@ export type ReversalChange =
   | { type: "state"; row: ReversalRow; memo: ReversalMemo }
   | { type: "ended"; row: ReversalRow; memo: ReversalMemo; outcome: ReversalOutcome }
   /** «Истощение» with the level to watch, or without one when the 1m candles did not come: time for H23. */
-  | { type: "announce"; row: ReversalRow };
+  | { type: "announce"; row: ReversalRow; memo: ReversalMemo }
+  /** The price reached TP1: nothing to tell, but a restart has to know. */
+  | { type: "tp1"; row: ReversalRow; memo: ReversalMemo };
 
 /** What a restart needs beyond the row. */
 const memoSchema = z.object({
@@ -183,8 +185,9 @@ export class ReversalTracker {
       s.bAt = Math.min(nowMs, t + M5_MS);
       s.oiLegPct = null; // the OI of the longer leg
     };
-    for (let i = closed5m.length - 1; i >= 0 && closed5m[i].t >= s.row.b.t; i--) {
-      // the furthest one wins whichever way they are walked
+    // after a restart B can be many candles old
+    const from = s.row.b.t;
+    for (let i = closed5m.length - 1; i >= 0 && closed5m[i].t >= from; i--) {
       move(closed5m[i].t, s.up ? closed5m[i].h : closed5m[i].l);
     }
     if (forming5m) move(forming5m.t, s.up ? forming5m.h : forming5m.l);
@@ -217,6 +220,8 @@ export class ReversalTracker {
   }
 
   private watchLiquidations(s: Setup, usdt: number, nowMs: number): void {
+    // a cascade far from B is not the one at the top, however large it was
+    if (s.liqPeak && Math.abs(s.liqPeak.at - s.bAt) > CFG.liq.nearTopMin * MIN_MS) s.liqPeak = null;
     if (usdt > (s.liqPeak?.usdt ?? 0)) s.liqPeak = { at: nowMs, usdt, fadedAt: null };
     else if (s.liqPeak && s.liqPeak.fadedAt === null && usdt < CFG.liq.fadeFrac * s.liqPeak.usdt) s.liqPeak.fadedAt = nowMs;
   }
@@ -235,7 +240,7 @@ export class ReversalTracker {
     if (s.row.state === "exhaustion") {
       if (!s.announced && (s.row.level !== null || nowMs - s.exhaustedSince! >= CFG.hintLevelWaitSec * 1000)) {
         s.announced = true;
-        out.push({ type: "announce", row: s.row });
+        out.push({ type: "announce", row: s.row, memo: memoOf(s) });
       }
       const entry = this.triggerClose(s, input, atr, nowMs);
       const plan = entry === null ? null : planOf(s, input, entry, atr, nowMs);
@@ -280,11 +285,16 @@ export class ReversalTracker {
     return null;
   }
 
-  private followPlan(s: Setup, { closed5m, forming5m, price }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
-    // candles that opened after the Trigger: what the trades' stream missed (a lost connection, a restart)
+  private followPlan(s: Setup, { closed5m, forming5m, candles1m, price }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
+    // candles that opened after the Trigger: what the trades' stream missed (a lost connection, a restart). The minute after
+    // the trigger candle opened a few seconds before it
+    const minutes = candles1m ? [...candles1m.closed.slice(-CFG.maxPlanBars * 5), ...(candles1m.forming ? [candles1m.forming] : [])] : [];
+    const since = [
+      ...minutes.filter((k) => k.t >= s.row.ts - CFG.trigger.closeFreshSec * 1000),
+      ...[...closed5m.slice(-CFG.maxPlanBars), ...(forming5m ? [forming5m] : [])].filter((k) => k.t >= s.row.ts),
+    ];
     let [lo, hi] = [price, price];
-    for (const k of [...closed5m.slice(-CFG.maxPlanBars), ...(forming5m ? [forming5m] : [])]) {
-      if (k.t < s.row.ts) continue;
+    for (const k of since) {
       lo = Math.min(lo, k.l);
       hi = Math.max(hi, k.h);
     }
@@ -304,9 +314,14 @@ export class ReversalTracker {
     }
     const reached = (tp: number) => !beyond(s.up, best, tp);
     if (reached(plan.tp[2])) return this.end(s, "tp3", nowMs, out);
-    if (s.tp1At === null && reached(plan.tp[0])) s.tp1At = nowMs;
+    // a TP1 nearer than the costs does not arm the stop at break-even until the price is past that too
+    const even = breakEven(plan, s.spreadBps);
+    if (s.tp1At === null && reached(plan.tp[0]) && reached(even)) {
+      s.tp1At = nowMs;
+      out.push({ type: "tp1", row: s.row, memo: memoOf(s) });
+    }
     // after TP1 the stop stands at break-even; a range may be from before TP1, the price now is not
-    else if (s.tp1At !== null && !beyond(!s.up, price, breakEven(plan, s.spreadBps))) return this.end(s, "breakEven", nowMs, out);
+    else if (s.tp1At !== null && !beyond(!s.up, price, even)) return this.end(s, "breakEven", nowMs, out);
     const bars = (nowMs - s.row.ts) / M5_MS;
     if (s.tp1At === null && bars >= CFG.timeStopBars) this.end(s, "timeStop", nowMs, out);
     else if (bars >= CFG.maxPlanBars) this.end(s, "expired", nowMs, out);

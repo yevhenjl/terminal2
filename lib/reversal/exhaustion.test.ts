@@ -183,9 +183,10 @@ test("a trend that is fed: OI up since A and the CVD at its high while the price
   expect(isTrendFed(input({ oiLegPct: null }))).toBe(false);
   const sold = k(T0 + 3 * M5_MS, 105.8, 105.9, 105, 105.2, 100, 0.4);
   expect(isTrendFed(input({ oiLegPct: 5, closed5m: leg(500, sold) }))).toBe(false);
-  // the top is two candles back
+  // a candle closed without a new top
   const bought = { ...sold, takerBuyQv: 60 };
-  expect(isTrendFed(input({ oiLegPct: 5, closed5m: leg(500, bought) }))).toBe(true);
-  expect(isTrendFed(input({ oiLegPct: 5, closed5m: leg(500, bought, { ...bought, t: T0 + 4 * M5_MS }) }))).toBe(false);
+  expect(isTrendFed(input({ oiLegPct: 5, closed5m: leg(500, bought) }))).toBe(false);
+  // the forming candle's delta changes its sign by the second: it does not count
+  expect(isTrendFed(input({ oiLegPct: 5, forming5m: { ...sold, closed: false } }))).toBe(true);
   expect(isTrendFed(input({ ...down(leg()), oiLegPct: 1 }))).toBe(true);
 });

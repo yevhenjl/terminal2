@@ -459,8 +459,9 @@ export const DEFAULTS = {
       candle: 5,
       btc: 5,
     } satisfies ReversalWeights,
-    // The event (§10.7): an Impulse, or a 5m leg A → B of at least minLegAtr·ATR₅ that took at most maxLegBars candles
-    leg: { minAtr: 3, maxBars: 12, atrPeriod: 14 },
+    // The event (§10.7): an Impulse, or a 5m leg A → B of at least minLegAtr·ATR₅ that took at most maxLegBars
+    // candles. A Setup begins only while B is younger than freshMin
+    leg: { minAtr: 3, maxBars: 12, atrPeriod: 14, freshMin: 15 },
     // «Истощение» from exhaustionMin on; back to «Тренд жив» below trendAliveBelow, or while the OI has grown by
     // trendOiRisePct since A and the CVD makes new highs with the price. Between the two the state stays as it was
     exhaustionMin: 60,
@@ -485,7 +486,7 @@ export const DEFAULTS = {
     // higher low in the leg (a straight move) the level is the lowest Low of the last straightBars 1m candles up to the top.
     // structureBars: how many 1m candles the structure is read from. A close counts for closeFreshSec
     triggerTf: "1m" as TF,
-    trigger: { minPullbackAtr: 0.3, straightBars: 3, structureBars: 300, closeFreshSec: 60 },
+    trigger: { minPullbackAtr: 0.3, straightBars: 3, structureBars: 300, closeFreshSec: 10 },
     // «Отмена»: B passed by this much ATR₅ after the Trigger, or so many minutes in «Истощение» (since the last new B) without
     // one. The row stays showMin; the same leg may start a new Setup reraiseSec after it, once it has gone past B again
     cancel: { newExtremeAtr: 0.2, noTriggerMin: 30, showMin: 5, reraiseSec: 60 },
@@ -507,9 +508,10 @@ export const DEFAULTS = {
     timeStopBars: 6,
     // The plan is over this many 5m candles after the Trigger even when TP1 was taken
     maxPlanBars: 24,
-    // On-demand 1m and aggTrade streams: Focus first, then Triggers, then by E; a symbol that has them keeps them until
-    // another one's E is keepSlotE points higher. The 1m history is asked for again after retrySec, then twice as long each time
-    onDemand: { keepSlotE: 5, retrySec: 10, retryMaxSec: 300 },
+    // On-demand 1m and aggTrade streams: Focus first, then by E; a symbol that has them keeps them until another one's E is
+    // keepSlotE points higher, and for keepSec after it left «Истощение» while there is room. Candles that stopped coming
+    // for staleSec after the last one's end are loaded over REST. The 1m history is asked for again after retrySec, then twice as long each time
+    onDemand: { keepSlotE: 5, keepSec: 60, staleSec: 60, retrySec: 10, retryMaxSec: 300 },
     // H23 waits this long for the level of the Trigger (the 1m candles are only just being loaded)
     hintLevelWaitSec: 10,
     // After a restart the Setups of the last hours are taken back from the journal

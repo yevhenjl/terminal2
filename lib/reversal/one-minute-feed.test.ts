@@ -93,12 +93,37 @@ test("a failed load reads as «нет 1m данных» and is tried again after
   feed.stop();
 });
 
-const want = (symbol: string, e: number, over: { focus?: boolean; trigger?: boolean } = {}) => ({ symbol, e, focus: false, trigger: false, ...over });
+test("a stream that went silent is replaced by REST, and reads as «нет 1m данных» while that fails too", async () => {
+  let fail = false;
+  const { feed, load } = setup(async (_, __, limit) => {
+    if (fail) throw new Error("timeout");
+    return page(limit);
+  });
+  feed.follow(new Set(["AUSDT"]));
+  await vi.advanceTimersByTimeAsync(1000);
+  const forward = async (minute: number) => {
+    vi.setSystemTime(PUMP_AT + minute * MIN);
+    feed.refresh(Date.now());
+    await vi.advanceTimersByTimeAsync(10);
+  };
+  await forward(1.9); // the last candle is that of minute 0
+  expect(load).toHaveBeenCalledTimes(1);
+  await forward(2.1);
+  expect(load.mock.calls.map(([, , limit]) => limit)).toEqual([1500, 51]);
+  expect(feed.candles("AUSDT")!.closed.at(-1)!.t).toBe(PUMP_AT + MIN);
+  fail = true;
+  await forward(5);
+  expect(feed.state("AUSDT")).toBe("none");
+  expect(feed.candles("AUSDT")).toBeNull();
+  feed.stop();
+});
 
-test("the cap: Focus always, then a live plan, then the highest E", () => {
-  const wanted = [want("LOW", 61), want("HIGH", 90), want("PLAN", 60, { trigger: true }), want("MINE", 60, { focus: true }), want("MID", 75)];
-  expect([...pickStreams(wanted, new Set(), 3)]).toEqual(["MINE", "PLAN", "HIGH"]);
-  expect(pickStreams(wanted, new Set(), 20).size).toBe(5);
+const want = (symbol: string, e: number, focus = false) => ({ symbol, e, focus });
+
+test("the cap: Focus always, then the highest E", () => {
+  const wanted = [want("LOW", 61), want("HIGH", 90), want("MINE", 60, true), want("MID", 75)];
+  expect([...pickStreams(wanted, new Set(), 3)]).toEqual(["MINE", "HIGH", "MID"]);
+  expect(pickStreams(wanted, new Set(), 20).size).toBe(4);
 });
 
 test("a symbol keeps its streams until another one's E is 5 points higher", () => {

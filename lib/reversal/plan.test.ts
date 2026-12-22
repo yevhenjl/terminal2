@@ -76,6 +76,16 @@ test("a take behind a strong HTF Zone goes 2 ticks before it; a weak zone and on
   expect(tradePlan(input({ zones: [zone] }))!.tp).toEqual([103.67, 103.02, 103.02]);
   expect(tradePlan(input({ zones: [{ ...zone, strength: 5 }] }))!.tp).toEqual([103.67, 102.95, 102.23]);
   expect(tradePlan(input({ zones: [{ ...zone, lo: 98, hi: 99 }] }))!.tp).toEqual([103.67, 102.95, 102.23]);
+  // a take between the edge and the 2 ticks: all three go to the same price, none in front of the one before it
+  expect(tradePlan(input({ zones: [{ ...zone, lo: 103, hi: 103.66 }] }))!.tp).toEqual([103.68, 103.68, 103.68]);
   const above = { lo: 97, hi: 97.5, role: "R" as const, strength: 8 };
   expect(tradePlan(input({ side: "long", entry: 95, a: { t: 0, price: 100.1 }, b: { t: 1, price: 94 }, zones: [above] }))!.tp).toEqual([96.33, 96.98, 96.98]);
+});
+
+test("a coin of a tiny price: the same numbers on its own tick", () => {
+  const k = 1e-7; // 105 becomes 0.0000105
+  const plan = tradePlan(input({ entry: 105 * k, a: { t: 0, price: 99.9 * k }, b: { t: 1, price: 106 * k }, atr: 0.6 * k, tickSize: "0.000000001" }))!;
+  expect(plan.sl / k).toBeCloseTo(106.15, 1);
+  expect(plan.tp.map((p) => Number((p / k).toFixed(2)))).toEqual([103.67, 102.95, 102.23]);
+  expect(plan.sizeQty * (plan.sl - plan.entry + 0.0014 * plan.entry)).toBeCloseTo(10, 6);
 });

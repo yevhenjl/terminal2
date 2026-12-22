@@ -86,12 +86,13 @@ export function exhaustionScore(components: Partial<ReversalComponents>, weights
 
 /**
  * «Тренд жив» whatever E says (PRD §10.7, the table of states): the price is still making its extreme, the OI has grown
- * since A, and the CVD of the leg is at its own extreme.
+ * since A, and the CVD of the leg is at its own extreme. Closed candles only: the delta of a forming one changes its sign
+ * by the second, and the state would with it.
  */
-export function isTrendFed({ up, a, b, closed5m, forming5m, oiLegPct }: ExhaustionInput): boolean {
+export function isTrendFed({ up, a, b, closed5m, oiLegPct }: ExhaustionInput): boolean {
   if (oiLegPct === null || oiLegPct < CFG.trendOiRisePct) return false;
-  const candles = withForming(closed5m, forming5m).filter((k) => k.t >= a.t);
-  if (candles.length < 2 || b.t < candles.at(-2)!.t) return false;
+  const candles = closed5m.filter((k) => k.t >= a.t);
+  if (candles.length < 2 || b.t < candles.at(-1)!.t) return false;
   const flow = cvd(candles, { from: 0 }) as number[];
   const now = flow.pop()!;
   return flow.every((v) => beyond(up, now, v));

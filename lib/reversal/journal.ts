@@ -20,7 +20,7 @@ interface RawRow {
   reversal_id: string; ts: number; symbol: string; side: Side; state: ReversalJournalState; e: number; payload: string;
 }
 
-/** Append-only: one line per Setup begun and per change of its state. */
+/** Append-only: a line when a Setup begins, at every change of its state, and (the state repeated) when H23 told of it and TP1 was reached. */
 export class ReversalJournal {
   private readonly insert: Database.Statement;
 

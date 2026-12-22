@@ -1290,9 +1290,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | vwap.bands | ±1σ, ±2σ и ±2,5σ | 5, H26 |
 | reversal.weights | vwap 15, ema 10, climax 15, flow 15, oiFunding 10, liq 10, level 10, candle 5, btc 5 (нормируются до 100; стакана в E нет — ADR-0002) | 10.7 |
 | reversal.exhaustionMin | E ≥ 60; триггер — слом структуры на 1m | 10.7, H23–H24 |
-| reversal.leg | колено A → B ≥ 3 × ATR5 не дольше 12 свечей; считается и ещё не подтверждённое откатом | 10.7 |
+| reversal.leg | колено A → B ≥ 3 × ATR5 не дольше 12 свечей; считается и ещё не подтверждённое откатом; B не старше 15 мин | 10.7 |
 | reversal.trendAliveBelow / trendOiRisePct | E < 40 (от 40 до 60 состояние не меняется); OI +1% за колено вместе с новыми хаями CVD | 10.7 |
-| reversal.trigger | ≥ 0.3 × ATR5 от B; без higher low уровень = минимум трёх 1m-свечей до вершины | 10.7 |
+| reversal.trigger | ≥ 0.3 × ATR5 от B; без higher low уровень = минимум трёх 1m-свечей до вершины; закрытие действует 10 с | 10.7 |
 | reversal.cancel | B + 0.2 × ATR5; 30 мин без триггера; отменённый план виден ещё 5 мин | 10.7 |
 | reversal.slBuffer | max(0.25 × ATR5, 3 тика, спред) | 10.7 |
 | reversal.maxStopAtr | 2 × ATR5 (шире — пометка «широкий стоп») | 10.7 |
@@ -1314,7 +1314,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | alerts.levelButton | до линии ≤ 5 px; кнопка появляется через 150 мс и ждёт курсор 250 мс | 13.4 |
 | impulse.minQuoteVol24h | 10 000 000 USDT (без фильтров возраста листинга и прогрева) | 10.1 |
 | candidates.topSr | 30 | 10.1 |
-| reversal.maxOnDemandStreams | 20 (символы в фокусе — всегда, затем открытые планы, остальные по убыванию E; занятое место отдаётся при разнице E > 5) | 10.7 |
+| reversal.maxOnDemandStreams | 20 (символы в фокусе — всегда, остальные по убыванию E; занятое место отдаётся при разнице E > 5) | 10.7 |
 | focus.ttlSec | 60 | 3 |
 
 ## Приложение C. Переменные окружения и команды

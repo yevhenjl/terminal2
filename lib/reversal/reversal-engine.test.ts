@@ -150,3 +150,26 @@ test("an unreadable journal does not stop the start", () => {
   const { engine: other } = setup({ loadLatest: () => [{ state: "trigger", payload: { from: "another version" } }] });
   expect(other.rows()).toEqual([]);
 });
+
+test("a symbol that leaves Exhaustion keeps its streams for a minute: going back and forth loads the history once", async () => {
+  const loads = vi.fn(async (_: string, __: "1m", limit: number) => candlesAt(Date.now(), 1, limit).closed);
+  const { server, engine, run } = setup({ loadKlines: loads });
+  // the climax and the takers of the fade are missing every other second, so E goes below 40
+  const weak = () => ({ ...market({ btcChg15mPct: 3 }), closed5m: candlesAt(PUMP_AT + 15 * MIN, 5, 130).closed });
+  let calls = 0;
+  await run(22, ["XUSDT"], [], () => (++calls % 4 < 2 ? market() : weak()));
+  expect(loads).toHaveBeenCalledTimes(1);
+  expect(engine.rows()).toHaveLength(1);
+  await run(23.5, ["XUSDT"], [], weak);
+  expect(engine.rows()[0].state).toBe("trendAlive");
+  expect(server.subscriptionsOf("market")).toEqual([]);
+});
+
+test("a trade that changes nothing does not look at the rows", async () => {
+  const { engine, run } = setup();
+  await run(24.5, ["XUSDT"], []);
+  const stringify = vi.spyOn(JSON, "stringify");
+  for (let i = 0; i < 100; i++) engine.onPrice("XUSDT", 104.5);
+  expect(stringify).not.toHaveBeenCalled();
+  stringify.mockRestore();
+});
