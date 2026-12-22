@@ -9,7 +9,7 @@ import { cascadeThreshold } from "./cascade";
 import type { LiquidationMinute, SymbolLiquidationMinute } from "./events";
 import { LiquidationFeed } from "./feed";
 import { LiquidationHub } from "./hub";
-import { candleLiquidations, liquidationTier } from "./markers";
+import { candleLiquidations, liquidationMarkers, liquidationTier } from "./markers";
 import { LiquidationStore } from "./store";
 import { LiquidationTracker } from "./tracker";
 
@@ -80,6 +80,14 @@ describe("LiquidationTracker + LiquidationStore (server)", () => {
     expect(store.history("BTCUSDT")).toHaveLength(1);
   });
 
+  test("a changed payload is logged once instead of reading as a calm market", () => {
+    const { tracker, push, log } = setup(() => new LiquidationStore(memoryDb()));
+    push({ e: "forceOrder", o: {} });
+    push({ e: "forceOrder", o: {} });
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(tracker.tick(T0)).toBeNull();
+  });
+
   test("a failed write loses nothing: the next tick writes and publishes it", () => {
     const store = new LiquidationStore(memoryDb());
     let broken = true;
@@ -95,6 +103,15 @@ describe("LiquidationTracker + LiquidationStore (server)", () => {
 });
 
 describe("markers (PRD §8)", () => {
+  test("liquidated longs are red above the candle, shorts green below; only a large sum is written out", () => {
+    expect(liquidationMarkers([
+      { t: T0, side: "long", usdt: 589_700, tier: "large" }, { t: T0, side: "short", usdt: 60_000, tier: "medium" },
+    ])).toEqual([
+      { time: T0 / 1000, shape: "circle", position: "aboveBar", color: "#ef5350", size: 2.5, text: "590K" },
+      { time: T0 / 1000, shape: "circle", position: "belowBar", color: "#26a69a", size: 1.6 },
+    ]);
+  });
+
   test("sizes: small < 50K, medium < 500K, large from 500K on", () => {
     expect([49_999, 50_000, 499_999, 500_000].map(liquidationTier)).toEqual(["small", "medium", "medium", "large"]);
   });

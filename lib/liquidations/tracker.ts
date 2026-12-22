@@ -24,6 +24,7 @@ export class LiquidationTracker {
   private readonly pending = new Map<string, SymbolLiquidationMinute>();
   private unsubscribe: (() => void) | null = null;
   private failing = false;
+  private invalidLogged = false;
   private readonly log: Logger;
 
   constructor(private readonly opts: LiquidationTrackerOptions) {
@@ -57,6 +58,11 @@ export class LiquidationTracker {
   private onMessage(message: unknown): void {
     const liquidation = parseLiquidation(message);
     if (!liquidation) return;
+    if (liquidation === "invalid") {
+      if (!this.invalidLogged) this.log.warn("liquidations: message in an unknown format skipped (logged once)", { message });
+      this.invalidLogged = true;
+      return;
+    }
     const { symbol, side, usdt, time } = liquidation;
     const t = Math.floor(time / MIN_MS) * MIN_MS;
     const key = `${symbol}:${t}:${side}`;

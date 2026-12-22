@@ -1,4 +1,7 @@
+import type { SeriesMarker, Time } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
+import { formatUsdt } from "@/lib/book/bins";
+import { DOWN_COLOR, UP_COLOR } from "@/lib/chart/price-line";
 import type { Side } from "@/lib/types";
 import type { LiquidationMinute } from "./events";
 
@@ -45,4 +48,13 @@ export function candleLiquidations(
     }
   }
   return out;
+}
+
+/** Red circles above the candle for liquidated longs, green ones below for shorts; the sum on the large ones only. */
+export function liquidationMarkers(sums: readonly CandleLiquidations[]): SeriesMarker<Time>[] {
+  return sums.map(({ t, side, usdt, tier }) => ({
+    time: (t / 1000) as Time, shape: "circle", size: CFG.size[tier],
+    ...(side === "long" ? { position: "aboveBar", color: DOWN_COLOR } : { position: "belowBar", color: UP_COLOR }),
+    ...(tier === "large" && { text: formatUsdt(usdt) }),
+  }));
 }

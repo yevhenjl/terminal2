@@ -24,13 +24,15 @@ const forceOrder = z.object({
 
 /**
  * One `!forceOrder@arr` message. Despite the `@arr` it is a single object, not an array. Null for the other streams of
- * the socket, for COIN-M contracts (their quantity is in contracts, not coins) and for an order with nothing filled.
+ * the socket, for COIN-M contracts (their quantity is in contracts, not coins) and for an order with nothing filled;
+ * "invalid" for a liquidation message in an unknown shape, so a changed payload does not read as a calm market.
  */
-export function parseLiquidation(raw: unknown): Liquidation | null {
+export function parseLiquidation(raw: unknown): Liquidation | "invalid" | null {
   // every message of the socket comes through here: the whole-market arrays are turned away before zod sees them
   if (typeof raw !== "object" || raw === null || (raw as { e?: unknown }).e !== "forceOrder") return null;
   const parsed = forceOrder.safeParse(raw);
-  if (!parsed.success || parsed.data.st === 2) return null;
+  if (!parsed.success) return "invalid";
+  if (parsed.data.st === 2) return null;
   const { s, S, ap, z: filled, T } = parsed.data.o;
   const usdt = ap * filled;
   if (!(usdt > 0)) return null;

@@ -47,7 +47,7 @@ import { formatAbsorb, hourTurnoverPerMin, wallMarketContext } from "@/lib/book/
 import { TapeBubblesPrimitive } from "@/lib/tape/bubbles-primitive";
 import type { TapeStore } from "@/lib/tape/tape-store";
 import { LiquidationFeed } from "@/lib/liquidations/feed";
-import { candleLiquidations } from "@/lib/liquidations/markers";
+import { candleLiquidations, liquidationMarkers } from "@/lib/liquidations/markers";
 import { serverStream } from "@/lib/stream/server-stream";
 import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
@@ -360,8 +360,7 @@ export function CandleChart({
     };
   }, [symbol]);
 
-  // Their markers, summed per candle: red circles above the candle for liquidated longs, green ones below for shorts, the
-  // sum on the large ones only
+  // Their markers, summed per candle
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -377,11 +376,7 @@ export function CandleChart({
       if (state === drawn) return;
       drawn = state;
       const sums = candleLiquidations(feed.minutes(), candles, candleMs);
-      liqMarkersRef.current?.setMarkers(sums.map(({ t, side, usdt, tier }) => ({
-        time: (t / 1000) as Time, shape: "circle", size: DEFAULTS.liq.marker.size[tier],
-        position: side === "long" ? "aboveBar" : "belowBar", color: side === "long" ? DOWN_COLOR : UP_COLOR,
-        ...(tier === "large" && { text: formatUsdt(usdt) }),
-      })));
+      liqMarkersRef.current?.setMarkers(liquidationMarkers(sums));
       // Read by the e2e tests: the markers themselves are drawn on the canvas
       container.dataset.liquidations = sums.map((s) => `${s.t}:${s.side}:${Math.round(s.usdt)}:${s.tier}`).join(" ");
     };
