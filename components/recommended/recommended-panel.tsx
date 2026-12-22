@@ -5,6 +5,7 @@ import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
 import type { RatingEvent } from "@/lib/rating/events";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
@@ -17,6 +18,8 @@ const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup:
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];
   breakouts?: readonly BreakoutRow[];
+  /** Reversal Setups, for the «Разворот» column of the Impulse tab. */
+  reversals?: readonly ReversalRow[];
   warmup?: WarmupStatus;
   /** «Топ для скальпа»: the last Scalp Rating recalculation. */
   rating?: RatingEvent;
@@ -29,9 +32,8 @@ export interface RecommendedPanelProps {
   initialTab?: RecommendedTab;
 }
 
-// One entry per grid column: symbol · direction · M₅ · R₅ · RVOL · ΔOI 15 min · SR · signal time (PRD §10.2; the
-// reversal column comes with ticket 38)
-const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_60px_60px_48px_72px_32px_112px] items-center gap-2 px-4";
+// One entry per grid column: symbol · direction · M₅ · R₅ · RVOL · ΔOI 15 min · reversal · SR · signal time (PRD §10.2)
+const IMPULSE_COLUMNS = "grid grid-cols-[minmax(0,1fr)_52px_56px_56px_40px_72px_76px_24px_110px] items-center gap-1.5 px-3";
 // symbol · status · level · distance (% and ATR) · RVOL · ΔOI 45 min · strength · SR · time (PRD §10.3; sorted by SR)
 const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px_36px_32px_44px] items-center gap-2 px-4";
 
@@ -77,13 +79,41 @@ const stateTone = (row: BreakoutRow) => {
   return row.side === "long" ? "text-emerald-400" : "text-red-400";
 };
 
+const REVERSAL_LABEL: Record<ReversalRow["state"], string> = {
+  trendAlive: "Тренд жив",
+  exhaustion: "Истощение",
+  trigger: "Триггер",
+  cancelled: "Отмена",
+};
+
+const reversalTone = ({ state, side }: ReversalRow) =>
+  state === "trigger" ? (side === "long" ? "text-emerald-400" : "text-red-400") : state === "exhaustion" ? "text-yellow-400" : "text-muted-foreground";
+
+function reversalTitle({ state, side, e, reasons, oneMinute }: ReversalRow): string {
+  const trade = side === "long" ? "лонг" : "шорт";
+  const what = { trendAlive: "против движения не входить", exhaustion: `ждите слом структуры, потом ${trade}`, trigger: trade, cancelled: `${trade} отменён` }[state];
+  // only the symbols past the cap stay without the candles while they wait for the Trigger
+  const blind = state === "exhaustion" && oneMinute === "none" ? "; нет 1m данных" : "";
+  return `${REVERSAL_LABEL[state]}: ${what}${blind}. Оценка истощения E ${Math.round(e)} из 100${reasons.length > 0 ? `: ${reasons.join(", ")}` : ""}`;
+}
+
+/** State of the symbol's Reversal Setup and its E (PRD §10.2, §10.7), or «—». */
+function ReversalCell({ row }: { row: ReversalRow | undefined }) {
+  if (!row) return <span className="text-muted-foreground" data-testid="impulse-reversal">—</span>;
+  return (
+    <span className={`truncate text-[11px] ${reversalTone(row)}`} data-testid="impulse-reversal" data-state={row.state} title={reversalTitle(row)}>
+      {REVERSAL_LABEL[row.state]}{row.state !== "cancelled" && ` ${Math.round(row.e)}`}
+    </span>
+  );
+}
+
 /**
  * «Рекомендуемые» (PRD §4, §10.4, §10.6): a 640 px panel sliding over the chart with the «Топ для скальпа» (opens by
  * default), «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -134,7 +164,7 @@ export function RecommendedPanel({
       {tab === "top" ? (
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "impulse" ? (
-        <ImpulseTable rows={impulseRows} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
+        <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : (
         <BreakoutTable
           side={tab === "breakoutLong" ? "long" : "short"}
@@ -149,18 +179,19 @@ export function RecommendedPanel({
   );
 }
 
-function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
-  rows: ImpulseRow[]; scores: Scores; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
+function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onSelect }: {
+  rows: ImpulseRow[]; reversals: readonly ReversalRow[]; scores: Scores; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
 }) {
   return (
     <>
       <div className={`${IMPULSE_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
         <span>Символ</span>
-        <span>Направление</span>
+        <span title="Направление">Напр.</span>
         <span className="text-right">M₅</span>
         <span className="text-right">R₅</span>
         <span className="text-right" title="Объём текущей 5m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут">ΔOI 15м</span>
+        <span title="Разворот: состояние и оценка истощения E, 0–100">Разворот</span>
         <span className="text-right" title={SR_TITLE}>SR</span>
         <span className="text-right">Время сигнала</span>
       </div>
@@ -188,8 +219,9 @@ function ImpulseTable({ rows, scores, now, activeSymbol, onSelect }: {
               <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`} data-testid="impulse-oi">
                 {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
               </span>
+              <ReversalCell row={reversals.find((r) => r.symbol === row.symbol)} />
               <SrCell sr={rowSr(scores, row.symbol, row.side)} />
-              <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>
+              <span className={`text-right text-muted-foreground tabular-nums ${tail ? "text-[11px]" : "font-mono"}`} title={timeOf(row.since)}>
                 {tail ? `сигнал ${minutesAgo(row.since, now || row.since)} мин назад` : timeOf(row.since)}
               </span>
             </div>

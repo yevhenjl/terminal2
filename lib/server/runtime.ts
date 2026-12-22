@@ -12,7 +12,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
 import { restLimiter } from "@/lib/exchange/binance/rate-limiter";
-import type { HtfTF, TF } from "@/lib/types";
+import type { Candle, HtfTF, TF } from "@/lib/types";
 import { SignalJournal } from "@/lib/signals/journal";
 import { BYBIT_WS } from "@/lib/exchange/bybit/rest";
 import { WsManager } from "@/lib/ws/ws-manager";
@@ -26,6 +26,9 @@ import { loadFundingInfo } from "./funding-info";
 import { AlertStore } from "@/lib/alerts/store";
 import { AlertWatcher } from "@/lib/alerts/watcher";
 import { RatingEngine } from "@/lib/rating/rating-engine";
+import { ReversalJournal } from "@/lib/reversal/journal";
+import { ON_DEMAND_PROTOCOL, type OnDemandRoute } from "@/lib/reversal/one-minute-feed";
+import { ReversalEngine } from "@/lib/reversal/reversal-engine";
 import { RatingSnapshots } from "@/lib/rating/snapshots";
 import { HintJournal } from "@/lib/hints/journal";
 import { LiquidationStore } from "@/lib/liquidations/store";
@@ -129,8 +132,10 @@ export function screenerEngine(): ScreenerEngine {
         const { srWeights, srThresholds, takerFeeBps, directionMode } = settingsStore().get();
         return { weights: srWeights, thresholds: srThresholds, takerFeeBps, directionMode };
       },
+      reversalSide: (symbol) => reversal.side(symbol),
       remoteLoads: !fixturesEnabled(),
     });
+    const reversal = createReversalEngine(rating, settings);
     let alertStore: AlertStore | null = null;
     rt.alerts = new AlertWatcher({
       ws,
@@ -180,6 +185,8 @@ export function screenerEngine(): ScreenerEngine {
       oiChange15m: (symbol, maxAgeMin) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin, maxAgeMin),
       breakout,
       rating,
+      reversal,
+      focus: () => focusStore().symbols(Date.now()),
       liquidations: new LiquidationTracker({ ws, store: liquidationStore }),
     });
     let snapshots: RatingSnapshots | null = null;
@@ -195,6 +202,42 @@ export function screenerEngine(): ScreenerEngine {
   return rt.screener;
 }
 
+async function loadKlines(symbol: string, tf: TF | HtfTF, limit: number): Promise<Candle[]> {
+  const result = await fetchBinance(
+    "/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) },
+  );
+  if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
+  return parseKlineRows(await result.response.json(), result.fetchedAt);
+}
+
+/** Reversal Setups (PRD §10.7), with a `/market` connection of their own that opens with the first «Истощение». */
+function createReversalEngine(rating: RatingEngine, settings: () => Settings): ReversalEngine {
+  const ws = new WsManager<OnDemandRoute>({
+    baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
+    protocol: ON_DEMAND_PROTOCOL,
+    createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+  });
+  registerWsManager("reversal", ws as unknown as WsManager<string>);
+  const clock = serverClock();
+  let journal: ReversalJournal | null = null;
+  const store = () => (journal ??= new ReversalJournal(settingsDb()));
+  const oiPeriodMin = tfMs(DEFAULTS.candidates.oiFallback.period) / 60_000;
+  return new ReversalEngine({
+    ws,
+    loadKlines,
+    // the fallback has whole 5-minute points only
+    oiChangePct: (symbol, minutes) => bybitOi().changePct(symbol, minutes)
+      ?? oiFallback().changePct(symbol, Math.max(1, Math.round(minutes / oiPeriodMin)) * oiPeriodMin),
+    spreadBps: (symbol, now) => rating.spreadMedian(symbol, now),
+    funding8hPct: (symbol) => rating.funding8hPct(symbol),
+    riskUsdt: () => settings().riskUsdt,
+    takerFeeBps: () => settings().takerFeeBps,
+    now: () => clock.exchangeNow(),
+    journal: (entries) => store().record(entries),
+    loadLatest: (sinceTs) => store().latest(sinceTs),
+  });
+}
+
 function createBreakoutScreener(): BreakoutScreener {
   const ws = new WsManager<KlineRoute>({
     baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
@@ -204,13 +247,7 @@ function createBreakoutScreener(): BreakoutScreener {
   registerWsManager("klines", ws as unknown as WsManager<string>);
   return new BreakoutScreener({
     ws,
-    loadKlines: async (symbol: string, tf: TF | HtfTF, limit: number) => {
-      const result = await fetchBinance(
-        "/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) },
-      );
-      if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
-      return parseKlineRows(await result.response.json(), result.fetchedAt);
-    },
+    loadKlines,
     oiChange45m: (symbol) => {
       const minutes = DEFAULTS.screener.breakout.oiChangeMin;
       return bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes);

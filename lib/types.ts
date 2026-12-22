@@ -96,7 +96,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
     natr5: { zeroBelowPct: number; fullFromPct: number; fullToPct: number; zeroAbovePct: number };
     overheatAtr: number; crowdedFunding8hPct: number; fundingSoonMin: number; chopThreshold: number;
     penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
-  takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR
+  takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR; 10.7: издержки плана
   notify: { browser: boolean; telegram: boolean;
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;

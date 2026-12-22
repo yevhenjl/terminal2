@@ -82,7 +82,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   }), [center]);
   useEffect(() => hub.subscribe({ onHint: (hint) => center.add(hint), onEnded: (id) => center.end(id) }), [hub, center]);
   useEffect(
-    () => signals.subscribe(() => center.syncSignals(signals.getImpulses(), signals.getBreakouts())),
+    () => signals.subscribe(() => center.syncSignals(signals.getImpulses(), signals.getBreakouts(), signals.getReversals())),
     [signals, center],
   );
 

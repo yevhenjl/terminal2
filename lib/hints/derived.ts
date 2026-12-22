@@ -3,6 +3,8 @@ import { tfMs } from "@/lib/chart/countdown";
 import type { BreakoutEvent } from "@/lib/screener/breakout";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { ImpulseEvent } from "@/lib/screener/impulse";
+import type { ReversalRow } from "@/lib/reversal/events";
+import type { ReversalChange } from "@/lib/reversal/tracker";
 import type { Hint, TF } from "@/lib/types";
 import { makeHint } from "./rules";
 
@@ -14,6 +16,7 @@ const breakoutEventId = (row: Pick<BreakoutRow, "id" | "state">) => `${row.id}:$
  * Hints derived from Market Events (PRD §11.2): one per event, no cooldown of their own.
  * - Breakout entering «Готовится» → H01 (long) / H02 (short), «Подтверждён» → H03, «Ложный пробой» → H04;
  * - a new Impulse → H05;
+ * - a Reversal Setup in «Истощение» → H23, entering «Триггер» → H24, cancelled after it → H25;
  * - a Price Alert firing → H27.
  */
 export function breakoutHint(event: BreakoutEvent, ts: number): Hint | null {
@@ -43,6 +46,30 @@ export function impulseHint(event: ImpulseEvent, ts: number): Hint | null {
   });
 }
 
+const reversalEventId = (row: Pick<ReversalRow, "id" | "state">) => `${row.id}:${row.state}`;
+
+export function reversalHint(change: ReversalChange, ts: number): Hint | null {
+  const { row } = change;
+  const { symbol, side, plan } = row;
+  const base = { ts, symbol, eventId: reversalEventId(row) };
+  if (change.type === "announce") {
+    return makeHint({
+      ...base, ruleId: "H23", tf: "5m", candleTime: candleOf(ts, "5m"),
+      payload: { side, move: side === "short" ? "up" : "down", e: row.e, ...(row.level !== null && { level: row.level }) },
+    });
+  }
+  if (change.type !== "state" || !plan) return null;
+  if (row.state === "trigger") {
+    return makeHint({
+      // the candle that triggered is the one that just closed
+      ...base, ruleId: "H24", tf: "1m", candleTime: candleOf(ts, "1m") - tfMs("1m"), severity: row.calibrated ? "critical" : "info",
+      payload: { side, entry: plan.entry, sl: plan.sl, tp1: plan.tp[0], rr: plan.rrNet[0], e: row.e },
+    });
+  }
+  if (row.state !== "cancelled") return null;
+  return makeHint({ ...base, ruleId: "H25", tf: "1m", candleTime: candleOf(ts, "1m"), payload: { side, price: row.b.price } });
+}
+
 /** Made by the server and, for a crossing the page saw first, by the page: the same Hint, by its id. */
 export function alertHint({ id, ts, alert: { symbol, price, tf }, side, price: last, candleTime }: AlertFiring): Hint {
   return makeHint({
@@ -53,10 +80,13 @@ export function alertHint({ id, ts, alert: { symbol, price, tf }, side, price: l
 
 /**
  * Whether what a critical derived Hint says is still so: the Breakout is still «Подтверждён», the Impulse is still in
- * its table (its grey tail included). Its card leaves the chart when it no longer is. A fired alert waits for a click.
+ * its table (its grey tail included), the Reversal Setup still in «Триггер». Its card leaves the chart when it no longer is. A fired alert waits for a click.
  */
-export function derivedHolds(hint: Hint, impulses: readonly ImpulseRow[], breakouts: readonly BreakoutRow[]): boolean {
+export function derivedHolds(
+  hint: Hint, impulses: readonly ImpulseRow[], breakouts: readonly BreakoutRow[], reversals: readonly ReversalRow[] = [],
+): boolean {
   if (hint.ruleId === "H27") return true;
   if (hint.ruleId === "H05") return impulses.some((r) => r.id === hint.eventId);
+  if (hint.ruleId === "H24") return reversals.some((r) => reversalEventId(r) === hint.eventId);
   return breakouts.some((r) => breakoutEventId(r) === hint.eventId);
 }

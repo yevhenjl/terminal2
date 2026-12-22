@@ -17,7 +17,9 @@ import { cascadeThreshold } from "@/lib/liquidations/cascade";
 import type { LiquidationsEvent } from "@/lib/liquidations/events";
 import type { LiquidationTracker } from "@/lib/liquidations/tracker";
 import type { RatingSignal } from "@/lib/rating/score";
-import type { Candle, Hint, Signal } from "@/lib/types";
+import type { ReversalEvent } from "@/lib/reversal/events";
+import type { ReversalEngine, ReversalMarket, ReversalStep } from "@/lib/reversal/reversal-engine";
+import type { Candle, Hint, Side, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import { impulseRow } from "./events";
@@ -56,6 +58,10 @@ export interface ScreenerEngineOptions {
   breakout?: BreakoutScreener;
   /** Scalp Rating of the Universe (PRD §10.6); needs `breakout` for the Universe and its 5m candles. */
   rating?: RatingEngine;
+  /** Reversal Setups of Focus and the Candidates (PRD §10.7); needs `breakout` for the 5m candles and the HTF levels. */
+  reversal?: ReversalEngine;
+  /** Focus (PRD §3): the symbols on the trader's charts, read every second. */
+  focus?: () => string[];
   /** Liquidations of the whole market (PRD §8), summed per symbol, minute and side. */
   liquidations?: LiquidationTracker;
   /** Price Alerts (PRD §13.4), checked on every price frame. */
@@ -69,6 +75,7 @@ export type EngineEvent =
   | { type: "diff"; data: DiffEvent }
   | { type: "signal"; data: SignalEvent }
   | { type: "rating"; data: RatingEvent }
+  | { type: "reversal"; data: ReversalEvent }
   | { type: "liquidations"; data: LiquidationsEvent }
   | { type: "hint"; data: HintEvent }
   | { type: "alert"; data: AlertFiring }
@@ -92,6 +99,8 @@ interface SymbolState {
 const CFG = DEFAULTS.screener;
 const IMPULSE = CFG.impulse;
 const OI_MIN = DEFAULTS.bybit.oiChangeMin;
+const BTC = DEFAULTS.rating.benchmark;
+const BTC_MIN = DEFAULTS.reversal.btc.minutes;
 const MIN_MS = 60_000;
 const DAY_MIN = 1440;
 const PRICE_GAP_MS = DEFAULTS.hints.priceGapSec * 1000;
@@ -119,6 +128,7 @@ export class ScreenerEngine {
   private readonly states = new Map<string, SymbolState>();
   private listed: Set<string> | null = null;
   private listedInfo: SymbolInfo[] = [];
+  private tickSizes = new Map<string, string>();
   /** Set when the list or the turnovers were (re)loaded: the Universe is recomputed at the next tick. */
   private universeDirty = false;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
@@ -144,6 +154,8 @@ export class ScreenerEngine {
 
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
+    // a plan cancelled by a trade does not wait for the next second
+    opts.reversal?.listen((step) => this.publishHints(step.event.ts, this.publishReversal(step), []));
     opts.alerts?.listen({
       onChanged: () => this.publish({ type: "alerts", data: { ts: this.opts.now(), alerts: opts.alerts!.list() } }),
       // at once, not at the next tick: the frame it was seen in may already be a second behind the crossing
@@ -164,6 +176,7 @@ export class ScreenerEngine {
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
     if (this.opts.breakout) this.opts.rating?.start();
+    if (this.opts.breakout) this.opts.reversal?.start();
     this.opts.liquidations?.start();
     this.opts.alerts?.start();
     void this.refreshListed();
@@ -177,6 +190,7 @@ export class ScreenerEngine {
     this.coldStarted = false; // a later start fills the buffer again
     this.opts.breakout?.stop();
     this.opts.rating?.stop();
+    this.opts.reversal?.stop();
     this.opts.liquidations?.stop();
     this.opts.alerts?.stop();
     this.unsubscribe?.();
@@ -197,7 +211,7 @@ export class ScreenerEngine {
     }
     return {
       ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
-      rating: this.opts.rating?.latest() ?? null, ...this.alertsSnapshot(),
+      rating: this.opts.rating?.latest() ?? null, reversals: this.opts.reversal?.rows() ?? [], ...this.alertsSnapshot(),
     };
   }
 
@@ -253,7 +267,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(OI_MIN + 2), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -273,6 +287,7 @@ export class ScreenerEngine {
       state.quoteVolume24h = t.quoteVolume24h;
     }
     this.opts.alerts?.onPrices(items);
+    if (this.opts.reversal) for (const t of items) this.opts.reversal.onPrice(t.symbol, t.last);
   }
 
   /** The row of a symbol, or null when it is not in the list yet (no symbol list yet, not listed, no price). */
@@ -313,16 +328,66 @@ export class ScreenerEngine {
     for (const symbol of this.impulses.symbols()) {
       if (!this.listed?.has(symbol) || (this.states.get(symbol)?.last ?? null) === null) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
-    const breakoutEvents = this.breakoutStep(ts);
+    const focus = this.focus();
+    const breakoutEvents = this.breakoutStep(ts, focus);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
     const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
+    // before the rating: a Trigger of this second already turns its symbol's side
+    derived.push(...this.reversalStep(ts, focus));
     this.ratingStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
     if (liquidations) this.publish({ type: "liquidations", data: liquidations });
     // after the `diff`: the page already has the Signal row a derived Hint speaks of
     const { raised, ended } = this.hintStep(ts, sec);
     this.publishHints(ts, [...derived, ...raised], ended);
+  }
+
+  /** Listed symbols on the trader's charts. */
+  private focus(): ReadonlySet<string> {
+    try {
+      return new Set((this.opts.focus?.() ?? []).filter((symbol) => this.listed?.has(symbol)));
+    } catch (error) {
+      this.log.warn("screener: Focus unreadable", { error: String(error) });
+      return new Set();
+    }
+  }
+
+  /** The Reversal Setups of this second (PRD §10.7); returns the Hints derived from them. */
+  private reversalStep(ts: number, focus: ReadonlySet<string>): Hint[] {
+    const { reversal } = this.opts;
+    if (!reversal || !this.opts.breakout) return [];
+    try {
+      const btcChg15mPct = this.minutesChange(BTC, BTC_MIN, ts);
+      const impulses = new Map(this.impulses.rows().map((r) => [r.symbol, r]));
+      const step = reversal.tick({
+        ts, focus, candidates: this.candidates(),
+        market: (symbol) => this.reversalMarket(symbol, ts, impulses.get(symbol) ?? null, symbol === BTC ? null : btcChg15mPct),
+      });
+      return step ? this.publishReversal(step) : [];
+    } catch (error) {
+      this.log.warn("screener: reversal step failed", { error: String(error) });
+      return [];
+    }
+  }
+
+  private publishReversal({ event, hints }: ReversalStep): Hint[] {
+    if (event.rows.length > 0 || event.removed.length > 0) this.publish({ type: "reversal", data: event });
+    return hints;
+  }
+
+  private reversalMarket(symbol: string, ts: number, impulse: ImpulseRow | null, btcChg15mPct: number | null): ReversalMarket | null {
+    const state = this.states.get(symbol);
+    const candles = this.opts.breakout?.candles5m(symbol);
+    const tickSize = this.tickSizes.get(symbol);
+    // a price that stopped coming is no longer the price
+    if (!state || state.last === null || !candles || tickSize === undefined || ts - this.frameAt > PRICE_GAP_MS) return null;
+    return {
+      closed5m: candles.closed, forming5m: candles.forming, price: state.last, tickSize, btcChg15mPct,
+      impulse: impulse && { side: impulse.side, since: impulse.since },
+      levels: this.opts.breakout!.htfLevels(symbol),
+      liquidations: this.lastMinute(symbol), cascadeUsdt: this.cascadeUsdt(symbol, state),
+    };
   }
 
   private restoreImpulses(): void {
@@ -383,27 +448,38 @@ export class ScreenerEngine {
   }
 
   private hintContext(symbol: string, state: SymbolState, ts: number, btcChg5mPct: number | null, beta: number | null): ServerHintContext {
-    const { liquidations, breakout } = this.opts;
-    const before = this.pricesLive(ts, OI_MIN * MIN_MS) ? state.minutes.priceAt(Math.floor(ts / MIN_MS) - OI_MIN) : null;
-    const lastMinute = liquidations?.lastMinute(symbol) ?? { long: 0, short: 0 };
-    let cascadeUsdt: number | null = null;
-    // the turnover is only looked up when something was liquidated: for most symbols that is hardly ever
-    if (lastMinute.long + lastMinute.short > 0) {
-      const candles = breakout?.closed5m(symbol) ?? null;
-      const hour = candles && hourTurnoverPerMin(candles, 5 * MIN_MS, DEFAULTS.liq.cascade.turnoverAvgMin);
-      // no hour of candles (outside the Universe, warming up, a gap): the average minute of the last 24 h stands in
-      cascadeUsdt = cascadeThreshold(hour ?? (state.quoteVolume24h > 0 ? state.quoteVolume24h / DAY_MIN : null));
-    }
+    const lastMinute = this.lastMinute(symbol);
     return {
       oiChg15mPct: this.oiChange(symbol, null, DEFAULTS.candidates.oiFallback.hintMaxAgeMin),
-      priceChg15mPct: before === null || before === 0 || state.last === null ? null : (state.last / before - 1) * 100,
+      priceChg15mPct: this.minutesChange(symbol, OI_MIN, ts),
       liquidations: lastMinute,
-      cascadeUsdt,
+      // the turnover is only looked up when something was liquidated: for most symbols that is hardly ever
+      cascadeUsdt: lastMinute.long + lastMinute.short > 0 ? this.cascadeUsdt(symbol, state) : null,
       funding8hPct: this.opts.funding8hPct?.(symbol) ?? null,
       longShortRatio: this.opts.longShortRatio?.(symbol) ?? null,
       btcChg5mPct,
       beta,
     };
+  }
+
+  /** Price change over whole minutes in percent, against the first price of the minute back then; null without live prices since. */
+  private minutesChange(symbol: string, minutes: number, ts: number): number | null {
+    const state = this.states.get(symbol);
+    if (!state || state.last === null || !this.pricesLive(ts, minutes * MIN_MS)) return null;
+    const before = state.minutes.priceAt(Math.floor(ts / MIN_MS) - minutes);
+    return before === null || before === 0 ? null : (state.last / before - 1) * 100;
+  }
+
+  private lastMinute(symbol: string): Readonly<Record<Side, number>> {
+    return this.opts.liquidations?.lastMinute(symbol) ?? { long: 0, short: 0 };
+  }
+
+  /** `liq.cascade` of a symbol now, USDT; null while its turnover is unknown. */
+  private cascadeUsdt(symbol: string, state: SymbolState): number | null {
+    const candles = this.opts.breakout?.closed5m(symbol) ?? null;
+    const hour = candles && hourTurnoverPerMin(candles, 5 * MIN_MS, DEFAULTS.liq.cascade.turnoverAvgMin);
+    // no hour of candles (outside the Universe, warming up, a gap): the average minute of the last 24 h stands in
+    return cascadeThreshold(hour ?? (state.quoteVolume24h > 0 ? state.quoteVolume24h / DAY_MIN : null));
   }
 
   /** The Scalp Rating every `rating.recalcSec` (PRD §10.6), published as `rating`. */
@@ -462,11 +538,12 @@ export class ScreenerEngine {
   }
 
   /** The Breakout of this second: the Universe follows the list and the live turnovers (PRD §10.1). */
-  private breakoutStep(ts: number): BreakoutEvent[] {
+  private breakoutStep(ts: number, focus: ReadonlySet<string>): BreakoutEvent[] {
     const breakout = this.opts.breakout;
     if (!breakout || !this.listed || !this.tickers24hLoaded) return [];
     try {
       const turnover = (symbol: string) => this.states.get(symbol)?.quoteVolume24h ?? 0;
+      if (this.opts.reversal) breakout.follow(focus);
       breakout.refreshUniverse(this.listedInfo, turnover, ts, this.universeDirty);
       this.universeDirty = false;
       return breakout.tick(ts, (symbol) => this.states.get(symbol)?.last ?? null);
@@ -612,6 +689,7 @@ export class ScreenerEngine {
       const symbols = await this.opts.loadListed();
       this.listed = new Set(symbols.map((s) => s.symbol));
       this.listedInfo = symbols;
+      this.tickSizes = new Map(symbols.map((s) => [s.symbol, s.tickSize]));
       this.universeDirty = true;
       for (const state of this.states.values()) state.emitted = null; // a changed list re-sends everything
       delayMs = DEFAULTS.rest.exchangeInfoCacheMin * 60_000;

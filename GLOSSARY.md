@@ -76,7 +76,7 @@ _Avoid_: reversal signal, reversal mode
 A 0–100 measure of how exhausted the move behind a Reversal Setup is. UI «оценка истощения».
 
 **Trigger**:
-A 1m candle close that breaks the last higher low (or lower high) near point B. It is the only way a Reversal Setup reaches the Trigger state. UI «триггер».
+A 1m candle close that breaks the last higher low (or lower high) near point B, or a liquidity sweep (H22) at B. A close, never a tick, is the only way a Reversal Setup reaches the Trigger state. UI «триггер».
 
 **Trade Plan**:
 The entry, stop, three take-profits, position size and cost-adjusted R:R that the terminal draws for a Reversal Setup or a manual Shift+click. It is displayed only and never executed. UI «план сделки».

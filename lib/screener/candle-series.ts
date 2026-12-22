@@ -75,6 +75,11 @@ export class CandleSeries {
     return true;
   }
 
+  /** The stream went silent: the series needs a repair page, as after a gap. */
+  expire(): void {
+    if (this.seeded) this.stale = true;
+  }
+
   /** Forgets everything: the next warm-up loads the full history again. */
   reset(): void {
     this.closedList = [];
