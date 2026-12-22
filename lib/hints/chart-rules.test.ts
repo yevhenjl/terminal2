@@ -175,6 +175,16 @@ test("H21: a stay goes on over a switch of the timeframe or of the coin and a re
   expect(engine.raisedSince(T0 + 6001 * 1000)).toEqual([]);
 });
 
+test("H21: a wide zone is left only a tenth of its width away", () => {
+  const wide = levels([zone({ lo: 45_500, hi: 49_500 })]); // 0.5% would be 226 below it
+  const { at } = history();
+  expect(at(45_600, 0, wide)).toHaveLength(1);
+  expect(at(45_110, 1000, wide)).toEqual([]);
+  expect(at(45_600, 1001, wide)).toEqual([]);
+  expect(at(45_090, 1002, wide)).toEqual([]);
+  expect(at(45_600, 1003, wide)).toHaveLength(1);
+});
+
 test("H21: candles that do not reach back to the last Hint do not silence it", () => {
   const old = history();
   expect(old.at(45_600, 0, levels([zone()]))).toHaveLength(1);

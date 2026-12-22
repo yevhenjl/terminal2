@@ -596,8 +596,9 @@ export const DEFAULTS = {
     funding: { soonMin: 3 },
     // H21 / H22: HTF Zones of this Zone Strength and more. One already spoken of may lose a point: the Fib zone, a
     // confluence, moves with every candle. H21: the price inside or this close, %; it speaks of a zone again only when the
-    // price has been leftPct away from it in between
-    zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5 },
+    // price has been leftPct away from it in between, or leftWidthFrac of its width if that is more: a volatile coin has wide
+    // zones, and there 0.5% is less than one candle
+    zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5, leftWidthFrac: 0.1 },
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it

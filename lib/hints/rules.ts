@@ -323,9 +323,9 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     left: ({ chart }, raisedAt) => {
       const zone = chart?.levels?.zones[0];
       if (!chart || !zone) return false;
-      const far = CFG.zone.leftPct / 100;
-      const away = (low: number, high: number) => high > zone.hi * (1 + far) || low < zone.lo * (1 - far);
       const price = priceOf(chart);
+      const far = Math.max((price * CFG.zone.leftPct) / 100, (zone.hi - zone.lo) * CFG.zone.leftWidthFrac);
+      const away = (low: number, high: number) => high > zone.hi + far || low < zone.lo - far;
       return chart.candles[0].t > raisedAt || away(price, price) || chart.candles.some(({ t, h, l }) => t >= raisedAt && away(l, h));
     },
   }),
