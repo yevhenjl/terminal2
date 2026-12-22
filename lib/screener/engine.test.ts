@@ -371,6 +371,59 @@ describe("ScreenerEngine: Impulse", () => {
     engine.stop();
   });
 
+  test("a restart within 15 minutes does not raise the same Impulse (and its H05) again", async () => {
+    const first = setupImpulse();
+    first.engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    first.engine.stop();
+    expect(first.journal).toHaveLength(1);
+
+    const loadImpulses = vi.fn(() => [{ event: "state" as const, payload: "not a row" }, ...first.journal]);
+    const { engine, events } = setupImpulse({ loadImpulses });
+    engine.start();
+    expect(loadImpulses).toHaveBeenCalledWith(Date.now() - 15 * 60_000);
+    expect(engine.snapshot().impulses).toMatchObject([{ symbol: "SOLUSDT", state: "active" }]);
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 107));
+    await advance(1000);
+    expect(engine.snapshot().impulses).toMatchObject([{ state: "active", m5Pct: 7, since: (first.journal[0].payload as { since: number }).since }]);
+    expect(of(events, "signal")).toEqual([]);
+    expect(of(events, "hint")).toEqual([]);
+    engine.stop();
+  });
+
+  test("an Impulse taken back runs out even if its symbol gets no price any more", async () => {
+    const first = setupImpulse();
+    first.engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100));
+    await advance(1000);
+    frame(mini("SOLUSDT", 106));
+    await advance(1000);
+    first.engine.stop();
+    const { engine } = setupImpulse({ loadImpulses: () => first.journal });
+    engine.start();
+    await advance(1000);
+    expect(engine.snapshot().impulses).toMatchObject([{ state: "tail" }]);
+    await advance(10 * 60_000);
+    expect(engine.snapshot().impulses).toEqual([]);
+    engine.stop();
+  });
+
+  test("an unreadable journal does not stop the start", async () => {
+    const { engine } = setupImpulse({ loadImpulses: () => { throw new Error("locked"); } });
+    engine.start();
+    expect(engine.stats().started).toBe(true);
+    expect(quietLog.warn).toHaveBeenCalledWith("screener: journal unreadable, open Impulses not taken back", expect.anything());
+    engine.stop();
+  });
+
   test("a failing journal does not stop the screener", async () => {
     const { engine, events } = setupImpulse({ journal: () => { throw new Error("disk full"); } });
     engine.start();

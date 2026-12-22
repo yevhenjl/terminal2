@@ -3,7 +3,7 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import { parseMiniTickerFrame, type Ticker24h } from "@/lib/exchange/binance/tickers";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { WsManager } from "@/lib/ws/ws-manager";
-import type { JournalEntry } from "@/lib/signals/journal";
+import type { JournalEntry, JournalRow } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
 import { hourTurnoverPerMin } from "@/lib/book/walls";
@@ -18,6 +18,7 @@ import type { RatingSignal } from "@/lib/rating/score";
 import type { Candle, Hint, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
+import { impulseRow } from "./events";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { PriceRing } from "./price-ring";
@@ -35,6 +36,8 @@ export interface ScreenerEngineOptions {
   loadColdStart?: (symbol: string) => Promise<Candle[]>;
   /** Appends to the `signals` journal (PRD §10.4); called at most once a second. */
   journal?: (entries: JournalEntry[]) => void;
+  /** Lines of the Impulse Signals in the journal since a time, oldest first, read once at start (a restart must not raise them again). */
+  loadImpulses?: (sinceTs: number) => Pick<JournalRow, "event" | "payload">[];
   /** Stores server Hints (the `hints` table, PRD §11.4); called at most once a second. */
   hintJournal?: (hints: readonly Hint[]) => void;
   /** Rule Hints raised since a time, from the `hints` table: a restart does not forget their cooldowns. */
@@ -142,6 +145,7 @@ export class ScreenerEngine {
     if (this.started) return;
     this.started = true;
     this.restoreHints();
+    this.restoreImpulses();
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
@@ -277,9 +281,9 @@ export class ScreenerEngine {
       impulseEvents.push(...this.impulseStep(symbol, state, sec, ts, mode));
     }
     // A symbol that dropped out of the list (delisted) lets its Signal run out like any other, and its
-    // repeat-rule memory is forgotten in time
+    // repeat-rule memory is forgotten in time; so does one taken back from the journal that has no price yet
     for (const symbol of this.impulses.symbols()) {
-      if (!this.listed?.has(symbol)) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
+      if (!this.listed?.has(symbol) || (this.states.get(symbol)?.last ?? null) === null) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
     const breakoutEvents = this.breakoutStep(ts);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
@@ -291,6 +295,19 @@ export class ScreenerEngine {
     // after the `diff`: the page already has the Signal row a derived Hint speaks of
     const { raised, ended } = this.hintStep(ts, sec);
     this.publishHints(ts, [...derived, ...raised], ended);
+  }
+
+  private restoreImpulses(): void {
+    if (this.impulses.symbols().length > 0) return; // stopped and started within one process: nothing was forgotten
+    try {
+      const lines = this.opts.loadImpulses?.(this.opts.now() - this.impulses.memoryMs) ?? [];
+      this.impulses.restore(lines.flatMap(({ event, payload }) => {
+        const row = impulseRow.safeParse(payload);
+        return row.success ? [{ raised: event === "raised", row: row.data }] : [];
+      }));
+    } catch (error) {
+      this.log.warn("screener: journal unreadable, open Impulses not taken back", { error: String(error) });
+    }
   }
 
   private restoreHints(): void {

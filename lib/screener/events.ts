@@ -118,7 +118,7 @@ export interface SignalEvent {
 }
 
 const side = z.enum(["long", "short"]);
-const impulseRow = z.object({
+export const impulseRow = z.object({
   id: z.string(),
   symbol: z.string(),
   side,

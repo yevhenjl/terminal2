@@ -164,3 +164,48 @@ describe("ImpulseTracker", () => {
     expect(t.symbols()).toEqual([]);
   });
 });
+
+describe("ImpulseTracker.restore: the journal's lines after a restart", () => {
+  /** Runs `steps` on one tracker, the way the engine journals it, and gives its lines to a new one. */
+  function restarted(run: (t: ImpulseTracker) => ReturnType<ImpulseTracker["step"]>) {
+    const lines = run(new ImpulseTracker()).map((e) => ({ raised: e.type === "raised", row: e.row }));
+    const t = new ImpulseTracker();
+    t.restore(lines);
+    return t;
+  }
+
+  test("a move that goes on is the same Signal: nothing is raised again", () => {
+    const t = restarted((old) => old.step("X", up(5), null, T0));
+    expect(t.rows()).toMatchObject([{ symbol: "X", state: "active", since: T0 }]);
+    // the price buffer is empty at first, then the move is seen again
+    expect(t.step("X", null, null, T0 + MIN).map((e) => e.type)).toEqual(["state"]);
+    expect(t.step("X", up(6), null, T0 + 2 * MIN)).toMatchObject([{ type: "state", row: { id: `impulse5m-X-long-${T0}`, state: "active", m5Pct: 6 } }]);
+  });
+
+  test("2.5 points further, the other side and 15 minutes later still raise", () => {
+    const first = (old: ImpulseTracker) => old.step("X", up(5), null, T0);
+    expect(restarted(first).step("X", up(7.5), null, T0 + MIN).map((e) => e.type)).toEqual(["expired", "raised"]);
+    expect(restarted(first).step("X", down(-5), null, T0 + MIN).map((e) => e.type)).toEqual(["expired", "raised"]);
+    const t = restarted(first);
+    t.step("X", null, null, T0 + MIN);
+    expect(t.step("X", up(5), null, T0 + 15 * MIN).map((e) => e.type)).toEqual(["expired", "raised"]);
+  });
+
+  test("the repeat rule counts from the last raise of the side, not from the first", () => {
+    const t = restarted((old) => [...old.step("X", up(5), null, T0), ...old.step("X", up(8), null, T0 + MIN)]);
+    expect(t.rows()).toMatchObject([{ since: T0 + MIN }]);
+    expect(t.step("X", up(10), null, T0 + 2 * MIN)).toEqual([]);
+    expect(t.step("X", up(10.5), null, T0 + 3 * MIN).map((e) => e.type)).toEqual(["expired", "raised"]);
+  });
+
+  test("a grey tail runs out at its own time, the end of a Signal brings no row back", () => {
+    const tail = (old: ImpulseTracker) => [...old.step("X", up(5), null, T0), ...old.step("X", null, null, T0 + MIN)];
+    const t = restarted(tail);
+    expect(t.step("X", null, null, T0 + 11 * MIN - 1)).toEqual([]);
+    expect(t.step("X", null, null, T0 + 11 * MIN).map((e) => e.type)).toEqual(["expired"]);
+
+    const over = restarted((old) => [...tail(old), ...old.step("X", null, null, T0 + 11 * MIN)]);
+    expect(over.rows()).toEqual([]);
+    expect(over.step("X", up(5), null, T0 + 12 * MIN).map((e) => e.type)).toEqual(["state"]); // still the old Signal
+  });
+});

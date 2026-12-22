@@ -122,6 +122,25 @@ export class ImpulseTracker {
     this.stepPct = opts.stepPct ?? CFG.repeat.stepPct;
   }
 
+  /** How far back `restore` needs the journal: an older Signal can no longer hold back a new one. */
+  get memoryMs(): number {
+    return Math.max(this.repeatMs, this.tailMs);
+  }
+
+  /**
+   * Takes back what the tracker knew before a restart from the journal's lines of the last `memoryMs`, oldest first: the
+   * Signals the repeat rule counts from, and the row of each symbol whose newest line is not its end. Without it a move
+   * that goes on would be raised again as new.
+   */
+  restore(lines: readonly { raised: boolean; row: ImpulseRow }[]): void {
+    for (const { raised, row } of lines) {
+      const entry = this.entries.get(row.symbol) ?? { current: null, last: {} };
+      this.entries.set(row.symbol, entry);
+      if (raised) entry.last[row.side] = { ts: row.since, absMovePct: Math.abs(row.m5Pct), row };
+      entry.current = row.state === "expired" ? null : row;
+    }
+  }
+
   /** Every symbol the tracker remembers (a row, or repeat-rule memory). */
   symbols(): string[] {
     return [...this.entries.keys()];

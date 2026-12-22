@@ -50,6 +50,11 @@ export class SignalJournal {
     return [...last.values()].filter((r) => r.state !== "expired").map(toRow);
   }
 
+  /** Every line of `kind` since a time, oldest first. */
+  since(kind: SignalKind, sinceTs: number): JournalRow[] {
+    return (this.db.prepare("SELECT * FROM signals WHERE kind = ? AND ts >= ? ORDER BY id").all(kind, sinceTs) as RawRow[]).map(toRow);
+  }
+
   /** The newest entries first; `symbol` narrows to one symbol. */
   recent(limit = 100, symbol?: string): JournalRow[] {
     const rows = (symbol
