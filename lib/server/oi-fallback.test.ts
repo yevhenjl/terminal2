@@ -104,9 +104,9 @@ describe("OiFallback (PRD §10.3)", () => {
     expect(sentAt.length).toBeGreaterThan(1000); // it does work at full pace...
     for (let i = 0; i < sentAt.length; i++) {
       const inWindow = sentAt.filter((t) => t > sentAt[i] - 300_000 && t <= sentAt[i]).length;
-      expect(inWindow).toBeLessThanOrEqual(fallback.cap5m); // ...but never above 500 in any 5 minutes
+      expect(inWindow).toBeLessThanOrEqual(fallback.state().cap5m); // ...but never above 500 in any 5 minutes
     }
-    expect(fallback.cap5m).toBe(500);
+    expect(fallback.state().cap5m).toBe(500);
   });
 
   test("stops while the whole IP is near the /futures/data limit (charts count too)", async () => {

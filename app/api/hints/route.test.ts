@@ -40,3 +40,14 @@ test("a Hint of a symbol with a non-Latin name goes through, and does not take t
   expect((await post({ hints: [other] })).status).toBe(204);
   expect(journal.recent(1)[0].symbol).toBe("龙虾USDT");
 });
+
+test("the table tells when each rule last raised a Hint of a symbol, for the cooldowns after a restart", () => {
+  const hints = [1000, 2000].map((ts) => makeHint({ ruleId: "H09", ts, symbol: "ETHUSDT", tf: "15m", payload: { oi: 2, price: 1 } }));
+  const h14 = makeHint({ ruleId: "H14", ts: 1500, symbol: "ETHUSDT", payload: { crowd: "long" } });
+  const own = new HintJournal(openDb(":memory:"));
+  own.record([...hints, h14]);
+  expect(own.lastRaised(0)).toEqual(expect.arrayContaining([
+    { ruleId: "H09", symbol: "ETHUSDT", tf: "15m", ts: 2000 }, { ruleId: "H14", symbol: "ETHUSDT", ts: 1500 },
+  ]));
+  expect(own.lastRaised(1501)).toHaveLength(1);
+});

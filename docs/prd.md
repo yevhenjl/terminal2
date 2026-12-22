@@ -117,7 +117,7 @@ Dec 16, 2026 · @Yevhen
 | `!bookTicker` | WS `/public` | Лучшие bid/ask всех символов → спред в bps для скальп-рейтинга. На сервере хранить скользящую медиану спреда за 5 минут. |
 | `!forceOrder@arr` | WS `/market` | Принудительные ликвидации по всему рынку → маркеры на графике и подсказка H11. Поток присылает снимок (не каждую ликвидацию), поэтому суммы — нижняя оценка; точные условия — в документации потока. |
 | `<symbol>@aggTrade` | WS `/market` | Сделки активного символа → точная дельта и CVD внутри формирующейся свечи. Поле `m=true` — покупатель был мейкером, то есть агрессор — продавец. |
-| `GET /futures/data/globalLongShortAccountRatio` | REST | Доля аккаунтов в лонгах — перекос толпы для подсказки H14, только для кандидатов, раз в 5 минут. |
+| `GET /futures/data/globalLongShortAccountRatio` | REST | Доля аккаунтов в лонгах — перекос толпы для подсказки H14, только для кандидатов и символов в фокусе, раз в 5 минут. |
 | [data.binance.vision](https://data.binance.vision) | архивы ZIP/CSV | История свечей USDⓈ-M (\`futures/um/daily |
 
 Ограничения WebSocket: до 1024 потоков на соединение, не более 10 входящих сообщений в секунду (подписки отправлять пачками, массив `params`), соединение живёт максимум 24 ч, сервер шлёт ping каждые 3 минуты и рвёт связь без pong в течение 10 минут. Готовьте переподключение с экспоненциальной задержкой и повторной подпиской.
@@ -1250,7 +1250,12 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | hints.autoHideSec | info 15, warning 30 | 11 |
 | hints.hysteresisFrac | 0.15 (условие отпускается на 15% ниже порога) | 11.2 |
 | hints.bookDesyncSec | 2 (стакан вне синхронизации дольше — H16) | 11.3 |
+| hints.oiMove | цена ±0.5%, OI +2% / −1.5% за 15 мин | 11.3, H09, H10 |
+| hints.crowd | funding за 8 ч ≥ 0.05% или ≤ −0.03%; long/short ≥ 2.5 | 11.3, H14 |
+| hints.btcMove | BTC ±1% за 5 мин, β > 1 | 11.3, H20 |
+| hints.cooldownMin | H09 15, H10 15, H11 3, H14 60, H20 5 | 11.3 |
 | hints.historyMax | 200 | 11.1 |
+| candidates.longShort | раз в 5 мин на символ, не более 200 из 1000 запросов `/futures/data` за 5 мин | 2, H14 |
 | backtest.kTp / kSl / horizonBars | 1 / 1 / 12; сетка: kTp {1, 1.5, 2}, kSl {0.75, 1}, horizon {6, 12, 24} | 12 |
 | backtest.feeBps | 5 на сторону (taker); вариант с входом maker: 2 + 5 | 12 |
 | backtest.slippageBps | 0.5 × спред + 1 (по умолчанию 3) | 12 |

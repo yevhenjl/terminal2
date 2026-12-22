@@ -102,6 +102,25 @@ describe("LiquidationTracker + LiquidationStore (server)", () => {
   });
 });
 
+test("the last minute rolls: it does not start over with the clock's minute, and each side has its own sum", () => {
+  const { tracker, push } = setup(() => new LiquidationStore(memoryDb()));
+  const order = (S: "SELL" | "BUY", usdt: number) => push({ e: "forceOrder", o: { s: "BTCUSDT", S, ap: "1", z: String(usdt), T: 1 } });
+  expect(tracker.lastMinute("BTCUSDT")).toEqual({ long: 0, short: 0 });
+  order("SELL", 60_000);
+  tracker.tick(T0 + 50_000);
+  order("SELL", 50_000);
+  order("BUY", 7000);
+  tracker.tick(T0 + 70_000); // the next minute of the clock
+  expect(tracker.lastMinute("BTCUSDT")).toEqual({ long: 110_000, short: 7000 });
+  expect(tracker.lastMinute("ETHUSDT")).toEqual({ long: 0, short: 0 });
+  tracker.tick(T0 + 109_999);
+  expect(tracker.lastMinute("BTCUSDT").long).toBe(110_000);
+  tracker.tick(T0 + 110_000);
+  expect(tracker.lastMinute("BTCUSDT").long).toBe(50_000);
+  tracker.tick(T0 + 130_000);
+  expect(tracker.lastMinute("BTCUSDT")).toEqual({ long: 0, short: 0 });
+});
+
 describe("markers (PRD §8)", () => {
   test("liquidated longs are red above the candle, shorts green below; only a large sum is written out", () => {
     expect(liquidationMarkers([

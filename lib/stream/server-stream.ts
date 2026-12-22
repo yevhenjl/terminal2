@@ -62,12 +62,13 @@ export class ServerStream {
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
     on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
     on("liquidations", (raw) => liquidationsEvent.parse(raw), (e) => this.liquidations.push(e.rows));
-    on("hint", (raw) => hintEvent.parse(raw), (e) => this.hints.push(e.hints));
+    on("hint", (raw) => hintEvent.parse(raw), (e) => this.hints.push(e.hints, e.ended));
     on("signal", (raw) => signalEvent.parse(raw), (e) => this.signals.applySignal(e));
     source.onopen = () => this.assets.setConnected(true);
     source.onerror = () => {
       this.assets.setConnected(false);
       this.liquidations.disconnected();
+      this.hints.disconnected();
     };
   }
 

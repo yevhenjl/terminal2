@@ -60,7 +60,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     const { settings: { hints, notify }, player: sounds } = latest.current;
     if (notify.sound && hintRuleSettings(hints, hint.ruleId).sound) sounds.play(hintSound(hint.severity), notify.volume);
   }), [center]);
-  useEffect(() => hub.subscribe((hint) => center.add(hint)), [hub, center]);
+  useEffect(() => hub.subscribe({ onHint: (hint) => center.add(hint), onEnded: (id) => center.end(id) }), [hub, center]);
   useEffect(
     () => signals.subscribe(() => center.syncSignals(signals.getImpulses(), signals.getBreakouts())),
     [signals, center],

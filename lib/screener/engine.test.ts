@@ -3,6 +3,7 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import type { Ticker24h } from "@/lib/exchange/binance/tickers";
 import Database from "better-sqlite3";
 import { migrate } from "@/lib/db/migrate";
+import { HintJournal } from "@/lib/hints/journal";
 import { LiquidationStore } from "@/lib/liquidations/store";
 import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
@@ -527,5 +528,117 @@ describe("ScreenerEngine: Scalp Rating (PRD §10.6)", () => {
     expect(journal.find((j) => j.symbol === "SOLUSDT" && j.event === "raised")?.payload).toMatchObject({ sr: 74.2 });
     expect(journal.find((j) => j.symbol === "DOGEUSDT")?.payload).not.toHaveProperty("sr");
     engine.stop();
+  });
+});
+
+describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
+  function setupRules(over: Partial<ConstructorParameters<typeof ScreenerEngine>[0]> = {}) {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const db = new Database(":memory:");
+    migrate(db);
+    const candles = Array.from({ length: 12 }, (_, i) => ({ t: i, qv: 2_000_000, closed: true })) as Candle[]; // 400K a minute
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => [],
+      members: () => new Set(["SOLUSDT"]), rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+      closed5m: (s: string) => (s === "SOLUSDT" ? candles : null),
+    } as unknown as BreakoutScreener;
+    const rating = {
+      start: () => {}, stop: () => {}, tick: () => null, latest: () => ({ rows: [], betas: { BTCUSDT: 1, SOLUSDT: 1.4, DOGEUSDT: 0.8 } }),
+      instantSr: () => null,
+    } as unknown as RatingEngine;
+    const journal = new HintJournal(db);
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("SOLUSDT"), info("DOGEUSDT")], loadTickers: async () => [],
+      now: () => Date.now(), log: quietLog, breakout, rating, hintJournal: (h) => journal.record(h), lastHints: (since) => journal.lastRaised(since),
+      liquidations: new LiquidationTracker({ ws, store: () => new LiquidationStore(db), log: quietLog }), ...over,
+    });
+    const sent: { hints: string[]; ended: string[] }[] = [];
+    engine.onEvent((e) => {
+      if (e.type === "hint") sent.push({ hints: e.data.hints.map((h) => `${h.ruleId} ${h.symbol}`).sort(), ended: e.data.ended });
+    });
+    return { engine, journal, sent };
+  }
+  const all = (btc: number, sol: number, doge: number) => frame(mini("BTCUSDT", btc), mini("SOLUSDT", sol), mini("DOGEUSDT", doge));
+
+  test("H20 for the symbols with β > 1, in the same event as the derived Hints of that second", async () => {
+    const { engine, sent, journal } = setupRules();
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(300_000);
+    all(101, 106, 101);
+    await advance(3000);
+    expect(sent).toEqual([{ hints: ["H05 SOLUSDT", "H20 SOLUSDT"], ended: [] }]);
+    expect(journal.recent().find((h) => h.ruleId === "H20")).toMatchObject({ tf: "5m", payload: { side: "long", pct: 1, beta: 1.4 } });
+    engine.stop();
+  });
+
+  test("H11 from the live stream at half the hour's average minute; its end is published once the minute is over", async () => {
+    const { engine, sent, journal } = setupRules();
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    const liquidate = (s: string, usdt: number) => server.push("market", { e: "forceOrder", o: { s, S: "SELL", ap: "1", z: String(usdt), T: Date.now() } });
+    liquidate("SOLUSDT", 150_000);
+    liquidate("DOGEUSDT", 900_000); // outside the Universe: no turnover, no threshold
+    await advance(30_000);
+    expect(sent).toEqual([]);
+    liquidate("SOLUSDT", 50_000);
+    await advance(1000);
+    expect(sent).toEqual([{ hints: ["H11 SOLUSDT"], ended: [] }]);
+    const [hint] = journal.recent();
+    expect(hint).toMatchObject({ severity: "critical", tf: "1m", payload: { liquidated: "long", usdt: 200_000, threshold: 200_000 } });
+    await advance(60_000);
+    expect(sent.slice(1)).toEqual([{ hints: [], ended: [hint.id] }]);
+    engine.stop();
+  });
+
+  test("H09 compares the price of 15 minutes ago with the OI change of the same 15 minutes; a failing source stops nothing", async () => {
+    let oi: number | null = 1.996; // shown as 2.00, still below the threshold
+    const { engine, sent } = setupRules({ oiChange15m: (s) => (s === "SOLUSDT" ? oi : null) });
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(14 * 60_000);
+    frame(mini("SOLUSDT", 100.6));
+    await advance(30_000);
+    expect(sent).toEqual([]); // no price of 15 minutes ago yet
+    await advance(60_000);
+    expect(sent).toEqual([]);
+    oi = 2;
+    await advance(1000);
+    expect(sent).toEqual([{ hints: ["H09 SOLUSDT"], ended: [] }]);
+    engine.stop();
+
+    const broken = setupRules({ funding8hPct: () => { throw new Error("boom"); } });
+    broken.engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(1000);
+    expect(broken.engine.snapshot().tickers).toHaveLength(3);
+    broken.engine.stop();
+  });
+
+  test("H14 for any listed symbol, by funding or by the ratio; a restart within the hour does not repeat it", async () => {
+    const over = {
+      funding8hPct: (s: string) => (s === "BTCUSDT" ? 0.06 : 0.01), longShortRatio: (s: string) => (s === "DOGEUSDT" ? 2.7 : null),
+    };
+    const { engine, sent, journal } = setupRules(over);
+    engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(5000);
+    expect(sent).toEqual([{ hints: ["H14 BTCUSDT", "H14 DOGEUSDT"], ended: [] }]);
+    engine.stop();
+
+    const next = setupRules({ ...over, lastHints: (since) => journal.lastRaised(since) });
+    next.engine.start();
+    await advance(100);
+    all(100, 100, 100);
+    await advance(3_580_000);
+    expect(next.sent).toEqual([]);
+    await advance(30_000);
+    expect(next.sent).toHaveLength(1);
+    next.engine.stop();
   });
 });

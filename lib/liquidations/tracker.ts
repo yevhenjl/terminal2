@@ -1,6 +1,8 @@
 import { ALL_LIQUIDATIONS, parseLiquidation } from "@/lib/exchange/binance/liquidations";
 import { consoleLogger, type Logger } from "@/lib/log";
+import type { Side } from "@/lib/types";
 import type { WsManager } from "@/lib/ws/ws-manager";
+import { LiquidationWindow } from "./cascade";
 import type { LiquidationsEvent, SymbolLiquidationMinute } from "./events";
 import type { LiquidationStore } from "./store";
 
@@ -22,6 +24,7 @@ export interface LiquidationTrackerOptions {
 export class LiquidationTracker {
   /** What came since the last successful write, by symbol, minute and side. */
   private readonly pending = new Map<string, SymbolLiquidationMinute>();
+  private readonly window = new LiquidationWindow();
   private unsubscribe: (() => void) | null = null;
   private failing = false;
   private invalidLogged = false;
@@ -42,6 +45,7 @@ export class LiquidationTracker {
 
   /** Writes the last second's liquidations; null when there were none or the write failed (they wait for the next tick). */
   tick(ts: number): LiquidationsEvent | null {
+    this.window.advance(ts);
     if (this.pending.size === 0) return null;
     try {
       const rows = this.opts.store().add([...this.pending.values()], ts);
@@ -55,6 +59,11 @@ export class LiquidationTracker {
     }
   }
 
+  /** What was liquidated in the minute before the last tick, by side (`liq.cascade`). */
+  lastMinute(symbol: string): Readonly<Record<Side, number>> {
+    return this.window.sums(symbol);
+  }
+
   private onMessage(message: unknown): void {
     const liquidation = parseLiquidation(message);
     if (!liquidation) return;
@@ -64,6 +73,7 @@ export class LiquidationTracker {
       return;
     }
     const { symbol, side, usdt, time } = liquidation;
+    this.window.add(symbol, side, usdt);
     const t = Math.floor(time / MIN_MS) * MIN_MS;
     const key = `${symbol}:${t}:${side}`;
     const row = this.pending.get(key);

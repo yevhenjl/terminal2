@@ -29,6 +29,13 @@ export class HintJournal {
     })();
   }
 
+  /** When each rule last raised a Hint of each symbol and timeframe, from `sinceTs` on. */
+  lastRaised(sinceTs: number): Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[] {
+    const rows = this.db.prepare("SELECT rule_id, symbol, tf, MAX(ts) AS ts FROM hints WHERE ts >= ? GROUP BY rule_id, symbol, tf")
+      .all(sinceTs) as Pick<RawRow, "rule_id" | "symbol" | "tf" | "ts">[];
+    return rows.map((r) => ({ ruleId: r.rule_id, symbol: r.symbol, ts: r.ts, ...(r.tf !== null && { tf: r.tf }) }));
+  }
+
   /** The newest Hints first. */
   recent(limit = 100): StoredHint[] {
     const rows = this.db.prepare("SELECT * FROM hints ORDER BY ts DESC, rowid DESC LIMIT ?").all(limit) as RawRow[];

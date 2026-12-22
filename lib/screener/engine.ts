@@ -6,8 +6,12 @@ import type { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
+import { hourTurnoverPerMin } from "@/lib/book/walls";
 import { breakoutHint, impulseHint } from "@/lib/hints/derived";
+import { HintEngine, type HintStep } from "@/lib/hints/engine";
 import type { HintEvent } from "@/lib/hints/events";
+import { SERVER_RULES, type ServerHintContext } from "@/lib/hints/rules";
+import { cascadeThreshold } from "@/lib/liquidations/cascade";
 import type { LiquidationsEvent } from "@/lib/liquidations/events";
 import type { LiquidationTracker } from "@/lib/liquidations/tracker";
 import type { RatingSignal } from "@/lib/rating/score";
@@ -33,6 +37,12 @@ export interface ScreenerEngineOptions {
   journal?: (entries: JournalEntry[]) => void;
   /** Stores server Hints (the `hints` table, PRD §11.4); called at most once a second. */
   hintJournal?: (hints: readonly Hint[]) => void;
+  /** Rule Hints raised since a time, from the `hints` table: a restart does not forget their cooldowns. */
+  lastHints?: (sinceTs: number) => Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[];
+  /** Funding per 8 h of a symbol in percent (H14); null when unknown. */
+  funding8hPct?: (symbol: string) => number | null;
+  /** Accounts long / short of a symbol (H14); null when unknown. */
+  longShortRatio?: (symbol: string) => number | null;
   /** «Импульс» mode from the server settings, read every second. */
   impulseMode?: () => ImpulseMode;
   /** «Изменение OI за 15 мин» of a symbol in percent (Bybit, PRD §10.2); null when unknown. */
@@ -59,6 +69,8 @@ interface SymbolState {
   ring: PriceRing;
   /** Sliding-window min/max of the Impulse (PRD §10.2). */
   window: ImpulseWindow;
+  /** The first price of each minute, as Bybit's OI samples are taken: H09 and H10 compare the two over the same 15 minutes. */
+  minutes: PriceRing;
   last: number | null;
   /** When the price last came from the stream (exchange ms), for the rating's freshness filter; null = never. */
   tickAt: number | null;
@@ -70,6 +82,8 @@ interface SymbolState {
 
 const CFG = DEFAULTS.screener;
 const IMPULSE = CFG.impulse;
+const OI_MIN = DEFAULTS.bybit.oiChangeMin;
+const MIN_MS = 60_000;
 // Cold-start requests in flight at once; the REST limiter paces them anyway
 const COLD_START_CONCURRENCY = 4;
 
@@ -102,6 +116,7 @@ export class ScreenerEngine {
   private readonly emittedImpulses = new Map<string, string>();
   /** The same for Breakout rows, by `SYMBOL:side`. */
   private readonly emittedBreakouts = new Map<string, string>();
+  private readonly hintRules = new HintEngine(SERVER_RULES);
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
   private coldStarted = false;
@@ -120,6 +135,7 @@ export class ScreenerEngine {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.restoreHints();
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
@@ -200,7 +216,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(OI_MIN + 2), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -244,6 +260,7 @@ export class ScreenerEngine {
       if (state.last === null || !this.listed?.has(symbol)) continue;
       state.ring.push(sec, state.last);
       state.window.push(sec, state.last);
+      state.minutes.backfill(Math.floor(ts / MIN_MS), state.last); // keeps the minute's first price
       const row = this.rowOf(symbol, state, sec);
       if (row && !sameRow(state.emitted, row)) {
         state.emitted = row;
@@ -259,10 +276,58 @@ export class ScreenerEngine {
     const breakoutEvents = this.breakoutStep(ts);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed } });
-    this.publishSignals(ts, impulseEvents, breakoutEvents);
+    const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
     this.ratingStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
     if (liquidations) this.publish({ type: "liquidations", data: liquidations });
+    // after the `diff`: the page already has the Signal row a derived Hint speaks of
+    const { raised, ended } = this.hintStep(ts, sec);
+    this.publishHints(ts, [...derived, ...raised], ended);
+  }
+
+  private restoreHints(): void {
+    try {
+      const longestMs = Math.max(...SERVER_RULES.map((r) => r.cooldownSec)) * 1000;
+      this.hintRules.restore(this.opts.lastHints?.(this.opts.now() - longestMs) ?? []);
+    } catch (error) {
+      this.log.warn("screener: hints unreadable, their cooldowns start over", { error: String(error) });
+    }
+  }
+
+  /** The rule Hints of this second (PRD §11.3) for every listed symbol. */
+  private hintStep(ts: number, sec: number): HintStep {
+    const out: HintStep = { raised: [], ended: [] };
+    try {
+      const btcChg5mPct = this.states.get(DEFAULTS.rating.benchmark)?.ring.changePct(sec, CFG.change5mSec) ?? null;
+      const betas = this.opts.rating?.latest()?.betas ?? {};
+      for (const [symbol, state] of this.states) {
+        if (state.last === null || !this.listed?.has(symbol)) continue;
+        const { raised, ended } = this.hintRules.step({ symbol }, this.hintContext(symbol, state, ts, btcChg5mPct, betas[symbol] ?? null), ts);
+        out.raised.push(...raised);
+        out.ended.push(...ended);
+      }
+    } catch (error) {
+      this.log.warn("screener: rule hints failed", { error: String(error) });
+    }
+    return out;
+  }
+
+  private hintContext(symbol: string, state: SymbolState, ts: number, btcChg5mPct: number | null, beta: number | null): ServerHintContext {
+    const { liquidations, breakout } = this.opts;
+    const before = state.minutes.priceAt(Math.floor(ts / MIN_MS) - OI_MIN);
+    const lastMinute = liquidations?.lastMinute(symbol) ?? { long: 0, short: 0 };
+    // the turnover is only looked up when something was liquidated: for most symbols that is hardly ever
+    const candles = lastMinute.long + lastMinute.short > 0 ? (breakout?.closed5m(symbol) ?? null) : null;
+    return {
+      oiChg15mPct: this.oiChange(symbol, null),
+      priceChg15mPct: before === null || before === 0 || state.last === null ? null : (state.last / before - 1) * 100,
+      liquidations: lastMinute,
+      cascadeUsdt: candles && cascadeThreshold(hourTurnoverPerMin(candles, 5 * MIN_MS, DEFAULTS.liq.cascade.turnoverAvgMin)),
+      funding8hPct: this.opts.funding8hPct?.(symbol) ?? null,
+      longShortRatio: this.opts.longShortRatio?.(symbol) ?? null,
+      btcChg5mPct,
+      beta,
+    };
   }
 
   /** The Scalp Rating every `rating.recalcSec` (PRD §10.6), published as `rating`. */
@@ -343,8 +408,8 @@ export class ScreenerEngine {
     return this.opts.breakout?.warmup() ?? { ready: 0, total: 0 };
   }
 
-  /** Journal, `diff` (rows that changed and rows that left), one `signal` per new Signal or Breakout step, and the Hints derived from them. */
-  private publishSignals(ts: number, events: ImpulseEvent[], breakoutEvents: BreakoutEvent[]): void {
+  /** Journal, `diff` (rows that changed and rows that left), one `signal` per new Signal or Breakout step, and returns the Hints derived from them. */
+  private publishSignals(ts: number, events: ImpulseEvent[], breakoutEvents: BreakoutEvent[]): Hint[] {
     const journal: JournalEntry[] = [];
     const signals: SignalEvent[] = [];
     for (const event of events) {
@@ -422,21 +487,19 @@ export class ScreenerEngine {
       });
     }
     for (const signal of published) this.publish({ type: "signal", data: signal });
-    // after the `diff`: the page already has the Signal row a Hint speaks of
-    this.publishHints(ts, [
-      ...events.map((e) => impulseHint(e, ts)), ...breakoutEvents.map((e) => breakoutHint(e, ts)),
-    ].filter((h) => h !== null));
+    return [...events.map((e) => impulseHint(e, ts)), ...breakoutEvents.map((e) => breakoutHint(e, ts))].filter((h) => h !== null);
   }
 
   /** Stores the Hints of this second and sends them in one `hint`; the page picks the ones of the symbols on its charts. */
-  private publishHints(ts: number, hints: readonly Hint[]): void {
-    if (hints.length === 0) return;
+  private publishHints(ts: number, hints: readonly Hint[], ended: readonly Hint[]): void {
+    const over = ended.filter((h) => h.severity === "critical").map((h) => h.id); // the other cards time out by themselves
+    if (hints.length === 0 && over.length === 0) return;
     try {
-      this.opts.hintJournal?.(hints);
+      if (hints.length > 0) this.opts.hintJournal?.(hints);
     } catch (error) {
       this.log.warn("screener: hints write failed", { error: String(error) });
     }
-    this.publish({ type: "hint", data: { ts, hints: [...hints] } });
+    this.publish({ type: "hint", data: { ts, hints: [...hints], ended: over } });
   }
 
   /** The tracker's rows with the OI and RVOL columns filled in. */
@@ -446,10 +509,11 @@ export class ScreenerEngine {
     }));
   }
 
-  private oiChange(symbol: string): number | null {
+  /** `decimals`: null = as it is, for a threshold. */
+  private oiChange(symbol: string, decimals: number | null = 2): number | null {
     try {
       const value = this.opts.oiChange15m?.(symbol) ?? null;
-      return value === null || !Number.isFinite(value) ? null : round(value, 2);
+      return value === null || !Number.isFinite(value) ? null : decimals === null ? value : round(value, decimals);
     } catch (error) {
       this.log.warn("screener: OI change unreadable", { symbol, error: String(error) });
       return null;

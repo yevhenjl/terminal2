@@ -15,6 +15,8 @@ export interface HintStep {
   ended: Hint[];
 }
 
+const stateKey = (ruleId: string, symbol: string, tf: TF | undefined) => `${ruleId}|${symbol}|${tf ?? ""}`;
+
 /**
  * Evaluates rule Hints (PRD §11.2), in the browser and in the screener alike. One state per rule, symbol and timeframe:
  * a Hint repeats no sooner than the rule's cooldown, also when its condition went away and came back. Pure state: time
@@ -25,10 +27,19 @@ export class HintEngine<Ctx> {
 
   constructor(private readonly rules: readonly HintRule<Ctx>[]) {}
 
+  /** Hints raised before a restart: their cooldowns go on. */
+  restore(raised: readonly Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[]): void {
+    for (const { ruleId, symbol, tf, ts } of raised) {
+      const key = stateKey(ruleId, symbol, tf);
+      if (ts > (this.states.get(key)?.raisedAt ?? -Infinity)) this.states.set(key, { active: false, hint: null, raisedAt: ts });
+    }
+  }
+
   step(at: { symbol: string; tf?: TF }, ctx: Ctx, nowMs: number, enabled: (ruleId: string) => boolean = () => true): HintStep {
     const out: HintStep = { raised: [], ended: [] };
     for (const rule of this.rules) {
-      const key = `${rule.id}|${at.symbol}|${at.tf ?? ""}`;
+      const tf = rule.tf ?? at.tf;
+      const key = stateKey(rule.id, at.symbol, tf);
       const state = this.states.get(key);
       const payload = enabled(rule.id) ? rule.evaluate({ ...ctx, active: state?.active ?? false }) : null;
       if (payload === null) {
@@ -40,7 +51,7 @@ export class HintEngine<Ctx> {
         state.active = true;
         continue;
       }
-      const hint = makeHint({ ruleId: rule.id, severity: rule.severity, ts: nowMs, ...at, payload });
+      const hint = makeHint({ ruleId: rule.id, severity: rule.severity, ts: nowMs, symbol: at.symbol, tf, payload });
       if (state?.hint) out.ended.push(state.hint); // the repeat takes the place of the one before it
       this.states.set(key, { active: true, hint, raisedAt: nowMs });
       out.raised.push(hint);
