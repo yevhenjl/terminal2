@@ -33,7 +33,7 @@ function setup(closes: () => Candle[] | Promise<Candle[]> = () => []) {
   const onChanged = vi.fn();
   watcher.listen({ onFired: (f) => fired.push(f), onChanged });
   watcher.start();
-  const price = (last: number, symbol = "BTCUSDT") => watcher.onPrices([{ symbol, last }]);
+  const price = (last: number, symbol = "BTCUSDT", lateMs = 0) => watcher.onPrices([{ symbol, last, ts: Date.now() - lateMs }]);
   return { watcher, ws, loadCandles, fired, onChanged, price };
 }
 const tick = (over: Partial<NewAlert> = {}): NewAlert => ({ symbol: "BTCUSDT", price: 100, kind: "cross", trigger: "tick", repeat: false, ...over });
@@ -220,6 +220,90 @@ test("the side of a new or moved alert is the page's price, else the server's wh
   expect(fired).toEqual([]);
   price(102.5);
   expect(fired.map((f) => f.alert.id)).toEqual([stale.id, moved.id]);
+});
+
+test("a price from before the alert, or before its move, says nothing about it, however late it comes", () => {
+  const { watcher, fired, price } = setup();
+  // live, 2026-12-22: a frame 5 s late still had the price from before the fall
+  const { id } = watcher.create(tick({ price: 100, seen: 101, repeat: true }));
+  vi.setSystemTime(T0 + 1000);
+  price(99, "BTCUSDT", 5000);
+  price(99, "BTCUSDT", 1001);
+  expect(fired).toEqual([]);
+  price(99.5, "BTCUSDT", 1000); // from the moment of the alert on, a late one counts
+  expect(fired.map((f) => f.price)).toEqual([99.5]);
+  vi.setSystemTime(T0 + 10 * MIN);
+  watcher.change(id, { price: 90 }, 95);
+  watcher.change(id, { note: "x" }); // the level is the same: so is the moment it was set
+  vi.setSystemTime(T0 + 10 * MIN + 2000);
+  price(89, "BTCUSDT", 3000);
+  expect(fired).toHaveLength(1);
+  price(89, "BTCUSDT", 1500);
+  expect(fired).toHaveLength(2);
+});
+
+test("a late price is not a fresh one: it does not give a new alert its side", () => {
+  const { watcher, fired, price } = setup();
+  price(99, "BTCUSDT", 3000);
+  watcher.create(tick());
+  price(101);
+  expect(fired).toEqual([]);
+  price(99);
+  expect(fired).toHaveLength(1);
+});
+
+test("a restart keeps the moment of the creation; a level crossed meanwhile still fires", () => {
+  const first = setup();
+  first.watcher.create(tick({ seen: 101 }));
+  first.watcher.stop();
+  vi.setSystemTime(T0 + 3000);
+  const { fired, price } = setup();
+  price(99, "BTCUSDT", 4000);
+  expect(fired).toEqual([]);
+  price(99, "BTCUSDT", 1000);
+  expect(fired).toHaveLength(1);
+});
+
+test("a close from before the move of a close alert tells its side only", async () => {
+  const { watcher, fired } = setup(() => [candle(T0 - 5 * MIN, 99)]);
+  const { id } = watcher.create(tick({ trigger: "close", tf: "5m", price: 200 }));
+  await flush();
+  vi.setSystemTime(T0 + 5 * MIN + 2000);
+  watcher.change(id, { price: 100 });
+  kline(T0, 101); // closed 2 s before the move, came after it
+  expect(fired).toEqual([]);
+  kline(T0 + 5 * MIN, 102);
+  expect(fired).toEqual([]);
+  kline(T0 + 10 * MIN, 99);
+  expect(fired.map((f) => f.side)).toEqual(["short"]);
+});
+
+test("a clock that ran ahead when the alert was set and was put right does not silence it", () => {
+  const { watcher, fired, price } = setup();
+  vi.setSystemTime(T0 + 60 * MIN);
+  watcher.create(tick({ seen: 99 }));
+  vi.setSystemTime(T0);
+  price(101);
+  expect(fired).toHaveLength(1);
+});
+
+test("a price with a time to come is as fresh as its arrival, no longer", () => {
+  const { watcher, fired, price } = setup();
+  price(99, "BTCUSDT", -3_600_000);
+  vi.setSystemTime(T0 + 2001);
+  watcher.create(tick());
+  price(101);
+  expect(fired).toEqual([]);
+});
+
+test("clocks that disagree by more than a minute (a recording) do not silence an alert", () => {
+  for (const lateMs of [3_600_000, -3_600_000]) {
+    const { watcher, fired, price } = setup();
+    watcher.create(tick({ seen: 99 }));
+    price(101, "BTCUSDT", lateMs);
+    expect(fired).toHaveLength(1);
+    watcher.stop();
+  }
 });
 
 test("every change is announced, a tick alert has no timeframe, and there is a limit", () => {

@@ -7,7 +7,7 @@ describe("!miniTicker@arr frame (PRD §2)", () => {
   test("yields one entry per symbol with last price, 24h open and 24h turnover", () => {
     const sol = parseMiniTickerFrame(frames[0])?.find((t) => t.symbol === "SOLUSDT");
     expect(sol).toEqual({
-      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, quoteVolume24h: 1220178310.9844,
+      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, quoteVolume24h: 1220178310.9844, ts: 1797494740224,
     });
   });
 
