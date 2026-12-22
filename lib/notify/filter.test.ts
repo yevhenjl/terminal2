@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { defaultSettings } from "@/lib/settings/schema";
-import type { Signal } from "@/lib/types";
-import { notificationText, shouldNotify, soundKind } from "./filter";
+import type { PriceAlert, Signal } from "@/lib/types";
+import { alertNotificationText, notificationText, shouldNotify, soundKind } from "./filter";
 
 const notify = defaultSettings().notify;
 const impulse = (over: Partial<Signal> = {}): Signal => ({ id: "i", ts: 1, symbol: "SOLUSDT", kind: "impulse5m", side: "long", movePct: 5.53, ...over });
@@ -47,4 +47,13 @@ test("notification text names the symbol, direction and the number that matters"
   expect(notificationText(breakout({ state: "confirmed", side: "long", strength: 81 })).body).toBe("Пробой 15m подтверждён вверх · сила 81");
   expect(notificationText(breakout({ sr: 73.6, strength: 78 })).body).toBe("Пробой 15m вниз · SR 74 · сила 78");
   expect(notificationText(impulse({ sr: 41.2 })).body).toBe("Импульс ≥5%/5m +5.53% · SR 41");
+});
+
+test("an alert's notification names the symbol, the direction, the level and what crossed it", () => {
+  const alert: PriceAlert = { id: "a", symbol: "BTCUSDT", kind: "cross", trigger: "tick", repeat: false, price: 45_000, createdTs: 0, active: false };
+  const firing = { ts: 1, id: "a:0", alert, side: "long" as const, price: 45_001.5 };
+  const tick = alertNotificationText(firing);
+  expect(tick.title).toContain("BTCUSDT ▲");
+  expect(tick.body).toContain("45000");
+  expect(alertNotificationText({ ...firing, side: "short", alert: { ...alert, trigger: "close", tf: "15m" } }).title).toContain("▼");
 });

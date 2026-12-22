@@ -6,8 +6,8 @@ PRD: §13.4, §11.3 (H27), §10.5 (`alert`). Glossary: Price Alert. Original tas
 
 **Blocked by:** 30 Tracer: hints engine and signal-derived Hints; 14 Browser notifications and sound
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tick alert fires ≤ 1.5 s after crossing on fixture
-- [ ] Alerts survive server restart
-- [ ] Repeating alert never fires more than once per 5 min
+- [x] Tick alert fires ≤ 1.5 s after crossing on fixture
+- [x] Alerts survive server restart
+- [x] Repeating alert never fires more than once per 5 min

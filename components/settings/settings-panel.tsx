@@ -195,7 +195,7 @@ function NotifySettings({ notify, onChange, onTestSound }: {
       {onTestSound && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           Проверить:
-          {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"], ["hintWarning", "подсказка"], ["hintCritical", "критичная"]] as [SoundKind, string][]).map(([kind, text]) => (
+          {([["long", "лонг"], ["short", "шорт"], ["impulse", "импульс"], ["alert", "алерт"], ["hintWarning", "подсказка"], ["hintCritical", "критичная"]] as [SoundKind, string][]).map(([kind, text]) => (
             <button
               key={kind} type="button" onClick={() => onTestSound(kind, volumeDraft === null ? notify.volume : volumeDraft / 100)}
               className="rounded-md border border-input px-2 py-1 text-foreground"

@@ -44,6 +44,9 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
       : `Снятие ликвидности над ${label}, возврат под уровень: возможен разворот`;
   },
   H26: (p) => `Цена за VWAP ${p.band === "lower" ? "-" : "+"}2.5σ (${signed(p.pct, 2)}%), растяжение`,
+  H27: (p) => p.tf === undefined
+    ? `Алерт ${p.symbol}: цена ${num(p.price)} ${p.side === "long" ? "▲" : "▼"}`
+    : `Алерт ${p.symbol}: закрытие ${p.tf} ${p.side === "long" ? "выше" : "ниже"} ${num(p.price)}`,
 };
 
 export const hintText = (ruleId: HintRuleId, payload: HintPayload): string => TEXTS[ruleId](payload);

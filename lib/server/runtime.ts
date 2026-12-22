@@ -23,6 +23,8 @@ import { isStopping, onShutdown } from "./shutdown";
 import { OiFallback } from "./oi-fallback";
 import { LongShortRatios } from "./long-short";
 import { loadFundingInfo } from "./funding-info";
+import { AlertStore } from "@/lib/alerts/store";
+import { AlertWatcher } from "@/lib/alerts/watcher";
 import { RatingEngine } from "@/lib/rating/rating-engine";
 import { RatingSnapshots } from "@/lib/rating/snapshots";
 import { HintJournal } from "@/lib/hints/journal";
@@ -60,6 +62,7 @@ interface Runtime {
   longShort: LongShortRatios | null;
   liquidations: LiquidationStore | null;
   hints: HintJournal | null;
+  alerts: AlertWatcher | null;
   /** `startScreener` ran: its stop is registered for the shutdown. */
   stopRegistered: boolean;
 }
@@ -80,6 +83,7 @@ function runtime(): Runtime {
     longShort: null,
     liquidations: null,
     hints: null,
+    alerts: null,
     stopRegistered: false,
   });
 }
@@ -124,8 +128,23 @@ export function screenerEngine(): ScreenerEngine {
       directionMode: () => settings().directionMode,
       remoteLoads: !fixturesEnabled(),
     });
+    let alertStore: AlertStore | null = null;
+    rt.alerts = new AlertWatcher({
+      ws,
+      store: () => (alertStore ??= new AlertStore(settingsDb())),
+      loadCandles: async (symbol, tf) => {
+        const limit = 2; // the last closed one and the forming one
+        const result = await fetchBinance("/fapi/v1/klines", { symbol, interval: tf, limit: String(limit) }, { weight: klinesWeight(limit) });
+        if (!result.ok) throw new Error(`klines ${symbol} ${tf} answered ${result.error.status}`);
+        // closed by the exchange's clock when it was asked: a close alert must not take a candle's last moment for its close
+        const askedAt = fixturesEnabled() ? result.fetchedAt : result.sentAt + clock.exchangeNow() - Date.now();
+        return parseKlineRows(await result.response.json(), askedAt);
+      },
+      now: () => clock.exchangeNow(),
+    });
     rt.screener = new ScreenerEngine({
       ws,
+      alerts: rt.alerts,
       now: () => clock.exchangeNow(),
       loadListed: async () => {
         const result = await getSymbols();
@@ -244,6 +263,12 @@ export function liquidationStore(): LiquidationStore {
 /** The `hints` table (PRD §11.4), written by the screener and, for the browser's own rules, by `/api/hints`. */
 export function hintJournal(): HintJournal {
   return (runtime().hints ??= new HintJournal(settingsDb()));
+}
+
+/** Price Alerts (PRD §13.4): the screener feeds the watcher, `/api/alerts` edits its set. */
+export function alertWatcher(): AlertWatcher {
+  screenerEngine();
+  return runtime().alerts!;
 }
 
 /** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */

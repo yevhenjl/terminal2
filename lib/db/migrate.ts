@@ -90,6 +90,28 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX hints_symbol_ts ON hints (symbol, ts);
     CREATE INDEX hints_rule_ts ON hints (rule_id, ts)`,
   },
+  {
+    id: 6,
+    // Price Alerts (PRD §13.4). `trigger_on` is the alert's `trigger` (an SQL keyword), `side` / `touched` where the price
+    // was last seen from the level (−1 below, 1 above, 0 unknown), `last_firing` its last Market Event as JSON.
+    sql: `CREATE TABLE alerts (
+      id          TEXT PRIMARY KEY,
+      symbol      TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      trigger_on  TEXT NOT NULL,
+      tf          TEXT,
+      repeat      INTEGER NOT NULL,
+      price       REAL NOT NULL,
+      note        TEXT,
+      created_ts  INTEGER NOT NULL,
+      fired_ts    INTEGER,
+      active      INTEGER NOT NULL,
+      side        INTEGER NOT NULL DEFAULT 0,
+      touched     INTEGER NOT NULL DEFAULT 0,
+      last_firing TEXT
+    );
+    CREATE INDEX alerts_fired_ts ON alerts (fired_ts)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

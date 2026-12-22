@@ -15,6 +15,12 @@ export interface HintView {
   hidden: boolean;
 }
 
+/** A fired alert speaks to the trader on whatever chart is open: they set it to be called back to its symbol. */
+const isForEveryChart = (hint: Hint): boolean => hint.ruleId === "H27";
+
+/** A firing's id, the Hint's `eventId`, begins with the id of its alert. */
+const alertIdOf = (hint: Hint): string | undefined => hint.eventId?.split(":")[0];
+
 interface Entry {
   hint: Hint;
   /** Local time it reached the page: the card's lifetime counts from here. */
@@ -26,7 +32,7 @@ interface Entry {
 /**
  * The page's Hints (PRD §11.1): which cards are on the chart, and the session's history behind the bell. Server Hints
  * of other symbols wait aside until the trader opens their symbol; then they join the history, and show as cards if
- * they still would.
+ * they still would. A fired Price Alert (H27) does not wait.
  */
 export class HintCenter {
   /** Oldest first. */
@@ -55,10 +61,13 @@ export class HintCenter {
 
   add(hint: Hint): void {
     if (!hintRuleSettings(this.settings, hint.ruleId).enabled) return;
-    const list = hint.symbol === this.symbol ? this.history : (this.aside.get(hint.symbol) ?? []);
+    const here = hint.symbol === this.symbol || isForEveryChart(hint);
+    const list = here ? this.history : (this.aside.get(hint.symbol) ?? []);
     if (list.some((e) => e.hint.id === hint.id)) return;
+    // a repeating Price Alert has one card, the last one: the older ones would each want a click
+    if (hint.ruleId === "H27") for (const e of list) if (e.hint.ruleId === "H27" && alertIdOf(e.hint) === alertIdOf(hint)) e.closed = true;
     list.push({ hint, at: Date.now(), closed: false });
-    if (hint.symbol !== this.symbol) {
+    if (!here) {
       this.aside.set(hint.symbol, list.slice(-CFG.keepPerSymbol));
       return;
     }
@@ -129,7 +138,7 @@ export class HintCenter {
   private refresh(): void {
     const now = Date.now();
     const known = this.history.filter((e) => hintRuleSettings(this.settings, e.hint.ruleId).enabled).reverse();
-    const open = known.filter((e) => !e.closed && e.hint.symbol === this.symbol && expiresAt(e) > now && this.loudEnough(e.hint));
+    const open = known.filter((e) => !e.closed && (e.hint.symbol === this.symbol || isForEveryChart(e.hint)) && expiresAt(e) > now && this.loudEnough(e.hint));
     this.view = {
       toasts: this.hidden ? [] : open.slice(0, CFG.maxVisible).map((e) => e.hint),
       history: known.map((e) => e.hint),

@@ -117,3 +117,23 @@ test("the history keeps the last 200 of the session", () => {
   expect(center.get().history).toHaveLength(200);
   expect(center.get().history[0]).toBe(hints.at(-1));
 });
+
+test("a fired Price Alert (H27) shows its card on any symbol's chart, until clicked", () => {
+  const { center, toasts } = setup();
+  const fired = hint({ ruleId: "H27", symbol: "ETHUSDT", tf: undefined, payload: { symbol: "ETHUSDT", side: "long", price: 3000, last: 3001 } });
+  center.add(fired);
+  center.add(hint({ symbol: "ETHUSDT" }));
+  vi.advanceTimersByTime(3_600_000);
+  expect(toasts()).toEqual([fired]);
+  center.dismiss(fired.id);
+  expect(toasts()).toEqual([]);
+});
+
+test("a repeating Price Alert has one card, its last firing; other alerts keep theirs", () => {
+  const { center, toasts } = setup();
+  const fired = (eventId: string) => hint({ ruleId: "H27", tf: undefined, eventId, payload: { symbol: "BTCUSDT", side: "long", price: 1, last: 1 } });
+  const [first, other, second] = [fired("a:0"), fired("b:0"), fired("a:5")];
+  for (const h of [first, other, second]) center.add(h);
+  expect(toasts()).toEqual([second, other]);
+  expect(center.get().history).toHaveLength(3);
+});

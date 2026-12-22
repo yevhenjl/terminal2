@@ -30,7 +30,7 @@ export const SSE_PING = ": ping\n\n";
 /**
  * The `/api/stream` response (PRD §3, §10.5): `snapshot` on connect, `tickers` once a second from
  * the engine, `diff` (Signal rows that changed) and `signal` (a new Signal) when there are any,
- * `rating` every few seconds, `liquidations` (minute totals that grew) at most once a second, `hint` (the server Hints of that second), and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
+ * `rating` every few seconds, `liquidations` (minute totals that grew) at most once a second, `hint` (the server Hints of that second), `alert` (a Price Alert fired) and `alerts` (their set changed) at once, and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
  * carries the engine's `ts`, exchange time corrected by the measured clock offset. The stream ends when the server is
  * told to stop, or the process would wait for it for ever; EventSource then connects to the next server.
  */

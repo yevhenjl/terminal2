@@ -83,3 +83,28 @@ export function writeHintsHidden(hidden: boolean): void {
     // view state is best effort
   }
 }
+
+const ALERTS_SEEN = "scalp.view.alertsSeen";
+
+/**
+ * The last Price Alert firing this browser was told of: later ones are shown when the page opens. One price frame fires
+ * several at the same exchange time, so `ids` names the ones of that `ts` that were told.
+ */
+export interface AlertsSeen { ts: number; ids: string[] }
+
+export function readAlertsSeen(): AlertsSeen {
+  try {
+    const { ts, ids } = JSON.parse(localStorage.getItem(ALERTS_SEEN) ?? "{}") as Partial<AlertsSeen>;
+    return { ts: Number(ts) || 0, ids: Array.isArray(ids) ? ids : [] };
+  } catch {
+    return { ts: 0, ids: [] };
+  }
+}
+
+export function writeAlertsSeen(seen: AlertsSeen): void {
+  try {
+    localStorage.setItem(ALERTS_SEEN, JSON.stringify(seen));
+  } catch {
+    // view state is best effort
+  }
+}

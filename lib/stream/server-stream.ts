@@ -1,5 +1,7 @@
 "use client";
 
+import { AlertBoard } from "@/lib/alerts/board";
+import { alertFiring, alertsEvent } from "@/lib/alerts/events";
 import { AssetStore } from "@/lib/assets/asset-store";
 import { diffEvent, signalEvent, snapshotEvent, tickersEvent } from "@/lib/screener/events";
 import { ratingEvent } from "@/lib/rating/events";
@@ -22,6 +24,7 @@ export class ServerStream {
   readonly ratings = new RatingStore();
   readonly liquidations = new LiquidationHub();
   readonly hints = new HintHub();
+  readonly alerts = new AlertBoard();
   private source: EventSource | null = null;
   private users = 0;
 
@@ -57,12 +60,15 @@ export class ServerStream {
       this.signals.applySnapshot(e);
       this.ratings.apply(e.rating);
       this.liquidations.connected();
+      this.alerts.connected(e.alerts, e.firings);
     });
     on("tickers", (raw) => tickersEvent.parse(raw), (e) => this.assets.applyTickers(e));
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
     on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
     on("liquidations", (raw) => liquidationsEvent.parse(raw), (e) => this.liquidations.push(e.rows));
     on("hint", (raw) => hintEvent.parse(raw), (e) => this.hints.push(e.hints, e.ended));
+    on("alerts", (raw) => alertsEvent.parse(raw), (e) => this.alerts.set(e.alerts));
+    on("alert", (raw) => alertFiring.parse(raw), (e) => this.alerts.fired(e));
     on("signal", (raw) => signalEvent.parse(raw), (e) => this.signals.applySignal(e));
     source.onopen = () => this.assets.setConnected(true);
     source.onerror = () => {
