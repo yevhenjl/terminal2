@@ -16,7 +16,7 @@ test("move: dragged down lands after the target, dragged up before it", () => {
 });
 
 test("an exported list imports back to the same list, order included", () => {
-  const list = ["SOLUSDT", "1000PEPEUSDT", "BTCUSDT"];
+  const list = ["SOLUSDT", "1000PEPEUSDT", "龙虾USDT", "BTCUSDT"];
   expect(parseFavoritesImport(exportFavorites(list))).toEqual({ ok: true, favorites: list });
 });
 

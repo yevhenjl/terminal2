@@ -1,8 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
+import { SYMBOL_PATTERN } from "@/lib/exchange/symbol";
 import { fixturesEnabled, recordingWithStream } from "@/lib/fixtures/server";
 import { bybitOi } from "@/lib/server/runtime";
-
-const SYMBOL = /^[A-Z0-9]{2,30}$/;
 
 /**
  * Where a Binance symbol lives on Bybit (PRD §2 mapping, ticket 11), for the browser's book strip (ticket 20):
@@ -12,7 +11,7 @@ const SYMBOL = /^[A-Z0-9]{2,30}$/;
  */
 export async function GET(request: Request) {
   const symbol = new URL(request.url).searchParams.get("symbol") ?? "";
-  if (!SYMBOL.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
+  if (!SYMBOL_PATTERN.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
   if (fixturesEnabled()) {
     let recorded: boolean;
     try {
