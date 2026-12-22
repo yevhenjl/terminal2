@@ -543,6 +543,9 @@ export const DEFAULTS = {
     errorSec: 10,
     // `grabPx`: how near its line the pointer has to be to drag it or open its menu
     style: { color: "#ff8fd0", grabPx: 5 },
+    // «Алерт» beside a level of the chart: how near its line the pointer has to be, how long it rests there before the
+    // button comes up, and how long the button (a Wall's tooltip too) waits for a pointer that has left the level
+    levelButton: { reachPx: 5, dwellMs: 150, graceMs: 250 },
   },
 
   hints: {

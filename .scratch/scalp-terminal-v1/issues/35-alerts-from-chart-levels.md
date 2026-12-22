@@ -6,6 +6,6 @@ PRD: §13.4 «Создание». Original task: T28 (part).
 
 **Blocked by:** 34 Price Alerts; 17 Fib grid on the last candle; 22 Walls and imbalance; 25 HTF Zones and Zone Strength
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each of the three buttons creates an alert at the exact level price (e2e on fixture)
+- [x] Each of the three buttons creates an alert at the exact level price (e2e on fixture)

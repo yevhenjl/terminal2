@@ -4,6 +4,7 @@ import { AlertEditor } from "@/components/alerts/alert-editor";
 import type { AlertLinesPrimitive } from "@/lib/alerts/lines-primitive";
 import type { UseAlerts } from "@/lib/alerts/use-alerts";
 import { isEditableTarget } from "@/lib/chart/hotkeys";
+import { plainPrice } from "@/lib/chart/price-format";
 import type { TF } from "@/lib/types";
 
 /** The pointer has to move this far before a press on a line is a drag and not a click. */
@@ -166,7 +167,7 @@ export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, sym
             style={{ left: open.x, top: open.y }} data-testid="alert-here"
             onClick={() => { alerts.create(open.price); setOverlay(null); }}
           >
-            Алерт здесь · {open.price.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 })}
+            Алерт здесь · {plainPrice(open.price)}
           </button>
         )}
         {open?.kind === "edit" && edited && (

@@ -2,6 +2,7 @@ import type {
   IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
+import type { ChartLevel } from "@/lib/chart/chart-level";
 import type { HtfTF } from "@/lib/types";
 import { HTF_LABEL, type PeriodLevel, type PeriodLevelKind } from "./period";
 import { zoneAlpha, zoneLabel, type ShownZone } from "./zones";
@@ -83,6 +84,18 @@ export class HtfLevelsPrimitive implements ISeriesPrimitive<Time> {
     // a new array tells lightweight-charts the axis labels changed (rebuilt even when equal: they read this frame)
     this.axisViews = this.makeAxisViews();
     if (!same) this.params?.requestUpdate();
+  }
+
+  /** The lines drawn across the pane, both edges of every zone among them, for the «алерт» button (PRD §13.4). */
+  levels(): ChartLevel[] {
+    const { frame } = this;
+    if (!frame) return [];
+    return [
+      ...frame.lines.map(({ kind, price }) => ({ key: kind, label: periodLabel(frame.htf, kind), price })),
+      ...(frame.zones ?? []).flatMap((z) => (["lo", "hi"] as const).map((edge) => (
+        { key: `${z.key}|${edge}`, label: zoneLabel(frame.htf, z), price: z[edge] }
+      ))),
+    ];
   }
 
   priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {

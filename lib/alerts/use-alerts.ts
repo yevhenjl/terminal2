@@ -29,6 +29,8 @@ export interface UseAlertsOptions {
 export interface UseAlerts {
   /** Active alerts of the symbol. */
   items: readonly PriceAlert[];
+  /** Prices of the symbol that have an alert, or one on its way to the server: a second one would only fire twice. */
+  taken: ReadonlySet<number>;
   /** Why the last change was not saved, or null. */
   error: string | null;
   /** One-shot, by tick, a crossing either way; the rest is chosen in the alert's menu. */
@@ -45,6 +47,10 @@ export function useAlerts({ symbol, ticker, notify, player, clockOffsetMs, onOpe
   const { alerts: board, hints } = useServerStream();
   const all = useSyncExternalStore(board.subscribe, board.get, board.get);
   const items = useMemo(() => all.filter((a) => a.symbol === symbol), [all, symbol]);
+  const [creating, setCreating] = useState<readonly { symbol: string; price: number }[]>([]);
+  const taken = useMemo(
+    () => new Set([...items, ...creating.filter((c) => c.symbol === symbol)].map((a) => a.price)), [items, creating, symbol],
+  );
   const [error, setError] = useState<string | null>(null);
   const latest = useRef({ notify, player, clockOffsetMs, onOpen });
   // one at a time, so that two quick changes of an alert reach the server in their order
@@ -102,7 +108,12 @@ export function useAlerts({ symbol, ticker, notify, player, clockOffsetMs, onOpe
 
   const create = useCallback((price: number) => {
     const seen = ticker.snapshot().lastPrice ?? undefined;
-    save(async () => board.created(await createAlert({ symbol, price, kind: "cross", trigger: "tick", repeat: false, seen })));
+    const entry = { symbol, price };
+    setCreating((prev) => [...prev, entry]);
+    save(
+      async () => board.created(await createAlert({ symbol, price, kind: "cross", trigger: "tick", repeat: false, seen })),
+      () => setCreating((prev) => prev.filter((c) => c !== entry)),
+    );
   }, [board, save, symbol, ticker]);
 
   const change = useCallback((id: string, patch: AlertChange) => {
@@ -116,7 +127,7 @@ export function useAlerts({ symbol, ticker, notify, player, clockOffsetMs, onOpe
 
   const remove = useCallback((id: string) => save(() => deleteAlert(id), board.edit(id, null)), [board, save]);
 
-  return { items, error, create, change, remove };
+  return { items, taken, error, create, change, remove };
 }
 
 /** Tells the server, so that the alert is over for the other tabs and after a reload too. */

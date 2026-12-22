@@ -1,5 +1,6 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { AlertChange } from "@/lib/alerts/events";
+import { plainPrice } from "@/lib/chart/price-format";
 import { TIMEFRAMES } from "@/lib/chart/timeframes";
 import type { PriceAlert, TF } from "@/lib/types";
 
@@ -28,7 +29,7 @@ export function AlertEditor({ alert, chartTf, y, onChange, onRemove, onClose }: 
       style={{ top: Math.max(8, y - HALF_PX) }} aria-label="Алерт" data-testid="alert-editor"
     >
       <header className="flex items-center justify-between font-semibold">
-        <h2>Алерт {alert.price.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 })}</h2>
+        <h2>Алерт {plainPrice(alert.price)}</h2>
         <button type="button" onClick={onClose} className="font-normal text-muted-foreground hover:text-foreground" aria-label="Закрыть">Esc</button>
       </header>
       <div className="flex gap-1" role="group" aria-label="Пересечение">

@@ -96,6 +96,27 @@ describe("FibPrimitive", () => {
     expect(requestUpdate).toHaveBeenCalled();
   });
 
+  it("names the levels it draws, the zone and the chosen ones, and where the lines and the texts stand", () => {
+    const { primitive } = attach(() => 0);
+    expect(primitive.levels()).toEqual([]);
+    primitive.setGrid(grid());
+    primitive.setVisibleLevels([0.5]);
+    // the anchor stands at x = 10
+    expect(primitive.levels()).toEqual([
+      { key: "fib|0.5", label: "Фибо 0.5", price: 101, fromX: 10 },
+      { key: "fib|1.414", label: "Фибо 1.414", price: 102.83, fromX: 10 },
+      { key: "fib|1.618", label: "Фибо 1.618", price: 103.24, fromX: 10 },
+    ]);
+    primitive.setLabelInset(100);
+    const ctx = new Proxy({}, { get: (_, key) => () => (key === "measureText" ? { width: 90 } : undefined), set: () => true });
+    const target = { useMediaCoordinateSpace: (f: (s: unknown) => void) => f({ context: ctx, mediaSize: { width: 500, height: 2000 } }) };
+    primitive.paneViews()[0].renderer()?.draw(target as never);
+    const y = 1000 - 103.24;
+    expect(primitive.levels()[2].textBox).toEqual({ left: 304, right: 394, top: y - 14, bottom: y });
+    primitive.setShown(false);
+    expect(primitive.levels()).toEqual([]);
+  });
+
   it("labels levels and marks a non-auto anchor", () => {
     expect(levelLabel(1.414, "102.83")).toBe("1.414 — 102.83");
     expect(anchorMarker("auto")).toBeNull();
