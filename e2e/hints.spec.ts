@@ -146,7 +146,11 @@ test("a quiet symbol is not stale data: no trades for 7 s while its mark price k
 
 test("the chart's own rules: funding is near, the price comes into the Fib zone, a wick over the previous day's High closes back", async ({ page }) => {
   const on = { enabled: true, sound: true, minSeverity: "info" as const };
-  const backend = await mockBackend(page, { settings: { htfLevels: "1d", hints: { H08: on, H18: on, H22: on } } });
+  const backend = await mockBackend(page, {
+    settings: { htfLevels: "1d", hints: { H08: on, H18: on, H22: on } },
+    // the synthetic candles are waves of the clock: a High above every 5m close, or at some hours nothing could sweep it
+    htfCandles: { "1d": (limit) => makeCandles("1d", limit).map((c) => ({ ...c, h: 45_300 })) },
+  });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-source", "network");
   await expect(chart(page)).toHaveAttribute("data-htf-levels", /PH:/);

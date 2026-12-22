@@ -15,7 +15,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import { toBar } from "@/lib/chart/bars";
-import { fetchKlines, fetchOiHistory, fetchOiLive, fetchTickSize } from "@/lib/chart/api-client";
+import { fetchKlines, fetchOiHistory, fetchOiLive } from "@/lib/chart/api-client";
 import { CandleFeed, type FeedStatus } from "@/lib/chart/candle-feed";
 import { AggDeltaCheck, type DeltaCheck } from "@/lib/chart/agg-delta";
 import { ChartPanes } from "@/lib/chart/chart-panes";
@@ -25,6 +25,7 @@ import { OiFeed } from "@/lib/chart/oi-feed";
 import { oiPeriod, type OiSource } from "@/lib/exchange/binance/open-interest";
 import type { OiUnit } from "@/lib/chart/oi-series";
 import { priceFormatFromTickSize } from "@/lib/chart/price-format";
+import { loadTickSize } from "@/lib/chart/tick-size";
 import { DOWN_COLOR, priceLineState, UP_COLOR } from "@/lib/chart/price-line";
 import { SeriesCache } from "@/lib/chart/series-cache";
 import type { VolumeMode, VolumeUnit } from "@/lib/chart/volume-series";
@@ -1124,25 +1125,15 @@ export function CandleChart({
     };
   }, [symbol, htfLevels, htfCache]);
 
-  // tickSize of the symbol drives the price axis precision; a stale answer is aborted on symbol change
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchTickSize(symbol, controller.signal)
-      .then((tickSize) => {
-        if (tickSize === null) throw new Error(`${symbol} is not in the symbol universe`);
-        seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
-        tickSizeRef.current = { symbol, tickSize };
-        bookClientRef.current?.setTickSize(symbol, tickSize);
-        callbacks.current.onTickSize?.(symbol, tickSize);
-        rebuildFibRef.current();
-        rebuildVwapRef.current();
-      })
-      .catch((error: unknown) => {
-        // Without a tickSize the axis keeps lightweight-charts' default precision
-        if (!controller.signal.aborted) console.warn(`tickSize of ${symbol} unavailable:`, error);
-      });
-    return () => controller.abort();
-  }, [symbol]);
+  // tickSize of the symbol drives the price axis precision; until it is there the axis keeps lightweight-charts' default
+  useEffect(() => loadTickSize(symbol, (tickSize) => {
+    seriesRef.current?.applyOptions({ priceFormat: priceFormatFromTickSize(tickSize) });
+    tickSizeRef.current = { symbol, tickSize };
+    bookClientRef.current?.setTickSize(symbol, tickSize);
+    callbacks.current.onTickSize?.(symbol, tickSize);
+    rebuildFibRef.current();
+    rebuildVwapRef.current();
+  }), [symbol]);
 
   // Candle feed: subscribe, buffer, load history, merge, then go live. A change of symbol or timeframe
   // only swaps the kline stream on the shared socket (UNSUBSCRIBE + SUBSCRIBE), never opens a new one.

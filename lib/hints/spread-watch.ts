@@ -23,8 +23,8 @@ interface Spread {
 /**
  * Spread of the chart's symbol against its own last hour, for H19. `<symbol>@bookTicker` sends every change, many a
  * second, so a second counts with the narrowest spread it had: a quote that flickers away for a few milliseconds is not
- * a wide spread. A second without a quote does not count towards `wideSec`: either nothing changed or the stream hangs, and
- * a frozen quote must not pass for a spread that stays wide. The history of a symbol is kept while the trader looks at another one.
+ * a wide spread. A second without a quote means that nothing changed or that the stream hangs: it counts towards `wideSec`
+ * only once the next quote is there, and a longer silence starts the count over. The history of a symbol is kept while the trader looks at another one.
  */
 export class SpreadWatch {
   private readonly history = new SpreadMedian(CFG.spread.medianMin * 60_000);
@@ -39,6 +39,8 @@ export class SpreadWatch {
   /** A quote came since the last second was closed. */
   private quoted = false;
   private wideSec = 0;
+  /** Closed seconds since the last one with a quote. */
+  private silentSec = 0;
 
   tick(symbol: string, bid: number, ask: number): void {
     if (symbol !== this.symbol) this.lost();
@@ -56,6 +58,7 @@ export class SpreadWatch {
     this.partial = true;
     this.quoted = false;
     this.wideSec = 0;
+    this.silentSec = 0;
   }
 
   /** Called once a second (`now`: our clock, ms); null until the spread and enough of its history are known. */
@@ -78,8 +81,9 @@ export class SpreadWatch {
     // both prices are whole ticks: rounding only takes the float noise away
     const reading = { bps: spread.bps, medianBps, ticks: tickSize ? Math.round(spread.width / tickSize) : null };
     if (closes) {
-      if (!isWideSpread(reading, false)) this.wideSec = 0;
-      else if (quoted) this.wideSec += 1;
+      if (!isWideSpread(reading, false) || (!quoted && this.silentSec >= CFG.spread.maxSilentSec)) this.wideSec = 0;
+      else if (quoted) this.wideSec += 1 + (this.wideSec > 0 ? this.silentSec : 0);
+      this.silentSec = quoted ? 0 : this.silentSec + 1;
     }
     return { ...reading, wideSec: this.wideSec };
   }

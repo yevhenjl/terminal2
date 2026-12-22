@@ -66,7 +66,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt });
   useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }; });
   const readChart = useRef<ChartReader | null>(null);
-  const knownTick = useRef<{ symbol: string; size: number } | null>(null);
+  const tickSizes = useRef(new Map<string, number>());
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
   useEffect(() => center.configure(settings.hints), [center, settings.hints]);
@@ -123,7 +123,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         // without the trades' socket «no trades» would only mean that none were heard
         pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
         imbalance: reading?.imbalance ?? null,
-        spread: spread.read(shown, now, knownTick.current?.symbol === shown ? knownTick.current.size : null),
+        spread: spread.read(shown, now, tickSizes.current.get(shown) ?? null),
       };
     };
     const runner = new ClientHintRunner({
@@ -163,6 +163,6 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const bookStatus = useCallback((key: string | null, status: BookStatus) => book.update(key, status, Date.now()), [book]);
   const bookFrame = useCallback((frame: BookFrame | null) => feed.update(frame, Date.now()), [feed]);
   const chartReader = useCallback((read: ChartReader | null) => { readChart.current = read; }, []);
-  const tickSize = useCallback((of: string, size: string) => { knownTick.current = { symbol: of, size: Number(size) }; }, []);
+  const tickSize = useCallback((of: string, size: string) => { tickSizes.current.set(of, Number(size)); }, []);
   return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader, tickSize };
 }

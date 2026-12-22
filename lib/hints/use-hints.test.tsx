@@ -124,7 +124,7 @@ test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while th
   socket.streams.length = 0;
   const { result, rerender, data, unmount } = setup();
   expect(socket.streams).toEqual(["btcusdt@bookTicker"]);
-  act(() => result.current.tickSize("BTCUSDT", "0.1"));
+  act(() => result.current.tickSize("ETHUSDT", "0.1")); // another symbol's: not this one's
   const quote = (ask: number, seconds: number) => act(() => {
     for (let i = 0; i < seconds; i++) {
       for (const listener of socket.listeners) listener({ e: "bookTicker", s: "BTCUSDT", b: "1000", a: String(ask) });
@@ -140,7 +140,12 @@ test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while th
   quote(1000.1, 2);
   quote(1001, 4);
   expect(result.current.history).toEqual([]);
-  quote(1001, 2); // the first of the six still began with the narrow quote
+  quote(1001, 6); // the first of them still began with the narrow quote
+  expect(result.current.history).toEqual([]);
+  act(() => result.current.tickSize("BTCUSDT", "0.1"));
+  quote(1001, 4);
+  expect(result.current.history).toEqual([]);
+  quote(1001, 1);
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H19"]);
   rerender({ ...defaultSettings(), hints: { H19: { enabled: false, sound: false, minSeverity: "info" } } });
   expect(socket.listeners.size).toBe(0);

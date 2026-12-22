@@ -108,30 +108,57 @@ describe("SpreadWatch", () => {
     expect(read(watch, "X", 302_000 + 3_600_000)).toBeNull();
   });
 
-  test("counts the seconds in a row the spread is wide; one without a quote neither adds nor breaks", () => {
-    const watch = new SpreadWatch();
-    warm(watch);
-    quote(watch, "X", 4);
-    let now = 300_000;
-    const second = (bps?: number) => {
-      if (bps !== undefined) quote(watch, "X", bps);
-      return read(watch, "X", (now += 1000))!.wideSec;
+  describe("wideSec", () => {
+    /** Five minutes at 1 bp, then a wide quote; `second` closes the next second, with a new quote or without. */
+    const widened = () => {
+      const watch = new SpreadWatch();
+      warm(watch);
+      quote(watch, "X", 4);
+      let now = 300_000;
+      const second = (bps?: number, tickSize: number | null = 0.1) => {
+        if (bps !== undefined) quote(watch, "X", bps);
+        return watch.read("X", (now += 1000), tickSize)!.wideSec;
+      };
+      const silent = (seconds: number) => Array.from({ length: seconds }, () => second()).at(-1);
+      expect(read(watch, "X", now)!.wideSec).toBe(0); // it still began with the narrow quote
+      return { watch, second, silent, now: () => now };
     };
-    expect(read(watch, "X", now)!.wideSec).toBe(0); // it still began with the narrow quote
-    expect([second(4), second(4), second(4)]).toEqual([1, 2, 3]);
-    expect(read(watch, "X", now + 100)!.wideSec).toBe(3); // an evaluation in between is not another second
-    expect([second(), second(), second(4)]).toEqual([3, 3, 4]);
-    expect([second(1), second(4), second(4)]).toEqual([0, 0, 1]);
-    expect(watch.read("X", now + 1000, null)!.wideSec).toBe(0); // no tickSize
-    // 3 medians, but the coin's tick makes it 4 ticks
-    quote(watch, "X", 4);
-    watch.read("X", now + 2000, 1);
-    quote(watch, "X", 4);
-    expect(watch.read("X", now + 3000, 1)).toEqual({ bps: 4, medianBps: 1, ticks: 4, wideSec: 0 });
-    watch.lost();
-    quote(watch, "X", 4);
-    read(watch, "X", now + 4000);
-    quote(watch, "X", 4);
-    expect(read(watch, "X", now + 5000)!.wideSec).toBe(1);
+
+    test("counts the seconds in a row the spread is wide, a narrow one starts over", () => {
+      const { watch, second, now } = widened();
+      expect([second(4), second(4), second(4)]).toEqual([1, 2, 3]);
+      quote(watch, "X", 4);
+      expect(read(watch, "X", now() + 100)!.wideSec).toBe(3); // an evaluation in between is not another second
+      expect([second(4), second(1), second(4), second(4)]).toEqual([4, 0, 0, 1]);
+      watch.lost();
+      quote(watch, "X", 4);
+      expect(read(watch, "X", now() + 1000)).toBeNull();
+      quote(watch, "X", 4);
+      expect(read(watch, "X", now() + 2000)!.wideSec).toBe(1);
+    });
+
+    test("silent seconds count once a wide quote follows: a thin coin quotes seldom", () => {
+      const { second, silent } = widened();
+      expect(second(4)).toBe(1);
+      expect(silent(9)).toBe(1);
+      expect(second(4)).toBe(11);
+      expect(silent(3)).toBe(11);
+      expect(second(1)).toBe(0);
+    });
+
+    test("a longer silence may be a stream that hangs: the count starts over", () => {
+      const { second, silent } = widened();
+      for (let i = 0; i < 6; i++) second(4);
+      expect(silent(10)).toBe(6);
+      expect(silent(1)).toBe(0);
+      expect(second(4)).toBe(1);
+    });
+
+    test("three medians of a coin with a coarse tick are few ticks: not wide; nor is anything without a tickSize", () => {
+      const { second } = widened();
+      expect([second(4, 1), second(4, 1)]).toEqual([0, 0]);
+      expect([second(4, null), second(4, null)]).toEqual([0, 0]);
+      expect(second(4, 0.8)).toBe(1); // 5 ticks
+    });
   });
 });
