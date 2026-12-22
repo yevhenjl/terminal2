@@ -8,6 +8,10 @@ PRD: §5–9, §10.6, §11, §13.4, §15. ADR-0003. Original task: T24b.
 
 **Status:** ready-for-human
 
-- [ ] e2e smoke green on fixtures
+- [x] e2e smoke green on fixtures
 - [ ] 24 h run within §15 memory, FPS and weight targets
 - [ ] All acceptance criteria of the listed sections checked
+
+## Comments
+
+- 2026-12-22 · Smoke (`e2e/m2-smoke.spec.ts`), `bun run soak` with the M2 features, worker memory, FPS and book checks, `docs/m2-acceptance.md`. The 24 h run and the live checks on the Mac come next; results go to `docs/m2-acceptance.md`.

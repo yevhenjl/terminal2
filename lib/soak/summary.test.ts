@@ -78,8 +78,31 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
 
   test("the report names the verdict and every check", () => {
     const report = formatSoakReport(summarizeSoak([sample(0), sample(HOUR, { bans418: 1 })]));
-    expect(report).toContain("# Прогон M1 (1 ч): НЕ пройден");
+    expect(report).toContain("# Прогон терминала (1 ч): НЕ пройден");
     expect(report).toContain("| Бан IP (HTTP 418) | 1 | 0 | ❌ |");
     expect(report).toContain("18.3%");
+  });
+
+  test("M2 (ticket 36): the chart's FPS and a live order book are checked in the runs that measured them", () => {
+    const names = (samples: SoakSample[]) => summarizeSoak(samples).checks.filter((c) => !c.ok).map((c) => c.name);
+    const run = (over: (i: number) => Partial<SoakSample>) => Array.from({ length: 40 }, (_, i) => sample(i * 60_000, over(i)));
+    // FPS is measured every tenth sample only; one slow measurement does not fail the run, a slow half does
+    const fps = (xs: number[]) => run((i) => ({ bookStatus: "live", fps: i % 10 === 0 ? xs[i / 10] : null }));
+    expect(names(fps([60, 30, 58, 59]))).toEqual([]);
+    expect(summarizeSoak(fps([60, 30, 58, 59])).fps).toEqual({ median: 58.5, min: 30, count: 4 });
+    expect(names(fps([40, 30, 58, 45]))).toEqual(["FPS графика (медиана по замерам)"]);
+    expect(names(run(() => ({ bookStatus: "live", fps: null })))).toEqual(["FPS графика (медиана по замерам)"]);
+    // two samples of forty without a live book are the 5% a reload or a network drop may cost, four are not
+    const book = (dead: number) => run((i) => ({ fps: 60, bookStatus: i < dead ? "syncing" : "live" }));
+    expect(names(book(2))).toEqual([]);
+    expect(names(book(4))).toEqual(["Стакан работает"]);
+    // a run of M1 has neither field and is judged as before
+    expect(summarizeSoak(run(() => ({}))).checks).toHaveLength(6);
+  });
+
+  test("the workers' share of the tab's memory is in the report", () => {
+    const s = summarizeSoak([sample(0, { workerHeapMb: 12.5 }), sample(HOUR, { workerHeapMb: 20 })]);
+    expect(formatSoakReport(s)).toContain("Web Worker (стакан), максимум: 20 MB");
+    expect(formatSoakReport(summarizeSoak([sample(0)]))).not.toContain("Web Worker");
   });
 });
