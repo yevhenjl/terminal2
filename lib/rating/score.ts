@@ -10,6 +10,8 @@ const CFG = DEFAULTS.rating;
 
 export type ComponentKey = keyof RatingRow["components"];
 export type RatingWeights = RatingRow["components"];
+/** What the trader can change in the settings besides the weights: filters, the NATR₅ trapezoid, penalties. */
+export type RatingThresholds = Settings["srThresholds"];
 export type DirectionSource = RatingRow["dSource"];
 export const COMPONENT_KEYS: readonly ComponentKey[] = ["eff", "cost", "act", "setup", "liq", "vol", "flow", "ind"];
 
@@ -58,7 +60,7 @@ export interface RatingInputs {
 }
 
 /** Step 3: each component in [0; 1], or absent when its data is missing. */
-export function components(x: RatingInputs): Partial<Record<ComponentKey, number>> {
+export function components(x: RatingInputs, natr5: RatingThresholds["natr5"]): Partial<Record<ComponentKey, number>> {
   const s = CFG.scales;
   const d = x.side === "long" ? 1 : -1;
   const out: Partial<Record<ComponentKey, number>> = {};
@@ -68,8 +70,7 @@ export function components(x: RatingInputs): Partial<Record<ComponentKey, number
   out.setup = setupScore(x.signal);
   if (x.quoteVol24h > 0) out.liq = clamp01(Math.log10(x.quoteVol24h / s.liq.floorUsdt) / Math.log10(s.liq.ceilMult));
   if (x.natr5 !== null) {
-    const t = CFG.natr5;
-    out.vol = trapezoid(x.natr5, t.zeroBelowPct, t.fullFromPct, t.fullToPct, t.zeroAbovePct);
+    out.vol = trapezoid(x.natr5, natr5.zeroBelowPct, natr5.fullFromPct, natr5.fullToPct, natr5.zeroAbovePct);
   }
   if (x.oiChg1hPct !== null && x.cvd1h !== null) {
     const cvdAgrees = Math.sign(x.cvd1h) === d ? 1 : 0;
@@ -100,22 +101,22 @@ export function renormalise(weights: RatingWeights, known: readonly ComponentKey
 
 export type PenaltyCode = "overheat" | "crowdedFunding" | "fundingSoon" | "chop";
 
-/** Step 4: the penalties that apply, with their points (positive numbers, subtracted). */
-export function penalties(x: RatingInputs): { code: PenaltyCode; points: number }[] {
+/** Step 4: the penalties that apply, with their points (positive numbers, subtracted); one set to 0 points is off. */
+export function penalties(x: RatingInputs, t: RatingThresholds): { code: PenaltyCode; points: number }[] {
   const out: { code: PenaltyCode; points: number }[] = [];
   const d = x.side === "long" ? 1 : -1;
   // stretch is an argument for a reversal trade, not against it
-  if (x.stretchAtr !== null && x.stretchAtr > CFG.overheatAtr && x.dSource !== "reversalSetup") {
-    out.push({ code: "overheat", points: CFG.penalties.overheat });
+  if (x.stretchAtr !== null && x.stretchAtr > t.overheatAtr && x.dSource !== "reversalSetup") {
+    out.push({ code: "overheat", points: t.penalties.overheat });
   }
-  if (x.funding8hPct !== null && Math.abs(x.funding8hPct) >= CFG.crowdedFunding8hPct && Math.sign(x.funding8hPct) === d) {
-    out.push({ code: "crowdedFunding", points: CFG.penalties.crowdedFunding });
+  if (x.funding8hPct !== null && Math.abs(x.funding8hPct) >= t.crowdedFunding8hPct && Math.sign(x.funding8hPct) === d) {
+    out.push({ code: "crowdedFunding", points: t.penalties.crowdedFunding });
   }
-  if (x.fundingInMin !== null && x.fundingInMin >= 0 && x.fundingInMin < CFG.fundingSoonMin) {
-    out.push({ code: "fundingSoon", points: CFG.penalties.fundingSoon });
+  if (x.fundingInMin !== null && x.fundingInMin >= 0 && x.fundingInMin < t.fundingSoonMin) {
+    out.push({ code: "fundingSoon", points: t.penalties.fundingSoon });
   }
-  if (x.chop !== null && x.chop > CFG.chopThreshold) out.push({ code: "chop", points: CFG.penalties.chop });
-  return out;
+  if (x.chop !== null && x.chop > t.chopThreshold) out.push({ code: "chop", points: t.penalties.chop });
+  return out.filter((p) => p.points > 0);
 }
 
 export interface Score {
@@ -128,8 +129,8 @@ export interface Score {
 }
 
 /** SR of one symbol at one recalculation (before the EMA smoothing of step 5). */
-export function score(x: RatingInputs, weights: RatingWeights): Score {
-  const comps = components(x);
+export function score(x: RatingInputs, weights: RatingWeights, thresholds: RatingThresholds): Score {
+  const comps = components(x, thresholds.natr5);
   const w = renormalise(weights, COMPONENT_KEYS.filter((k) => comps[k] !== undefined));
   const points: Partial<Record<ComponentKey, number>> = {};
   let sum = 0;
@@ -140,7 +141,7 @@ export function score(x: RatingInputs, weights: RatingWeights): Score {
     points[k] = c * wk;
     sum += c * wk;
   }
-  const pens = penalties(x);
+  const pens = penalties(x, thresholds);
   for (const p of pens) sum -= p.points;
   return { components: comps, points, penalties: pens, sr: Math.max(0, sum) };
 }

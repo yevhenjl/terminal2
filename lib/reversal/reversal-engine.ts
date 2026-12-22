@@ -17,6 +17,7 @@ export interface ReversalEngineOptions extends Pick<OneMinuteFeedOptions, "ws" |
   funding8hPct: (symbol: string) => number | null;
   /** «Риск на сделку» from the settings. */
   riskUsdt: () => number;
+  takerFeeBps: () => number;
   /** Exchange time, ms. */
   now: () => number;
   /** Appends to the `reversals` table. */
@@ -156,7 +157,7 @@ export class ReversalEngine {
       funding8hPct: this.opts.funding8hPct(symbol),
       oiChangeSince: (t) => this.opts.oiChangePct(symbol, Math.max(1, Math.round((ts - t) / 60_000))),
       spreadBps: this.opts.spreadBps(symbol, ts),
-      riskUsdt: this.opts.riskUsdt(),
+      riskUsdt: this.opts.riskUsdt(), takerFeeBps: this.opts.takerFeeBps(),
     };
   }
 

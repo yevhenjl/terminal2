@@ -34,7 +34,7 @@ function setup(over: Partial<ReversalEngineOptions> = {}) {
       const { closed, forming } = candlesAt(Date.now(), 1, limit);
       return forming ? [...closed.slice(1), forming] : closed;
     },
-    oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, now: () => Date.now(), log,
+    oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, now: () => Date.now(), log,
     journal: (entries) => journal.record(entries), loadLatest: (since) => journal.latest(since), ...over,
   });
   engine.start();

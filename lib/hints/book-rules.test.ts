@@ -95,7 +95,7 @@ class Replay {
   private evaluate(now: number): void {
     const reading = this.feed.read(AT.symbol, now);
     this.raised.push(...this.engine.step(AT, {
-      nowMs: now, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now, 0.1),
+      nowMs: now, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now, 0.1), chopThreshold: 61.8,
       pulledWalls: withoutTrades(reading?.vanished ?? [], (...args) => this.tape.filledBetween(...args)),
     }, now).raised);
   }

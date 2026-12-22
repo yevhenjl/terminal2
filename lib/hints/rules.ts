@@ -154,6 +154,8 @@ export interface ClientHintContext {
   imbalance: { value: number; heldMs: number } | null;
   /** Spread of the last second and its median over the hour. */
   spread: SpreadReading | null;
+  /** The rating's CHOP threshold from the settings (`srThresholds`): H17 speaks of the same «пила» as its penalty. */
+  chopThreshold: number;
 }
 
 /** A rule about the chart's candles, the lines drawn over them, or funding. */
@@ -295,8 +297,8 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     // `side`: where the divergence points, against the new extreme
     return kind ? { side: kind === "high" ? "short" : "long", candle: candles.at(-1)!.t } : null;
   }),
-  chartRule("H17", ({ chart, active }) => {
-    const { erBars, chopPeriod, chopThreshold } = DEFAULTS.rating;
+  chartRule("H17", ({ chart, active, chopThreshold }) => {
+    const { erBars, chopPeriod } = DEFAULTS.rating;
     const candles = chart && closedTail(chart, Math.max(erBars, chopPeriod) + 1);
     if (!candles) return null;
     const er = efficiencyRatio(candles.map((c) => c.c), erBars);

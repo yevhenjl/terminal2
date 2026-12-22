@@ -23,6 +23,8 @@ export interface PlanInput {
   tickSize: string;
   /** Median spread, bps; null = unknown. */
   spreadBps: number | null;
+  /** Taker fee a side, bps (setting `takerFeeBps`). */
+  takerFeeBps: number;
   /** Take candidates beside the Fib levels; null = unknown. */
   anchoredVwap: number | null;
   sessionVwap: number | null;
@@ -32,10 +34,10 @@ export interface PlanInput {
 }
 
 /** Costs of the round trip as a share of the price: two taker fees, the spread and the slippage. */
-export function costShare(spreadBps: number | null): number {
+export function costShare(spreadBps: number | null, takerFeeBps: number): number {
   const { spreadMult, plusBps, defaultBps } = DEFAULTS.backtest.slippageBps;
   const slippage = spreadBps === null ? defaultBps : spreadMult * spreadBps + plusBps;
-  return (2 * DEFAULTS.fee.takerBps + (spreadBps ?? 0) + slippage) / 10_000;
+  return (2 * takerFeeBps + (spreadBps ?? 0) + slippage) / 10_000;
 }
 
 /** R:R after costs of each take, and the size that loses `riskUsdt` at the stop, costs included. */
@@ -54,8 +56,8 @@ export function planNumbers({ side, entry, sl, tp, cost, riskUsdt }: {
 export const paysOff = ({ rrNet: [tp1, tp2] }: Pick<ReversalPlan, "rrNet">): boolean => tp1 >= CFG.minRrNet.tp1 && tp2 >= CFG.minRrNet.tp2;
 
 /** Where the stop goes after TP1: the entry moved by the costs, so that the rest of the position loses nothing. */
-export const breakEven = ({ side, entry }: Pick<ReversalPlan, "side" | "entry">, spreadBps: number | null): number =>
-  entry * (1 + (side === "long" ? 1 : -1) * costShare(spreadBps));
+export const breakEven = ({ side, entry }: Pick<ReversalPlan, "side" | "entry">, spreadBps: number | null, takerFeeBps: number): number =>
+  entry * (1 + (side === "long" ? 1 : -1) * costShare(spreadBps, takerFeeBps));
 
 /** Null when the price has come back past A: nothing of the leg is left to take. */
 export function tradePlan(x: PlanInput): ReversalPlan | null {
@@ -72,7 +74,7 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
   const tp = takes(x, entry, at);
   if (!tp) return null;
   return {
-    side: x.side, entry, sl, tp, ...planNumbers({ side: x.side, entry, sl, tp, cost: costShare(x.spreadBps), riskUsdt: x.riskUsdt }),
+    side: x.side, entry, sl, tp, ...planNumbers({ side: x.side, entry, sl, tp, cost: costShare(x.spreadBps, x.takerFeeBps), riskUsdt: x.riskUsdt }),
     timeStopBars: CFG.timeStopBars, wideStop: Math.abs(sl - entry) > CFG.maxStopAtr * x.atr, anchorA: x.a, anchorB: x.b,
   };
 }

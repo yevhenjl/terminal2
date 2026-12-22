@@ -4,12 +4,16 @@ import { breakEven, costShare, paysOff, tradePlan, type PlanInput } from "./plan
 /** Leg 99.90 → 106.00, ATR₅ 0.60, tick 0.01, spread 2 bps, risk 10 USDT. */
 const input = (over: Partial<PlanInput> = {}): PlanInput => ({
   side: "short", entry: 105, a: { t: 0, price: 99.9 }, b: { t: 600_000, price: 106 }, atr: 0.6, tickSize: "0.01", spreadBps: 2,
-  anchoredVwap: null, sessionVwap: null, poc: null, zones: [], riskUsdt: 10, ...over,
+  anchoredVwap: null, sessionVwap: null, poc: null, zones: [], riskUsdt: 10, takerFeeBps: 5, ...over,
 });
 
 test("costs: two taker fees of 5 bps, the spread, and slippage of half the spread + 1 bp", () => {
-  expect(costShare(2)).toBeCloseTo(0.0014, 12); // 10 + 2 + 2
-  expect(costShare(null)).toBeCloseTo(0.0013, 12); // 10 + the default slippage of 3
+  expect(costShare(2, 5)).toBeCloseTo(0.0014, 12); // 10 + 2 + 2
+  expect(costShare(null, 5)).toBeCloseTo(0.0013, 12); // 10 + the default slippage of 3
+  expect(costShare(2, 2)).toBeCloseTo(0.0008, 12); // the trader's own fee: 4 + 2 + 2
+  const [own, usual] = [tradePlan(input({ takerFeeBps: 2 }))!, tradePlan(input())!];
+  expect(own.rrNet[0]).toBeGreaterThan(usual.rrNet[0]);
+  expect(own.sizeQty).toBeGreaterThan(usual.sizeQty);
 });
 
 test("a short by hand: SL, takes and size to the tick, R:R with the costs in it", () => {
@@ -34,7 +38,7 @@ test("a long is the mirror", () => {
   expect(plan.sl).toBeCloseTo(93.85, 9);
   expect(plan.tp.map((p) => Number(p.toFixed(6)))).toEqual([96.33, 97.05, 97.77]);
   expect(plan.rrNet[0]).toBeCloseTo((1.33 - 0.133) / (1.15 + 0.133), 9);
-  expect(breakEven(plan, 2)).toBeCloseTo(95 * 1.0014, 9);
+  expect(breakEven(plan, 2, 5)).toBeCloseTo(95 * 1.0014, 9);
 });
 
 test("the buffer is the largest of ATR, 3 ticks and the spread; the stop stands beyond the furthest wick", () => {

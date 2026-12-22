@@ -30,14 +30,17 @@ test("symbol, timeframe, favorites and a gear setting survive a server restart",
     await risk.fill("42");
     await risk.press("Enter");
     await page.getByLabel("Фибоначчи: ориентация").selectOption("retracement");
+    const spread = page.getByLabel("Спред не выше, bps");
+    await spread.fill("6");
+    await spread.press("Enter");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("settings-panel")).toHaveCount(0);
 
     // The page has seen no failure; make sure the server really holds the values before pulling it down
     await expect.poll(async () => {
       const s = await (await fetch(`${origin}/api/settings`)).json();
-      return [s.lastSymbol, s.defaultTf, s.riskUsdt, s.fibOrientation, s.favorites];
-    }).toEqual(["ETHUSDT", "15m", 42, "retracement", ["ETHUSDT", "BTCUSDT"]]);
+      return [s.lastSymbol, s.defaultTf, s.riskUsdt, s.fibOrientation, s.srThresholds.maxSpreadBps, s.favorites];
+    }).toEqual(["ETHUSDT", "15m", 42, "retracement", 6, ["ETHUSDT", "BTCUSDT"]]);
 
     await stopDevServer(server);
     server = await startDevServer(setup);
@@ -55,6 +58,7 @@ test("symbol, timeframe, favorites and a gear setting survive a server restart",
     await page.getByRole("button", { name: "Настройки" }).click();
     await expect(page.getByLabel("Риск на сделку, USDT")).toHaveValue("42");
     await expect(page.getByLabel("Фибоначчи: ориентация")).toHaveValue("retracement");
+    await expect(page.getByLabel("Спред не выше, bps")).toHaveValue("6");
   } finally {
     await stopDevServer(server);
     setup.cleanup();

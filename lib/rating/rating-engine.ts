@@ -12,7 +12,7 @@ import type { Candle, Settings, Side } from "@/lib/types";
 import type { WsManager } from "@/lib/ws/ws-manager";
 import type { RatingEvent, RatingFeaturesWire, ScalpRatingRow } from "./events";
 import { RatingRanker } from "./ranking";
-import { direction, score, setupScore, type ComponentKey, type RatingSignal, type RatingWeights, type Score } from "./score";
+import { direction, score, setupScore, type ComponentKey, type RatingSignal, type RatingThresholds, type RatingWeights, type Score } from "./score";
 import { SpreadMedian } from "./spread-median";
 
 const CFG = DEFAULTS.rating;
@@ -28,6 +28,15 @@ export interface BackgroundJob {
   run: () => Promise<void>;
 }
 
+/** The trader's settings the rating is calculated with (PRD §10.6: weights and thresholds change without a restart). */
+export interface RatingSettings {
+  weights: RatingWeights;
+  thresholds: RatingThresholds;
+  /** fee_taker of the cost ratio, in bps a side. */
+  takerFeeBps: number;
+  directionMode: Settings["directionMode"];
+}
+
 export interface RatingEngineOptions {
   /** The screener's Binance manager: `!bookTicker` goes on `public`, `!markPrice@arr@1s` on `market`. */
   ws: Pick<WsManager, "subscribe">;
@@ -40,8 +49,7 @@ export interface RatingEngineOptions {
   /** OI change in percent over `minutes` (Bybit, OI fallback for Candidates); null = unknown. */
   oiChangePct: (symbol: string, minutes: number) => number | null;
   /** Read at every recalculation, so a change in the settings applies at the next one. */
-  weights: () => RatingWeights;
-  directionMode: () => Settings["directionMode"];
+  settings: () => RatingSettings;
   /** The side of a Reversal Setup in «Триггер» (PRD §10.7), once that module exists. */
   reversalSide?: (symbol: string) => Side | null;
   /** False with FIXTURES=1: the recording has no `fundingInfo` and no 1h candles, so neither is asked for. */
@@ -145,7 +153,7 @@ export class RatingEngine {
     if (!candles) return null;
     try {
       const s = signal ?? pickSignals(ctx.impulses, ctx.breakouts).get(symbol) ?? null;
-      const row = this.evaluate(symbol, candles, ctx, this.benchIndex(ctx), s, this.opts.weights(), this.opts.directionMode());
+      const row = this.evaluate(symbol, candles, ctx, this.benchIndex(ctx), s, this.opts.settings());
       return row ? row.row.srRaw : null;
     } catch (error) {
       this.log.warn("rating: instant SR failed", { symbol, error: String(error) });
@@ -226,8 +234,7 @@ export class RatingEngine {
   }
 
   private recalc(ctx: RatingContext): RatingEvent {
-    const weights = this.opts.weights();
-    const mode = this.opts.directionMode();
+    const settings = this.opts.settings();
     const bench = ctx.candles5m(CFG.benchmark);
     const benchByT = this.benchIndex(ctx);
     const signals = pickSignals(ctx.impulses, ctx.breakouts);
@@ -243,7 +250,7 @@ export class RatingEngine {
       ready++;
       const b = this.betaOf(symbol, candles, bench, benchByT);
       if (b !== null) betas[symbol] = b;
-      const row = this.evaluate(symbol, candles, ctx, benchByT, signals.get(symbol) ?? null, weights, mode);
+      const row = this.evaluate(symbol, candles, ctx, benchByT, signals.get(symbol) ?? null, settings);
       if (row) scored.push(row);
     }
     const byRaw = new Map(scored.map((s) => [s.row.symbol, s.row]));
@@ -265,22 +272,22 @@ export class RatingEngine {
   /** One symbol: the exclusion filters (step 1), then d, the components and the penalties; null when excluded. */
   private evaluate(
     symbol: string, candles: readonly Candle[], ctx: RatingContext, benchByT: Map<number, number> | null,
-    signal: RatingSignal | null, weights: RatingWeights, mode: Settings["directionMode"],
+    signal: RatingSignal | null, { weights, thresholds, takerFeeBps, directionMode }: RatingSettings,
   ): { row: Omit<ScalpRatingRow, "rank" | "sr">; eff: number } | null {
     const ts = ctx.ts;
     const quoteVol24h = ctx.turnover(symbol);
-    if (quoteVol24h < CFG.minQuoteVol24h) return null;
+    if (quoteVol24h < thresholds.minQuoteVol24h) return null;
     const tick = ctx.lastTickAt(symbol);
     if (tick === null || ts - tick > CFG.staleTickSec * 1000) return null;
     const spread = this.spreads.median(symbol, ts);
-    if (spread !== null && spread > CFG.maxSpreadBps) return null;
+    if (spread !== null && spread > thresholds.maxSpreadBps) return null;
     const natr5 = natr(candles, CFG.atrPeriod);
-    const t = CFG.natr5;
+    const t = thresholds.natr5;
     if (natr5 === null || natr5 < t.zeroBelowPct || natr5 > t.zeroAbovePct) return null;
 
     const closes = candles.map((k) => k.c);
     const hourReturnPct = returnPct(closes, CFG.hourBars);
-    const d = direction(signal, this.opts.reversalSide?.(symbol) ?? null, hourReturnPct, mode);
+    const d = direction(signal, this.opts.reversalSide?.(symbol) ?? null, hourReturnPct, directionMode);
     if (!d) return null;
 
     const hour = candles.slice(-CFG.hourBars);
@@ -297,7 +304,7 @@ export class RatingEngine {
     const funding8h = this.funding8hPct(symbol);
     const oiChg1h = finite(this.opts.oiChangePct(symbol, 60));
     const cvd1h = hour.length === CFG.hourBars ? cvdSum(hour) : null;
-    const cr = spread === null ? null : costRatio(spread, DEFAULTS.fee.takerBps / 100, natr5);
+    const cr = spread === null ? null : costRatio(spread, takerFeeBps / 100, natr5);
     const er12 = efficiencyRatio(closes, CFG.erBars);
     const chop = choppiness(candles, CFG.chopPeriod);
 
@@ -305,7 +312,7 @@ export class RatingEngine {
       side: d.side, dSource: d.source, signal: d.source === "signal" ? signal : null,
       er12, costRatio: cr, rvol, quoteVol24h, natr5, oiChg1hPct: oiChg1h, cvd1h, rs1hPct: rs, stretchAtr,
       funding8hPct: funding8h, fundingInMin: funding ? (funding.next - ts) / MIN_MS : null, chop,
-    }, weights);
+    }, weights, thresholds);
 
     const features: RatingFeaturesWire = {
       er12: round(er12, 3), costRatio: round(cr, 3), natr5: round(natr5, 3), rvolTod1h: round(rvol, 2),

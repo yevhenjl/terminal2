@@ -72,6 +72,20 @@ test("an invalid value is rejected and nothing from the same update is written",
   expect(store.get().riskUsdt).toBe(10);
 });
 
+test("rating thresholds: a NATR range out of order, a turnover under the Universe's floor and wild points are rejected", () => {
+  const store = memoryStore();
+  const base = store.get().srThresholds;
+  expect(base).toMatchObject({ minQuoteVol24h: 20_000_000, maxSpreadBps: 10, chopThreshold: 61.8, penalties: { overheat: 15 } });
+  expect(store.get().takerFeeBps).toBe(5);
+  for (const srThresholds of [
+    { ...base, natr5: { ...base.natr5, fullFromPct: 1.5 } },
+    { ...base, minQuoteVol24h: 1_000_000 },
+    { ...base, penalties: { ...base.penalties, chop: -10 } },
+  ]) expect(() => store.update({ srThresholds })).toThrow(SettingsValidationError);
+  const next = { ...base, natr5: { zeroBelowPct: 0.2, fullFromPct: 0.5, fullToPct: 0.5, zeroAbovePct: 2 } };
+  expect(store.update({ srThresholds: next, takerFeeBps: 4.5 })).toMatchObject({ srThresholds: next, takerFeeBps: 4.5 });
+});
+
 test("an unknown key is rejected", () => {
   expect(() => memoryStore().update({ nope: 1 } as never)).toThrow(SettingsValidationError);
 });

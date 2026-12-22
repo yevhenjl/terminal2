@@ -2,7 +2,8 @@ import { describe, expect, test, vi } from "vitest";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Candle, Side } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
-import { pickSignals, RatingEngine, type BackgroundJob, type RatingContext } from "./rating-engine";
+import { defaultSrThresholds } from "@/lib/settings/schema";
+import { pickSignals, RatingEngine, type BackgroundJob, type RatingContext, type RatingSettings } from "./rating-engine";
 
 const T0 = Date.UTC(2026, 11, 18, 12); // 12:00 UTC
 const M5 = 300_000;
@@ -16,7 +17,12 @@ function candles(slopePct: number, qv = 1_000_000): Candle[] {
   });
 }
 
-function setup(over: { weights?: typeof DEFAULTS.rating.weights; reversalSide?: (symbol: string) => Side | null } = {}) {
+const SETTINGS: RatingSettings = {
+  weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), takerFeeBps: DEFAULTS.fee.takerBps, directionMode: "auto",
+};
+
+/** `over` is read at every recalculation, so a test can change it on the way. */
+function setup(over: Partial<RatingSettings> = {}, reversalSide?: (symbol: string) => Side | null) {
   const listeners = new Map<string, (m: unknown) => void>();
   const jobs: BackgroundJob[] = [];
   const engine = new RatingEngine({
@@ -25,9 +31,8 @@ function setup(over: { weights?: typeof DEFAULTS.rating.weights; reversalSide?: 
     schedule: (job) => { jobs.push(job); return true; },
     loadFundingInfo: async () => new Map([["ETHUSDT", 4]]),
     oiChangePct: () => 2,
-    weights: () => over.weights ?? DEFAULTS.rating.weights,
-    directionMode: () => "auto",
-    ...(over.reversalSide && { reversalSide: over.reversalSide }),
+    settings: () => ({ ...SETTINGS, ...over }),
+    ...(reversalSide && { reversalSide }),
     log: quietLog,
   });
   engine.start();
@@ -64,7 +69,7 @@ describe("RatingEngine", () => {
     const stretched = series.ETHUSDT.map((c, i, all) => (i < all.length - 1 ? c : { ...c, c: c.c * 1.03, h: c.c * 1.03 }));
     const over = { candles5m: (s: string) => (s === "ETHUSDT" ? stretched : (series[s] ?? null)) };
     const eth = (reversalSide?: (symbol: string) => Side | null, more: Partial<RatingContext> = {}) =>
-      setup({ reversalSide }).engine.tick(ctx({ ...over, ...more }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+      setup({}, reversalSide).engine.tick(ctx({ ...over, ...more }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
     const plain = eth();
     expect(plain).toMatchObject({ side: "long", dSource: "hourReturn" });
     expect(plain.penalties.map((p) => p.code)).toContain("overheat");
@@ -170,7 +175,7 @@ describe("RatingEngine", () => {
   });
 
   test("a weight changed between recalculations applies at the next one, no restart", () => {
-    const over: { weights?: typeof DEFAULTS.rating.weights } = {};
+    const over: Partial<RatingSettings> = {};
     const { engine } = setup(over);
     const before = engine.tick(ctx())!.rows.find((r) => r.symbol === "BTCUSDT")!;
     over.weights = { eff: 0, cost: 0, act: 0, setup: 0, liq: 1, vol: 0, flow: 0, ind: 0 };
@@ -179,6 +184,31 @@ describe("RatingEngine", () => {
     const penalty = after.penalties.reduce((s, p) => s + p.points, 0);
     expect(after.srRaw).toBeCloseTo(Math.max(0, 82.3 - penalty), 1);
     expect(after.srRaw).not.toBeCloseTo(before.srRaw, 1);
+  });
+
+  test("thresholds and the taker fee changed between recalculations apply at the next one, no restart", () => {
+    const over: Partial<RatingSettings> = {};
+    const { engine, book } = setup(over);
+    book("ETHUSDT", 99.99, 100.01); // 2 bps
+    const at = (n: number) => engine.tick(ctx({ ts: T0 + n * 5000 }))!.rows;
+    const eth = (rows: ReturnType<typeof at>) => rows.find((r) => r.symbol === "ETHUSDT");
+    const before = eth(at(0))!;
+    expect(before.penalties).toContainEqual({ code: "chop", points: 10 });
+    const natr = before.features.natr5!;
+    expect(before.features.costRatio).toBeCloseTo((0.02 + 0.1) / natr, 2);
+
+    over.takerFeeBps = 2;
+    over.thresholds = { ...defaultSrThresholds(), penalties: { ...defaultSrThresholds().penalties, chop: 4 } };
+    const after = eth(at(1))!;
+    expect(after.features.costRatio).toBeCloseTo((0.02 + 0.04) / natr, 2);
+    expect(after.penalties).toContainEqual({ code: "chop", points: 4 });
+
+    over.thresholds = { ...defaultSrThresholds(), maxSpreadBps: 1 };
+    expect(eth(at(2))).toBeUndefined();
+    over.thresholds = { ...defaultSrThresholds(), minQuoteVol24h: 600_000_000 }; // the test's coins turn over 500 M
+    expect(at(3)).toEqual([]);
+    over.thresholds = { ...defaultSrThresholds(), natr5: { zeroBelowPct: natr + 1, fullFromPct: natr + 2, fullToPct: natr + 3, zeroAbovePct: natr + 4 } };
+    expect(eth(at(4))).toBeUndefined();
   });
 
   test("scores carry the smoothed SR of every rated symbol; betas every warm Universe symbol, filtered ones too", () => {
@@ -260,7 +290,7 @@ describe("RatingEngine: review fixes", () => {
     const engine = new RatingEngine({
       ws: { subscribe: (route, streams, l) => { listeners.set(`${route}:${streams[0]}`, l); return () => {}; } },
       loadHourly: vi.fn(async () => []), schedule: (job) => { jobs.push(job); return true; }, loadFundingInfo,
-      oiChangePct: () => 2, weights: () => DEFAULTS.rating.weights, directionMode: () => "auto", remoteLoads: false, log: quietLog,
+      oiChangePct: () => 2, settings: () => SETTINGS, remoteLoads: false, log: quietLog,
     });
     const event = engine.tick(ctx())!;
     expect(event.gaps).toEqual(["spread", "funding"]);

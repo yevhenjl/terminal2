@@ -24,7 +24,7 @@ import { SpreadWatch } from "./spread-watch";
 export interface UseHintsOptions {
   symbol: string;
   tf: TF;
-  settings: Pick<Settings, "hints" | "notify">;
+  settings: Pick<Settings, "hints" | "notify" | "srThresholds">;
   player: Pick<SoundPlayer, "play">;
   /** Exchange clock minus ours, ms. */
   clockOffsetMs: number;
@@ -124,6 +124,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
         imbalance: reading?.imbalance ?? null,
         spread: spread.read(shown, now, tickSizes.current.get(shown) ?? null),
+        chopThreshold: latest.current.settings.srThresholds.chopThreshold,
       };
     };
     const runner = new ClientHintRunner({

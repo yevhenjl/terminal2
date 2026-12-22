@@ -91,7 +91,13 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
-  srWeights: RatingRow['components']; notify: { browser: boolean; telegram: boolean;
+  srWeights: RatingRow['components'];
+  srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов
+    natr5: { zeroBelowPct: number; fullFromPct: number; fullToPct: number; zeroAbovePct: number };
+    overheatAtr: number; crowdedFunding8hPct: number; fundingSoonMin: number; chopThreshold: number;
+    penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
+  takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR; 10.7: издержки плана
+  notify: { browser: boolean; telegram: boolean;
   minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };

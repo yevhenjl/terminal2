@@ -52,6 +52,10 @@ export class CandleFeed {
   private olderExhausted = false;
   private olderFailures = 0;
   private olderRetryAt = 0;
+  /** Candle of the first live event since the subscription or the last reconnect; null before one came. */
+  private firstLiveT: number | null = null;
+  /** That event was compared with the last REST answer (`join`). */
+  private joined = false;
   private stopped = false;
   private status: FeedStatus | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -69,7 +73,12 @@ export class CandleFeed {
     this.cleanups.push(
       stream.subscribe("market", [this.streamName], (message) => this.handleMessage(message)),
       stream.onStatus((route) => route === "market" && this.emitStatus()),
-      stream.onReconnected((route) => route === "market" && this.startRepair()),
+      stream.onReconnected((route) => {
+        if (route !== "market") return;
+        this.firstLiveT = null;
+        this.joined = false;
+        this.startRepair();
+      }),
     );
     this.emitStatus();
     void this.loadSnapshot();
@@ -162,7 +171,19 @@ export class CandleFeed {
     this.opts.onSnapshot(merged);
     // The socket dropped and came back while the first history request was in flight
     if (this.repairAfterSnapshot) this.startRepair();
+    else this.join(history.at(-1));
     this.emitStatus();
+  }
+
+  /**
+   * The first live event meets the last candle of the newest REST answer. That answer may be older than the subscription
+   * (its request leaves before the socket is open, on the first chart even before the page's scripts run): when a candle
+   * closed in between, its last trades are in neither, so the last candles are loaded again.
+   */
+  private join(last: Candle | undefined): void {
+    if (this.joined || this.firstLiveT === null) return;
+    this.joined = true;
+    if (last && this.firstLiveT > last.t) this.startRepair();
   }
 
   /** The socket came back: reload the last candles to close the hole the outage left. */
@@ -188,6 +209,8 @@ export class CandleFeed {
       if (this.repairAgain) {
         this.repairAgain = false;
         this.startRepair();
+      } else {
+        this.join(recent.at(-1));
       }
       this.emitStatus();
     });
@@ -204,6 +227,9 @@ export class CandleFeed {
     const { update } = parsed;
     if (update.symbol !== this.opts.symbol || update.tf !== this.opts.tf) return;
     this.opts.onData?.(Date.now());
+    this.firstLiveT ??= update.candle.t;
+    // during a repair its answer is what the event has to meet
+    if (this.series !== null && !this.repairing) this.join(this.series.at(-1));
     if (this.series === null || this.repairing) this.buffer.set(update.candle.t, update.candle);
     if (this.series === null) return;
     // The chart can only update its newest bar; an older candle can only be a stale replay

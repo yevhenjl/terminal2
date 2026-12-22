@@ -118,6 +118,40 @@ test("SR weights: a changed weight saves the whole `srWeights`; all zero is not 
   expect(second.onChange).toHaveBeenLastCalledWith({ srWeights: base });
 });
 
+test("SR thresholds: a change saves the whole `srThresholds`; what is out of order or range is not taken; the defaults come back", () => {
+  const base = defaultSettings().srThresholds;
+  const type = (label: string, value: string) => {
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+    return input;
+  };
+  const { onChange } = setup();
+  expect((screen.getByRole("button", { name: "Пороги рейтинга по умолчанию" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Комиссия тейкера, %") as HTMLInputElement).value).toBe("0.05");
+
+  // under the Universe's floor nothing would change; the best NATR₅ cannot start above the exclusion
+  expect(type("Оборот 24ч от, млн USDT (≥ 20)", "5").value).toBe("20");
+  expect(type("Лучший NATR₅ от, %", "4").value).toBe("0.35");
+  type("Пила: баллы", "101");
+  expect(onChange).not.toHaveBeenCalled();
+
+  type("Оборот 24ч от, млн USDT (≥ 20)", "50");
+  expect(onChange).toHaveBeenLastCalledWith({ srThresholds: { ...base, minQuoteVol24h: 50_000_000 } });
+  type("NATR₅ не выше, %", "2.5");
+  expect(onChange).toHaveBeenLastCalledWith({ srThresholds: { ...base, natr5: { ...base.natr5, zeroAbovePct: 2.5 } } });
+  type("Пила: баллы", "0");
+  expect(onChange).toHaveBeenLastCalledWith({ srThresholds: { ...base, penalties: { ...base.penalties, chop: 0 } } });
+  type("Комиссия тейкера, %", "0.07");
+  expect(onChange).toHaveBeenLastCalledWith({ takerFeeBps: 7 });
+  cleanup();
+
+  const second = setup({ settings: { ...defaultSettings(), takerFeeBps: 3.6, srThresholds: { ...base, natr5: { ...base.natr5, zeroAbovePct: 2 } } } });
+  expect((screen.getByLabelText("Комиссия тейкера, %") as HTMLInputElement).value).toBe("0.036");
+  fireEvent.click(screen.getByRole("button", { name: "Пороги рейтинга по умолчанию" }));
+  expect(second.onChange).toHaveBeenLastCalledWith({ srThresholds: base, takerFeeBps: 5 });
+});
+
 test("hints: a rule starts from its defaults; a change saves the whole `hints` map", () => {
   const h01 = { enabled: false, sound: true, minSeverity: "info" as const };
   const { onChange } = setup({ settings: { ...defaultSettings(), hints: { H01: h01 } } });

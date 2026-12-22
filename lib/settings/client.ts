@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getJson, SETTINGS_URL } from "@/lib/early/early-requests";
 import type { Settings } from "@/lib/types";
 import { settingsSchema } from "./schema";
 
@@ -6,9 +7,7 @@ const settingsResponse = z.object(settingsSchema);
 
 /** The whole `Settings` object from the server. */
 export async function fetchSettings(signal?: AbortSignal): Promise<Settings> {
-  const res = await fetch("/api/settings", { signal });
-  if (!res.ok) throw new Error(`settings request failed: ${res.status}`);
-  return settingsResponse.parse(await res.json());
+  return settingsResponse.parse(await getJson(SETTINGS_URL, "settings request failed", signal));
 }
 
 /** Stores the given keys; rejects with the server's reason when it refuses them. */

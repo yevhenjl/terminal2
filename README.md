@@ -59,6 +59,7 @@ FIXTURES=1 FIXTURES_SPEED=20 bun run dev   # ×20; в браузере такж�
 | `bun run lint` | ESLint |
 | `bun run test` | Vitest (именно `bun run test`, не `bun test`) |
 | `bun run test:e2e` | Playwright на фикстурах, без сети; локально через установленный Google Chrome, `PW_BUNDLED_CHROMIUM=1` — через Chromium Playwright |
+| `bun run paint` | первая отрисовка графика (цель ≤ 1,5 с): 10 открытий с пустым кэшем на запущенной сборке `bun run build && bun run start`; `--runs`, `--url` |
 | `bun run soak` | 24-часовой прогон (ниже) |
 
 CI (`.github/workflows/ci.yml`) гоняет lint, typecheck, test, build и e2e на каждый PR.

@@ -62,7 +62,7 @@ test("acceptance: the states come at the right minutes with the plan, and a new 
     }),
     reversal: new ReversalEngine({
       ws: new WsManager<OnDemandRoute>({ baseUrl, protocol: ON_DEMAND_PROTOCOL, createSocket: onDemand.createSocket, log }),
-      loadKlines, oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, now: () => Date.now(),
+      loadKlines, oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, now: () => Date.now(),
       journal: (entries) => journal.record(entries), log,
     }),
   });

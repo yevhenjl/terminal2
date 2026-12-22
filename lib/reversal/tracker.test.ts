@@ -27,7 +27,7 @@ class Run {
     return {
       closed5m: m5.closed, forming5m: m5.forming, price: priceAt(ms, this.shape), impulse: null, oneMinute: candles1m ? "ok" : "none", candles1m,
       levels: null, liquidations: { long: 0, short: 0 }, cascadeUsdt: 100_000, funding8hPct: null, btcChg15mPct: 0, oiChangeSince: () => null,
-      spreadBps: 2, tickSize: "0.01", riskUsdt: 10, ...over,
+      spreadBps: 2, tickSize: "0.01", riskUsdt: 10, takerFeeBps: 5, ...over,
     };
   }
 

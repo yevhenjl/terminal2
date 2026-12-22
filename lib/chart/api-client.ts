@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getJson, klinesUrl } from "@/lib/early/early-requests";
 import type { OiSource } from "@/lib/exchange/binance/open-interest";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import type { OiLive, OiPage } from "./oi-feed";
@@ -16,11 +17,7 @@ const symbolsResponse = z.object({
 export async function fetchKlines(
   symbol: string, tf: TF | HtfTF, limit: number, signal?: AbortSignal, endTime?: number,
 ): Promise<Candle[]> {
-  const params = new URLSearchParams({ symbol, tf, limit: String(limit) });
-  if (endTime !== undefined) params.set("endTime", String(endTime));
-  const res = await fetch(`/api/klines?${params}`, { signal });
-  if (!res.ok) throw new Error(`klines request failed: ${res.status}`);
-  return klinesResponse.parse(await res.json()).candles;
+  return klinesResponse.parse(await getJson(klinesUrl(symbol, tf, limit, endTime), "klines request failed", signal)).candles;
 }
 
 /** tickSize of one symbol as a decimal string, or null when the symbol is not in the universe. */

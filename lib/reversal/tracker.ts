@@ -34,6 +34,8 @@ export interface ReversalInput {
   spreadBps: number | null;
   tickSize: string;
   riskUsdt: number;
+  /** Taker fee a side, bps (setting). */
+  takerFeeBps: number;
 }
 
 /** Why a Setup left without «Отмена»; goes to the journal. */
@@ -55,9 +57,10 @@ const memoSchema = z.object({
   prev: z.object({ from: z.object({ t: z.number(), price: z.number() }), to: z.object({ t: z.number(), price: z.number() }) }).nullable(),
   exhaustedSince: z.number().nullable(),
   oiLegPct: z.number().nullable(),
-  /** ATR₅ and the spread at the Trigger: the plan's «отмена» and break-even stand on them. */
+  /** ATR₅, the spread and the taker fee at the Trigger: the plan's «отмена» and break-even stand on them. */
   atr: z.number().nullable(),
   spreadBps: z.number().nullable(),
+  takerFeeBps: z.number().default(DEFAULTS.fee.takerBps), // rows from before the setting have none
   tp1At: z.number().nullable(),
   announced: z.boolean(),
 });
@@ -169,7 +172,7 @@ export class ReversalTracker {
       calibrated: false, side: move.up ? "short" : "long", a: move.a, b: move.b, level: null, oneMinute: input.oneMinute, noData: [], since: nowMs,
     };
     const setup: Setup = {
-      row, up: move.up, bAt: Math.min(nowMs, move.b.t + M5_MS), prev: move.prev, exhaustedSince: null, oiLegPct: null, atr: null, spreadBps: null,
+      row, up: move.up, bAt: Math.min(nowMs, move.b.t + M5_MS), prev: move.prev, exhaustedSince: null, oiLegPct: null, atr: null, spreadBps: null, takerFeeBps: input.takerFeeBps,
       tp1At: null, announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs,
     };
     this.setups.set(symbol, setup);
@@ -247,6 +250,7 @@ export class ReversalTracker {
       if (plan) {
         s.atr = atr;
         s.spreadBps = input.spreadBps;
+        s.takerFeeBps = input.takerFeeBps;
         s.row = { ...s.row, plan, reasons: [...planNotes(plan), ...s.row.reasons] };
         this.change(s, "trigger", nowMs, out);
         return;
@@ -315,7 +319,7 @@ export class ReversalTracker {
     const reached = (tp: number) => !beyond(s.up, best, tp);
     if (reached(plan.tp[2])) return this.end(s, "tp3", nowMs, out);
     // a TP1 nearer than the costs does not arm the stop at break-even until the price is past that too
-    const even = breakEven(plan, s.spreadBps);
+    const even = breakEven(plan, s.spreadBps, s.takerFeeBps);
     if (s.tp1At === null && reached(plan.tp[0]) && reached(even)) {
       s.tp1At = nowMs;
       out.push({ type: "tp1", row: s.row, memo: memoOf(s) });
@@ -360,8 +364,8 @@ export class ReversalTracker {
   }
 }
 
-const memoOf = ({ bAt, prev, exhaustedSince, oiLegPct, atr, spreadBps, tp1At, announced }: Setup): ReversalMemo =>
-  ({ bAt, prev, exhaustedSince, oiLegPct, atr, spreadBps, tp1At, announced });
+const memoOf = ({ bAt, prev, exhaustedSince, oiLegPct, atr, spreadBps, takerFeeBps, tp1At, announced }: Setup): ReversalMemo =>
+  ({ bAt, prev, exhaustedSince, oiLegPct, atr, spreadBps, takerFeeBps, tp1At, announced });
 
 const round = (x: number, digits: number) => Number(x.toFixed(digits));
 
@@ -384,7 +388,7 @@ function planOf(s: Setup, input: ReversalInput, entry: number, atr: number, nowM
   const vwap = (from: number) => (minutes.length > 0 && minutes[0].t <= from ? (vwapFrom(minutes, from, DEFAULTS.vwap.bands).at(-1)?.vwap ?? null) : null);
   const { a, b, side } = s.row;
   return tradePlan({
-    side, entry, a, b, atr, tickSize: input.tickSize, spreadBps: input.spreadBps, riskUsdt: input.riskUsdt, zones: input.levels?.zones ?? [],
+    side, entry, a, b, atr, tickSize: input.tickSize, spreadBps: input.spreadBps, takerFeeBps: input.takerFeeBps, riskUsdt: input.riskUsdt, zones: input.levels?.zones ?? [],
     anchoredVwap: vwap(a.t), sessionVwap: vwap(utcDayStart(nowMs)), poc: approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr),
   });
 }

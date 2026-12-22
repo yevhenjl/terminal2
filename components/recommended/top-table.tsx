@@ -22,8 +22,8 @@ export const COMPONENT_LABEL: Record<ComponentKey, string> = {
 export const PENALTY_LABEL: Record<PenaltyCode, string> = {
   overheat: "перегрет",
   crowdedFunding: "толпа уже там (funding)",
-  fundingSoon: "списание funding < 3 мин",
-  chop: "пила (CHOP > 61,8)",
+  fundingSoon: "скоро списание funding",
+  chop: "пила (CHOP)",
 };
 
 const STATE_LABEL = { preparing: "Готовится", breaking: "Пробой", confirmed: "Подтверждён" } as const;
@@ -178,7 +178,7 @@ function Breakdown({ row }: { row: ScalpRatingRow }) {
 }
 
 const GAP_LABEL: Record<RatingEvent["gaps"][number], string> = {
-  spread: "спред (фильтр 10 bps и стоимость входа не учитываются)",
+  spread: "спред (фильтр по спреду и стоимость входа не учитываются)",
   funding: "funding (штрафы за funding не применяются)",
 };
 
