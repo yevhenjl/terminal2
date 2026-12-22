@@ -28,7 +28,8 @@ test.each([
   ["/api/oi", { tf: "5m", source: "sum" }, () => import("./oi/route"), []],
   ["/api/oi/live", {}, () => import("./oi/live/route"), { symbol: SYMBOL, openInterest: "5", time: 1 }],
   ["/api/depth", { exchange: "binance" }, () => import("./depth/route"), { lastUpdateId: 1, E: 1, T: 1, bids: [["1", "1"]], asks: [["2", "1"]] }],
-])("%s asks Binance for it", async (path, params, route, answer) => {
+  ["/api/depth", { exchange: "bybit" }, () => import("./depth/route"), { retCode: 0, retMsg: "OK", result: { s: SYMBOL, b: [["1", "1"]], a: [["2", "1"]], ts: 1, u: 1, seq: 1, cts: 1 } }],
+])("%s %j asks the exchange for it", async (path, params, route, answer) => {
   fetchMock.mockResolvedValue(Response.json(answer));
   const res = await (await route()).GET(get(path, params as Record<string, string>));
   expect(res.status).toBe(200);

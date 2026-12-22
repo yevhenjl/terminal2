@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { SYMBOL_PATTERN } from "./symbol";
 
-test.each(["BTCUSDT", "1000PEPEUSDT", "4USDT", "龙虾USDT", "币安人生USDT"])("%s is a symbol", (symbol) => {
+test.each(["BTCUSDT", "1000PEPEUSDT", "4USDT", "龙虾USDT", "币安人生USDT", "ラーメンUSDT"])("%s is a symbol", (symbol) => {
   expect(SYMBOL_PATTERN.test(symbol)).toBe(true);
 });
 
