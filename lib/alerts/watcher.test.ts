@@ -252,6 +252,50 @@ test("a late price is not a fresh one: it does not give a new alert its side", (
   expect(fired).toHaveLength(1);
 });
 
+test("a restart keeps the moment of the creation; a level crossed meanwhile still fires", () => {
+  const first = setup();
+  first.watcher.create(tick({ seen: 101 }));
+  first.watcher.stop();
+  vi.setSystemTime(T0 + 3000);
+  const { fired, price } = setup();
+  price(99, "BTCUSDT", 4000);
+  expect(fired).toEqual([]);
+  price(99, "BTCUSDT", 1000);
+  expect(fired).toHaveLength(1);
+});
+
+test("a close from before the move of a close alert tells its side only", async () => {
+  const { watcher, fired } = setup(() => [candle(T0 - 5 * MIN, 99)]);
+  const { id } = watcher.create(tick({ trigger: "close", tf: "5m", price: 200 }));
+  await flush();
+  vi.setSystemTime(T0 + 5 * MIN + 2000);
+  watcher.change(id, { price: 100 });
+  kline(T0, 101); // closed 2 s before the move, came after it
+  expect(fired).toEqual([]);
+  kline(T0 + 5 * MIN, 102);
+  expect(fired).toEqual([]);
+  kline(T0 + 10 * MIN, 99);
+  expect(fired.map((f) => f.side)).toEqual(["short"]);
+});
+
+test("a clock that ran ahead when the alert was set and was put right does not silence it", () => {
+  const { watcher, fired, price } = setup();
+  vi.setSystemTime(T0 + 60 * MIN);
+  watcher.create(tick({ seen: 99 }));
+  vi.setSystemTime(T0);
+  price(101);
+  expect(fired).toHaveLength(1);
+});
+
+test("a price with a time to come is as fresh as its arrival, no longer", () => {
+  const { watcher, fired, price } = setup();
+  price(99, "BTCUSDT", -3_600_000);
+  vi.setSystemTime(T0 + 2001);
+  watcher.create(tick());
+  price(101);
+  expect(fired).toEqual([]);
+});
+
 test("clocks that disagree by more than a minute (a recording) do not silence an alert", () => {
   for (const lateMs of [3_600_000, -3_600_000]) {
     const { watcher, fired, price } = setup();

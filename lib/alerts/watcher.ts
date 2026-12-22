@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
+import { tfMs } from "@/lib/chart/countdown";
 import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
 import type { MiniTicker } from "@/lib/exchange/binance/tickers";
 import { consoleLogger, type Logger } from "@/lib/log";
@@ -38,7 +39,7 @@ export class AlertError extends Error {
   }
 }
 
-/** `since`: when its level was set, exchange time; what the price was before that says nothing about it. 0: before this process. */
+/** `since`: when its level was set, exchange time; what the price was before that says nothing about it. */
 interface Watched extends StoredAlert { since: number }
 
 type ClosedCandle = Pick<Candle, "t" | "c">;
@@ -158,8 +159,15 @@ export class AlertWatcher {
     for (const [symbol, price] of came) this.prices.set(symbol, price);
     for (const watched of [...this.active.values()]) {
       const price = came.get(watched.alert.symbol);
-      if (watched.alert.trigger === "tick" && price !== undefined && price.at >= watched.since) this.step(watched, price.last);
+      if (watched.alert.trigger === "tick" && price !== undefined && !this.isBefore(price.at, watched)) this.step(watched, price.last);
     }
+  }
+
+  /** Whether a price of the moment `at` is from before the alert's level was set. */
+  private isBefore(at: number, watched: Watched): boolean {
+    // our clock ran ahead at that moment and was put right since: the alert must not stay silent until then
+    watched.since = Math.min(watched.since, this.opts.now());
+    return at < watched.since;
   }
 
   private find(id: string): Watched {
@@ -168,12 +176,12 @@ export class AlertWatcher {
     if (known) return known;
     const stored = this.opts.store().get(id);
     if (!stored) throw new AlertError(404, "no such alert");
-    return { ...stored, since: 0 };
+    return watch(stored);
   }
 
   private load(): void {
     if (this.loaded) return;
-    for (const stored of this.opts.store().active()) this.active.set(stored.alert.id, { ...stored, since: 0 });
+    for (const stored of this.opts.store().active()) this.active.set(stored.alert.id, watch(stored));
     this.loaded = true;
     this.watchCloses();
   }
@@ -299,8 +307,12 @@ export class AlertWatcher {
     const known = this.closes.get(key);
     if (known === undefined || (known !== null && known.t >= t)) return; // not waited for, or seen already
     this.closes.set(key, { t, c });
+    const closedAt = t + tfMs(splitKey(key)[1]);
     for (const watched of [...this.active.values()]) {
-      if (watched.alert.trigger === "close" && closeKey(watched.alert) === key) this.step(watched, c, t);
+      if (watched.alert.trigger !== "close" || closeKey(watched.alert) !== key) continue;
+      // a close from before the level was set tells the side only: the price did not cross the level, it was put there
+      if (this.isBefore(closedAt, watched)) watched.cross = NO_SIDE;
+      this.step(watched, c, t);
     }
   }
 }
@@ -310,6 +322,9 @@ export class AlertWatcher {
  * is the moment it came.
  */
 const priceTime = (ts: number, now: number): number => (ts < now && now - ts <= CFG.priceLateMaxSec * 1000 ? ts : now);
+
+/** One read from the table. A move is not stored there, only the creation. */
+const watch = (stored: StoredAlert): Watched => ({ ...stored, since: stored.alert.createdTs });
 
 const closeKey = ({ symbol, tf }: Pick<PriceAlert, "symbol" | "tf">): string => `${symbol}|${tf}`;
 const splitKey = (key: string): [string, TF] => key.split("|") as [string, TF];
