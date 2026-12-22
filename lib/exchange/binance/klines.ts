@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { decimal } from "./zod";
 import { DEFAULTS } from "@/config/defaults";
+import { symbolSchema } from "@/lib/exchange/symbol";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 
 
@@ -50,7 +51,7 @@ const _allTimeframesListed: Exclude<TF, (typeof TIMEFRAMES)[number]> extends nev
 void _allTimeframesListed;
 
 export const klinesQuery = z.object({
-  symbol: z.string().regex(/^[A-Z0-9]{2,20}$/, "symbol must be upper-case, e.g. BTCUSDT"),
+  symbol: symbolSchema,
   tf: z.enum([...TIMEFRAMES, ...HTF_TIMEFRAMES]),
   limit: z.coerce.number().int().min(1).max(1500).default(DEFAULTS.chart.historyBars),
   endTime: z.coerce.number().int().positive().optional(),
