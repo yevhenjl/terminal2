@@ -38,7 +38,7 @@ export class HintEngine<Ctx> {
   step(at: { symbol: string; tf?: TF }, ctx: Ctx, nowMs: number, enabled: (ruleId: string) => boolean = () => true): HintStep {
     const out: HintStep = { raised: [], ended: [] };
     for (const rule of this.rules) {
-      const tf = rule.tf ?? at.tf;
+      const tf = rule.anyTf ? undefined : (rule.tf ?? at.tf);
       const key = stateKey(rule.id, at.symbol, tf);
       const state = this.states.get(key);
       const held = state?.held ?? null;

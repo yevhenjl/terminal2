@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { DEFAULTS } from "@/config/defaults";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { BookFrame } from "@/lib/book/order-book";
-import type { WallSide } from "@/lib/book/walls";
 import { bookTickerStreamName, parseBookTicker, spreadBps } from "@/lib/exchange/binance/all-market";
 import { hintSound } from "@/lib/notify/filter";
 import type { SoundPlayer } from "@/lib/notify/sounds";
@@ -13,7 +12,7 @@ import { isStale } from "@/lib/chart/stale";
 import type { Settings, TF } from "@/lib/types";
 import { readHintsHidden, writeHintsHidden } from "@/lib/view-state";
 import { browserWsManager } from "@/lib/ws/browser-manager";
-import { BookFeed } from "./book-feed";
+import { BookFeed, withoutTrades, type FilledBetween } from "./book-feed";
 import { BookWatch } from "./book-watch";
 import { HintCenter, type HintView } from "./center";
 import { ClientHintRunner } from "./client-runner";
@@ -31,7 +30,7 @@ export interface UseHintsOptions {
   /** Local time of the last market data from the exchange. */
   lastDataAt: () => number;
   /** USDT the aggressors filled of a Wall's bin between two moments (exchange time), from the symbol's trades. */
-  filledBetween: (side: WallSide, from: number, to: number, sinceMs: number, untilMs: number) => number;
+  filledBetween: FilledBetween;
 }
 
 export interface UseHints extends HintView {
@@ -106,7 +105,8 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         dataAgeMs: now - dataAt(),
         bookLostMs: book.lostMs(now),
         walls: reading?.walls ?? [],
-        pulledWalls: (reading?.vanished ?? []).filter((w) => filled(w.side, w.from, w.to, w.wholeAt - DEFAULTS.hints.wall.tradeSlackMs, w.goneAt) === 0),
+        // without the trades' socket «no trades» would only mean that none were heard
+        pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
         imbalance: reading?.imbalance ?? null,
         spread: spread.read(shown, now),
       };

@@ -1,7 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { BookFrame } from "@/lib/book/order-book";
 import type { VanishedWall } from "@/lib/book/pull-watch";
-import type { Wall } from "@/lib/book/walls";
+import type { Wall, WallSide } from "@/lib/book/walls";
 
 const CFG = DEFAULTS.hints;
 
@@ -47,6 +47,13 @@ export class BookFeed {
       imbalance: value === null ? null : { value, heldMs: this.run ? now - this.run.since : 0 },
     };
   }
+}
+
+export type FilledBetween = (side: WallSide, from: number, to: number, sinceMs: number, untilMs: number) => number;
+
+/** The Walls no trade hit from just before they were last whole until they were gone (H07 «без сделок по уровню»). */
+export function withoutTrades(vanished: readonly VanishedWall[], filledBetween: FilledBetween): VanishedWall[] {
+  return vanished.filter((w) => filledBetween(w.side, w.from, w.to, w.wholeAt - CFG.wall.tradeSlackMs, w.goneAt) === 0);
 }
 
 /** Null also when no book reaches the edge of the band: a part of ±0.5% is not ±0.5%. */

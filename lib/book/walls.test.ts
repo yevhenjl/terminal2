@@ -189,7 +189,7 @@ describe("WallTracker: 30 s persistence, zoom, «снята»", () => {
 });
 
 /** Engines that hand out fixed books. */
-function orderBook(bybitBook: BybitBook | BinanceBook | null, binanceBook: BinanceBook | null, opts: { priceDiv?: number; clock?: () => number; bybitLive?: () => boolean } = {}) {
+function orderBook(bybitBook: BybitBook | BinanceBook | null, binanceBook: BinanceBook | null, opts: { priceDiv?: number; clock?: () => number; bybitLive?: () => boolean; binanceNow?: () => BinanceBook } = {}) {
   const live = () => bybitBook !== null && (opts.bybitLive?.() ?? true);
   const bybit = {
     status: () => (bybitBook ? (live() ? "live" : "resyncing") : "absent"),
@@ -198,7 +198,7 @@ function orderBook(bybitBook: BybitBook | BinanceBook | null, binanceBook: Binan
   } as unknown as BybitBookEngine;
   const binance = {
     status: () => (binanceBook ? "live" : "loading"),
-    book: (kind: BinanceBookKind) => (kind === "depth" ? binanceBook : null),
+    book: (kind: BinanceBookKind) => (kind === "depth" ? (opts.binanceNow?.() ?? binanceBook) : null),
     setRpi: () => {}, open: () => {}, close: () => {}, rebuild: () => {},
   } as unknown as BinanceBookEngine;
   return new OrderBook(bybit, binance, opts.clock ?? (() => 0));
@@ -265,6 +265,66 @@ describe("OrderBook: Walls over the source's books", () => {
     expect(frame.walls[0]).toMatchObject({ confirmed: false, ageSec: 0 });
     now = 50_000;
     expect(ob.frame(view).pulled).toEqual([]);
+  });
+
+  it("a pulled Wall is found on the chart's price scale; one that stands is not, whatever the division leaves", () => {
+    for (const priceDiv of [1, 10, 0.001, 0.0001]) {
+      for (let at = 22; at < 30; at++) {
+        const levels = Array.from({ length: 30 }, (_, i): [string, string] => [
+          String(Number(((97 + i / 10) * priceDiv).toPrecision(10))), String((i === at ? 3000 : 100) / priceDiv),
+        ]).reverse();
+        const wallPrice = Number(levels[29 - at][0]);
+        const bybit = bookOf(levels, [[String(Number((100.1 * priceDiv).toPrecision(10))), String(1 / priceDiv)]]);
+        let now = 0;
+        const ob = orderBook(bybit, null, { clock: () => now, priceDiv });
+        ob.open("X", { source: "bybit", rpi: false });
+        // within 0.5% of mid 100, where H07 looks
+        const near = at >= 25 && at < 29; // the best bid itself may have been filled
+        const frames = (until: number) => {
+          let found = 0;
+          for (; now <= until; now += 500) found = Math.max(found, ob.frame(view).vanished.length);
+          return found;
+        };
+        expect(frames(36_000)).toBe(0);
+        (bybit.bids as Map<number, number>).delete(wallPrice);
+        expect(frames(40_000)).toBe(near ? 1 : 0);
+      }
+    }
+  });
+
+  const near = bids.map(([p]): [string, string] => [p, p === "99.7" ? "3000" : "100"]);
+
+  it("a new Binance snapshot that no longer reaches the Wall is no pull", () => {
+    let now = 0;
+    let binance = bookOf(near, [["100.1", "1"]]);
+    const ob = orderBook(bookOf(bids, [["100.1", "1"]]), null, { clock: () => now, binanceNow: () => binance });
+    ob.open("X", { source: "sum", rpi: false });
+    for (; now <= 35_000; now += 500) ob.frame(view);
+    binance = bookOf(near.filter(([p]) => Number(p) >= 99.8), [["100.1", "1"]]);
+    for (; now <= 40_000; now += 500) expect(ob.frame(view).vanished).toEqual([]);
+  });
+
+  it("a pull is not told about the next symbol", () => {
+    let now = 0;
+    const book = bookOf(near, [["100.1", "1"]]);
+    const ob = orderBook(null, book, { clock: () => now });
+    ob.open("X", { source: "binance", rpi: false });
+    for (; now <= 35_000; now += 500) ob.frame(view);
+    (book.bids as Map<number, number>).delete(99.7);
+    for (; now <= 38_000; now += 500) ob.frame(view);
+    expect(ob.frame(view).vanished).toHaveLength(1);
+    ob.open("Y", { source: "binance", rpi: false });
+    expect(ob.frame(view).vanished).toEqual([]);
+  });
+
+  it("a book of «Сумма» dropping out is no pull", () => {
+    let now = 0;
+    let bybitLive = true;
+    const ob = orderBook(bookOf(near, [["100.1", "1"]]), bookOf(bids, [["100.1", "1"]]), { clock: () => now, bybitLive: () => bybitLive });
+    ob.open("X", { source: "sum", rpi: false });
+    for (; now <= 35_000; now += 500) ob.frame(view);
+    bybitLive = false;
+    for (; now <= 40_000; now += 500) expect(ob.frame(view).vanished).toEqual([]);
   });
 
   it("the Walls' time runs on while the book is quiet", () => {

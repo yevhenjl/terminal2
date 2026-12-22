@@ -203,7 +203,7 @@ test("H06: a Wall 0.3% away or nearer, the nearest one; lets go 15% past it; rep
   const step = clientRule("H06");
   expect(step({ walls: [wall("bid", 996, 0.301)] }, 0)).toEqual(NOTHING);
   const { hint } = step({ walls: [wall("bid", 996, 0.3), wall("ask", 1001, 0.1)] }, 1);
-  expect(hint).toMatchObject({ severity: "info", tf: "5m", text: "Цена у плотности на продажу: 850K на 1001.5" });
+  expect(hint).toMatchObject({ severity: "info", text: "Цена у плотности на продажу: 850K на 1001.5" });
   expect(hint!.payload).toEqual({ wall: "ask", price: 1001.5, usdt: 850_000, dist: 0.1 }); // no `side`: the marker is no arrow
   expect(step({ walls: [wall("ask", 1001, 0.345)] }, 2)).toEqual(NOTHING); // holds
   expect(step({ walls: [wall("ask", 1001, 0.346)] }, 3).ended).toBe(1);
@@ -215,6 +215,19 @@ test("H06: the wider way out belongs to the Wall the Hint is about, not to anoth
   const step = clientRule("H06");
   expect(step({ walls: [wall("bid", 996, 0.2)] }, 0).raised).toBe(1);
   expect(step({ walls: [wall("bid", 995, 0.32)] }, 1).ended).toBe(1);
+});
+
+test("the book and spread rules know no timeframe: switching it repeats nothing", () => {
+  const engine = new HintEngine(CLIENT_RULES);
+  const ctx: ClientHintContext = {
+    ...CALM, walls: [wall("bid", 996, 0.1)], pulledWalls: [{ side: "bid", price: 1, usdt: 1, leftUsdt: 0 }],
+    imbalance: { value: 0.9, heldMs: 60_000 }, spread: { bps: 9, medianBps: 1 },
+  };
+  const { raised } = engine.step({ symbol: "BTCUSDT", tf: "1m" }, ctx, 0);
+  expect(raised.map((h) => h.ruleId)).toEqual(["H06", "H07", "H13", "H19"]);
+  for (const h of raised) expect(h).not.toHaveProperty("tf");
+  engine.release();
+  expect(engine.step({ symbol: "BTCUSDT", tf: "5m" }, ctx, 1000).raised).toEqual([]);
 });
 
 test("H07: the largest pulled Wall; repeats after 3 minutes", () => {

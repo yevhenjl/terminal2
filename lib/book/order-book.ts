@@ -1,5 +1,5 @@
 import { DEFAULTS } from "@/config/defaults";
-import type { BookSource } from "@/lib/types";
+import type { BookBin, BookSource } from "@/lib/types";
 import { aggregateBooks, binIndex, binStep, type Aggregated, type BookInput } from "./bins";
 import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
@@ -254,9 +254,18 @@ export class OrderBook {
         common: coverage.length > 1 ? { bid: edge("bid", false), ask: edge("ask", false) } : undefined,
       });
       ({ walls, pulled } = this.walls.update(candidates, {
-        now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from, to),
+        now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from - step * 1e-7, to - step * 1e-7),
       }));
-      vanished = this.pulls.update(walls, { now, level: (side, from, to) => levelParts(inputs, coverage, side, from, to) });
+      let byBin: Map<number, BookBin> | null = null;
+      vanished = this.pulls.update(walls, {
+        now, step,
+        usdt: (side, bin) => {
+          byBin ??= new Map(all.bins.map((b) => [binIndex((b.from + b.to) / 2, step), b]));
+          const found = byBin.get(bin);
+          return found ? (side === "bid" ? found.bidUsdt : found.askUsdt) : 0;
+        },
+        parts: (side, wanted) => levelParts(inputs, coverage, side, step, wanted),
+      });
       for (const bin of bins) {
         const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);
         if (!wall) continue;
@@ -301,23 +310,26 @@ function midOf(inputs: readonly BookInput[]): number | null {
   return Number.isFinite(bid) && Number.isFinite(ask) ? (bid + ask) / 2 : null;
 }
 
-/** What each live book holds on `side` with chart price in [from, to), and its best price there; `coverage` goes with `inputs`. */
+/** Each live book at the bins `wanted` of `side`: one pass over its levels, whatever the number of bins. `coverage` goes with `inputs`. */
 function levelParts(
-  inputs: readonly BookInput[], coverage: BookFrame["coverage"], side: WallSide, from: number, to: number,
-): LevelPart[] {
-  return inputs.map((input, i) => {
-    const isBid = side === "bid";
-    let usdt = 0;
-    let best: number | null = null;
-    for (const [p, q] of isBid ? input.sides.bids : input.sides.asks) {
+  inputs: readonly BookInput[], coverage: BookFrame["coverage"], side: WallSide, step: number, wanted: ReadonlySet<number>,
+): (bin: number) => LevelPart[] {
+  const isBid = side === "bid";
+  const books = inputs.map((input, i) => {
+    const held = new Set<number>();
+    let bestBin: number | null = null;
+    for (const p of (isBid ? input.sides.bids : input.sides.asks).keys()) {
       if (!inside(p, isBid, input.clip)) continue;
-      const price = p / input.priceDiv;
-      if (best === null || (isBid ? price > best : price < best)) best = price;
-      if (price >= from && price < to) usdt += p * q;
+      const bin = binIndex(p / input.priceDiv, step);
+      if (bestBin === null || (isBid ? bin > bestBin : bin < bestBin)) bestBin = bin;
+      if (wanted.has(bin)) held.add(bin);
     }
     const { exchange, bid, ask } = coverage[i];
-    return { exchange, usdt, best, known: isBid ? bid === null || from >= bid : ask === null || to <= ask };
+    // the bin of the edge itself is known only in part
+    const known = (bin: number) => (isBid ? bid === null || bin > binIndex(bid, step) : ask === null || bin < binIndex(ask, step));
+    return { exchange, held, bestBin, known };
   });
+  return (bin) => books.map(({ exchange, held, bestBin, known }) => ({ exchange, holds: held.has(bin), bestBin, known: known(bin) }));
 }
 
 /**

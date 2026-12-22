@@ -11,7 +11,7 @@ import { parseBybitDelta, parseBybitSnapshot } from "@/lib/exchange/bybit/orderb
 import { parseRecording } from "@/lib/fixtures/recording";
 import { BigTradeTape } from "@/lib/tape/tape";
 import type { Hint } from "@/lib/types";
-import { BookFeed } from "./book-feed";
+import { BookFeed, withoutTrades } from "./book-feed";
 import { HintEngine } from "./engine";
 import { CLIENT_RULES } from "./rules";
 import { SpreadWatch } from "./spread-watch";
@@ -97,7 +97,7 @@ class Replay {
     const reading = this.feed.read(AT.symbol, now);
     this.raised.push(...this.engine.step(AT, {
       dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now),
-      pulledWalls: (reading?.vanished ?? []).filter((w) => this.tape.filledBetween(w.side, w.from, w.to, w.wholeAt - 500, w.goneAt) === 0),
+      pulledWalls: withoutTrades(reading?.vanished ?? [], (...args) => this.tape.filledBetween(...args)),
     }, now).raised);
   }
 
@@ -133,7 +133,7 @@ test("H06: a Wall 0.2% away, once it has held its 30 s; again only after 5 minut
   r.to(44);
   expect(r.of("H06")).toEqual([]);
   r.to(50);
-  expect(r.of("H06")).toMatchObject([{ severity: "info", tf: "5m", payload: { wall: "bid" } }]);
+  expect(r.of("H06")).toMatchObject([{ severity: "info", payload: { wall: "bid" } }]);
   const [{ payload, text, ts }] = r.of("H06");
   expect(Math.abs(Number(payload.price) - LEVEL)).toBeLessThanOrEqual(r.frame!.step);
   expect(Number(payload.usdt)).toBeGreaterThanOrEqual(LEVEL * QTY);

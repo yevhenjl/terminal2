@@ -21,6 +21,8 @@ export class SpreadWatch {
   private narrowest = Infinity;
   /** The last closed second. */
   private second: { at: number; bps: number | null } = { at: -Infinity, bps: null };
+  /** The first second after a gap began with whatever quote came first: it does not count. */
+  private partial = true;
 
   tick(symbol: string, bps: number): void {
     if (symbol !== this.symbol) this.lost();
@@ -34,6 +36,7 @@ export class SpreadWatch {
     this.last = null;
     this.narrowest = Infinity;
     this.second = { at: -Infinity, bps: null };
+    this.partial = true;
   }
 
   /** Called once a second (`now`: our clock, ms); null until the spread and enough of its history are known. */
@@ -41,8 +44,9 @@ export class SpreadWatch {
     if (symbol !== this.symbol || this.last === null) return null;
     // the rules also run at once on a candle close: that is not another second
     if (now - this.second.at >= CFG.evalThrottleMs / 2) {
-      this.history.add(symbol, now, this.narrowest);
-      this.second = { at: now, bps: this.narrowest };
+      if (!this.partial) this.history.add(symbol, now, this.narrowest);
+      this.second = { at: now, bps: this.partial ? null : this.narrowest };
+      this.partial = false;
       this.narrowest = this.last;
     }
     const medianBps = this.history.count(symbol) < CFG.spread.minSamples ? null : this.history.median(symbol, now);

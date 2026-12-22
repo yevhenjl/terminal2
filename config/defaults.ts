@@ -544,7 +544,9 @@ export const DEFAULTS = {
     btcMove: { pct: 1, minBeta: 1 },
     // H06: a Wall this close to the price, %. H07: at least this part of a Wall gone within so many seconds, and no trade
     // at its level since tradeSlackMs before it was last whole (the two exchanges' clocks and books are not in step)
-    wall: { nearPct: 0.3, pulledFrac: 0.7, pulledSec: 3, tradeSlackMs: 500 },
+    // Only Walls within pulledNearPct of the price; one that turns up within movePct (at least the next bin) was moved, not
+    // pulled; frames more than maxGapMs apart (book time) start the watch over
+    wall: { nearPct: 0.3, pulledFrac: 0.7, pulledSec: 3, tradeSlackMs: 500, pulledNearPct: 0.5, movePct: 0.05, maxGapMs: 1000 },
     // H13: |imbalance| of the ±bandPct band (one of `book.imbalance.bandsPct`) for longer than holdSec
     imbalance: { bandPct: 0.5, min: 0.4, holdSec: 10 },
     // H19: spread above mult × its median over medianMin minutes, one sample a second; silent until minSamples of them

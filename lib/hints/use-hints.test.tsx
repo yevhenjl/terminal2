@@ -10,7 +10,7 @@ import { makeHint } from "./rules";
 const hub = new HintHub();
 const signals = { subscribe: () => () => {}, getImpulses: () => [], getBreakouts: () => [] };
 vi.mock("@/lib/stream/use-server-stream", () => ({ useServerStream: () => ({ hints: hub, signals }) }));
-const socket = { listeners: new Set<(message: unknown) => void>(), streams: [] as string[], status: (() => {}) as (route: string, status: string) => void };
+const socket = { market: "open", listeners: new Set<(message: unknown) => void>(), streams: [] as string[], status: (() => {}) as (route: string, status: string) => void };
 vi.mock("@/lib/ws/browser-manager", () => ({
   browserWsManager: () => ({
     subscribe: (_route: string, streams: string[], listener: (message: unknown) => void) => {
@@ -18,6 +18,7 @@ vi.mock("@/lib/ws/browser-manager", () => ({
       socket.streams.push(...streams);
       return () => socket.listeners.delete(listener);
     },
+    getStatus: () => socket.market,
     onStatus: (fn: typeof socket.status) => { socket.status = fn; return () => {}; },
   }),
 }));
@@ -110,6 +111,9 @@ test("the book rules read the strip's frames; a Wall that trades hit is not pull
   second(frameOf({ vanished, status: "resyncing" }));
   second(frameOf({ vanished, symbol: "ETHUSDT" }));
   second(null);
+  socket.market = "reconnecting"; // no trades heard is not «no trades»
+  second(frameOf({ vanished }));
+  socket.market = "open";
   expect(result.current.history).toEqual([]);
   second(frameOf({ vanished }));
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H07"]);
@@ -125,6 +129,11 @@ test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while th
     for (let i = 0; i < seconds; i++) { data.at = Date.now(); vi.advanceTimersByTime(1000); }
   });
   quote(1000.1, 310);
+  quote(1001, 0);
+  act(() => socket.status("public", "reconnecting"));
+  act(() => { for (let i = 0; i < 3; i++) { data.at = Date.now(); vi.advanceTimersByTime(1000); } });
+  expect(result.current.history).toEqual([]); // the last quote before the gap is not carried over it
+  quote(1000.1, 2);
   quote(1001, 1);
   expect(result.current.history).toEqual([]); // that second still began with the narrow quote
   quote(1001, 1);

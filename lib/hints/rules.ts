@@ -22,6 +22,8 @@ export interface HintRule<Ctx> {
   scope: "client" | "server";
   /** Native timeframe of a server rule (PRD §11.2); without it the Hint takes the one of the evaluation, if any. */
   tf?: TF;
+  /** The condition does not depend on the chart's timeframe: neither the Hint nor its cooldown has one, so switching repeats nothing. */
+  anyTf?: boolean;
   /** Which of its cases a payload is about; a Hint ends when the rule goes over to another one. */
   variant?: (payload: HintPayload) => string;
   evaluate(ctx: Ctx & { active: boolean; held: HintPayload | null }): HintPayload | null;
@@ -106,10 +108,11 @@ export interface ClientHintContext {
   spread: SpreadReading | null;
 }
 
-const clientRule = (
+/** A rule about the order book or the quotes of the chart's symbol. */
+const bookRule = (
   id: RuleId<"client">, evaluate: HintRule<ClientHintContext>["evaluate"], variant?: (payload: HintPayload) => string,
 ): HintRule<ClientHintContext> => ({
-  id, severity: HINT_CATALOG[id].severity, cooldownSec: CFG.cooldownMin[id] * 60, scope: "client", ...(variant && { variant }), evaluate,
+  id, severity: HINT_CATALOG[id].severity, cooldownSec: CFG.cooldownMin[id] * 60, scope: "client", anyTf: true, ...(variant && { variant }), evaluate,
 });
 
 /** Client rules (PRD §11.2): evaluated in the browser for the chart's symbol and timeframe. */
@@ -127,7 +130,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
       return null;
     },
   },
-  clientRule("H06", ({ walls, held }) => {
+  bookRule("H06", ({ walls, held }) => {
     // the Wall already spoken of has the wider way out; any other has to come within the threshold itself
     const spokenOf = (w: (typeof walls)[number]) => held !== null && held.wall === w.side && Number(held.price) >= w.from && Number(held.price) < w.to;
     const near = walls.filter((w) => atMost(w.distPct, CFG.wall.nearPct, spokenOf(w)));
@@ -135,11 +138,11 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     // `wall`, not `side`: a Wall can stop the price or be eaten, so the marker is no arrow
     return wall && { wall: wall.side, price: roundPrice(wall.price), usdt: Math.round(wall.usdt), dist: round(wall.distPct, 3) };
   }, (p) => String(p.wall)),
-  clientRule("H07", ({ pulledWalls }) => {
+  bookRule("H07", ({ pulledWalls }) => {
     const wall = pulledWalls.reduce<(typeof pulledWalls)[number] | null>((a, b) => (a && a.usdt >= b.usdt ? a : b), null);
     return wall && { wall: wall.side, price: roundPrice(wall.price), usdt: Math.round(wall.usdt), left: Math.round(wall.leftUsdt) };
   }),
-  clientRule("H13", ({ imbalance, held }) => {
+  bookRule("H13", ({ imbalance, held }) => {
     if (imbalance === null) return null;
     const { value, heldMs } = imbalance;
     const side: Side = value > 0 ? "long" : "short";
@@ -147,7 +150,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     if (!atLeast(Math.abs(value), CFG.imbalance.min, active) || (!active && heldMs <= CFG.imbalance.holdSec * 1000)) return null;
     return { side, pct: Math.round(Math.abs(value) * 100) };
   }, (p) => String(p.side)),
-  clientRule("H19", ({ spread, active }) =>
+  bookRule("H19", ({ spread, active }) =>
     spread !== null && spread.medianBps > 0 && above(spread.bps, CFG.spread.mult * spread.medianBps, active)
       ? { bps: round(spread.bps, 3), median: round(spread.medianBps, 3) } : null),
 ];

@@ -3,23 +3,46 @@ import { PullWatch, type LevelPart } from "./pull-watch";
 import type { Wall } from "./walls";
 
 const wallOf = (over: Partial<Wall> = {}): Wall => ({
-  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 1, distAtr: null, absorbSec: null, ...over,
+  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 0.5, distAtr: null, absorbSec: null, ...over,
 });
 
-/** A Wall of 100 USDT on Bybit, best bid 100; each step sets what is left of it and where the best bids are. */
+interface Part { usdt: number; best: number | null; known: boolean }
+
+/**
+ * A Wall of 100 USDT on Bybit in the bin 98–99 (step 1), best bid 100; each step sets what is left of it and where the
+ * best bids are. `bins`: USDT of other bins.
+ */
 function setup(wall = wallOf()) {
   const watch = new PullWatch();
-  const book: Record<string, Omit<LevelPart, "exchange">> = { bybit: { usdt: 100, best: 100, known: true }, binance: { usdt: 0, best: 100, known: true } };
-  const step = (now: number, over: { usdt?: number; best?: number; isWall?: boolean; binance?: Partial<LevelPart>; walls?: Wall[] } = {}) => {
-    const { usdt, best, isWall = (usdt ?? book.bybit.usdt) >= 80, binance, walls } = over;
+  const book: Record<string, Part> = { bybit: { usdt: 100, best: 100, known: true }, binance: { usdt: 0, best: 100, known: true } };
+  const others = new Map<number, number>();
+  let size = 1;
+  let clock = 0;
+  const step = (now: number, over: Parameters<typeof once>[1] = {}) => {
+    // the frames in between, with the book as the last step left it
+    for (clock += 200; clock < now; clock += 200) once(clock, { isWall: lastIsWall });
+    clock = now;
+    return once(now, over);
+  };
+  let lastIsWall = false;
+  const once = (now: number, over: {
+    usdt?: number; best?: number | null; isWall?: boolean; binance?: Partial<Part>; walls?: Wall[]; bins?: Record<number, number>; step?: number;
+  } = {}) => {
+    const { usdt, best, isWall = (usdt ?? book.bybit.usdt) >= 80, binance, walls, bins } = over;
+    lastIsWall = isWall;
     if (usdt !== undefined) book.bybit.usdt = usdt;
     if (best !== undefined) book.bybit.best = best;
+    size = over.step ?? size;
     Object.assign(book.binance, binance);
+    for (const [bin, sum] of Object.entries(bins ?? {})) others.set(Number(bin), sum);
     return watch.update(walls ?? (isWall ? [wall] : []), {
-      now, level: () => Object.entries(book).map(([exchange, part]) => ({ exchange, ...part })),
+      now, step: size,
+      usdt: (_side, bin) => (bin === Math.floor(wall.price / size) ? book.bybit.usdt + book.binance.usdt : (others.get(bin) ?? 0)),
+      parts: () => (): LevelPart[] => Object.entries(book).map(([exchange, p]) => (
+        { exchange, holds: p.usdt > 0, bestBin: p.best === null ? null : Math.floor(p.best / size), known: p.known })),
     });
   };
-  return { watch, step };
+  return { watch, step, once };
 }
 
 test("70% gone at once and not back within 2 s: vanished, for 5 s", () => {
@@ -47,7 +70,7 @@ test("less than 70%, or 70% spread over more than 3 s, is not a pull", () => {
   const fast = setup();
   fast.step(0);
   [80, 60, 40, 24].forEach((usdt, i) => fast.step((i + 1) * 700, { usdt, isWall: true }));
-  expect(fast.step(4800, { isWall: false })).toMatchObject([{ usdt: 100, wholeAt: 0, goneAt: 2800 }]);
+  expect(fast.step(4800, { isWall: false })).toMatchObject([{ usdt: 100, wholeAt: 600, goneAt: 2800 }]);
 });
 
 test("a Wall re-quoted within 2 s is not gone", () => {
@@ -105,9 +128,8 @@ test("a new Wall is not watched; another zoom, a new coverage and a reset start 
 
   const zoomed = setup();
   zoomed.step(0);
-  const [half] = [wallOf({ from: 98.5, to: 99, price: 98.75 })];
-  zoomed.step(200, { usdt: 30, walls: [half] }); // the narrower bin holds less of it
-  expect(zoomed.step(2400, { walls: [half] })).toEqual([]);
+  zoomed.step(200, { usdt: 30, step: 0.5 }); // the narrower bin holds less of it
+  expect(zoomed.step(2400)).toEqual([]);
 
   const covered = setup();
   covered.step(0, { binance: { usdt: 80 } });
@@ -119,4 +141,47 @@ test("a new Wall is not watched; another zoom, a new coverage and a reset start 
   step(200, { usdt: 0 });
   watch.reset();
   expect(step(2400)).toEqual([]);
+});
+
+test("only Walls within 0.5% of the price are watched", () => {
+  const { step } = setup(wallOf({ distPct: 0.51 }));
+  step(0);
+  step(200, { usdt: 0 });
+  expect(step(2200)).toEqual([]);
+});
+
+test("an order that turned up in a bin nearby was moved, not pulled", () => {
+  for (const [sum, found] of [[75, 0], [60, 1]] as const) { // 5 stood there before: 70 of 100 are new, or 55
+    const { step } = setup();
+    step(0, { bins: { 97: 5 } });
+    step(200, { usdt: 0, bins: { 97: sum } });
+    expect(step(2200)).toHaveLength(found);
+  }
+  const far = setup();
+  far.step(0);
+  far.step(200, { usdt: 0, bins: { 96: 100 } });
+  expect(far.step(2200)).toHaveLength(1);
+});
+
+test("frames more than a second apart prove nothing: the watch starts over", () => {
+  for (const [gap, found] of [[1000, 1], [1001, 0]] as const) {
+    const { once } = setup();
+    once(0);
+    once(gap, { usdt: 0 });
+    once(gap + 1000);
+    expect(once(gap + 2000)).toHaveLength(found);
+  }
+});
+
+test("a report outlives a small step back of the books' clock; an emptied side is price at the level", () => {
+  const { once, step } = setup();
+  step(0);
+  step(200, { usdt: 0 });
+  expect(step(2200)).toHaveLength(1);
+  expect(once(2150)).toHaveLength(1);
+  expect(once(2400)).toHaveLength(1);
+  const emptied = setup();
+  emptied.step(0);
+  emptied.step(200, { usdt: 0, best: null });
+  expect(emptied.step(2200)).toEqual([]);
 });

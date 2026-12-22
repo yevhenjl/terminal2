@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { BookFrame } from "@/lib/book/order-book";
-import { BookFeed } from "./book-feed";
+import { BookFeed, withoutTrades } from "./book-feed";
 import { SpreadWatch } from "./spread-watch";
 
 describe("BookFeed", () => {
@@ -50,18 +50,28 @@ describe("BookFeed", () => {
   });
 });
 
+test("withoutTrades: from half a second before the Wall was last whole until it was gone, in its bin and on its side", () => {
+  const wall = { side: "ask" as const, from: 5, to: 6, price: 5.5, usdt: 9, leftUsdt: 0, wholeAt: 10_000, goneAt: 10_200 };
+  const asked: unknown[] = [];
+  const filled = (sum: number) => (...args: unknown[]) => { asked.push(args); return sum; };
+  expect(withoutTrades([wall], filled(0))).toEqual([wall]);
+  expect(withoutTrades([wall], filled(1))).toEqual([]);
+  expect(asked[0]).toEqual(["ask", 5, 6, 9500, 10_200]);
+});
+
 describe("SpreadWatch", () => {
   /** A minute-long history is not enough, five minutes are. */
   const warm = (watch: SpreadWatch, symbol = "X", from = 0) => {
     watch.tick(symbol, 1);
     let last = null;
-    for (let i = 0; i < 300; i++) last = watch.read(symbol, from + i * 1000);
+    for (let i = -1; i < 300; i++) last = watch.read(symbol, from + i * 1000);
     return last;
   };
 
   test("silent until 5 minutes of samples; then the last second against the median", () => {
     const watch = new SpreadWatch();
     watch.tick("X", 1);
+    expect(watch.read("X", -1000)).toBeNull(); // the second the first quote came in is not a whole one
     for (let i = 0; i < 299; i++) expect(watch.read("X", i * 1000)).toBeNull();
     expect(watch.read("X", 299_000)).toEqual({ bps: 1, medianBps: 1 });
   });
@@ -86,8 +96,10 @@ describe("SpreadWatch", () => {
     watch.tick("Y", 5);
     expect(watch.read("X", 301_000)).toBeNull();
     expect(watch.read("Y", 301_000)).toBeNull();
+    watch.tick("X", 9);
+    expect(watch.read("X", 302_000)).toBeNull(); // one quote is not a second of it
     watch.tick("X", 2);
-    expect(watch.read("X", 302_000)).toEqual({ bps: 2, medianBps: 1 });
+    expect(watch.read("X", 303_000)).toEqual({ bps: 2, medianBps: 1 });
     watch.prune(302_000 + 3_600_000);
     watch.tick("X", 2);
     expect(watch.read("X", 302_000 + 3_600_000)).toBeNull();
