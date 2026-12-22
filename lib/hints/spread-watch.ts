@@ -39,7 +39,7 @@ export class SpreadWatch {
   /** A quote came since the last second was closed. */
   private quoted = false;
   private wideSec = 0;
-  /** Closed seconds since the last one with a quote. */
+  /** Wide seconds without a quote, not counted yet. */
   private silentSec = 0;
 
   tick(symbol: string, bid: number, ask: number): void {
@@ -81,9 +81,12 @@ export class SpreadWatch {
     // both prices are whole ticks: rounding only takes the float noise away
     const reading = { bps: spread.bps, medianBps, ticks: tickSize ? Math.round(spread.width / tickSize) : null };
     if (closes) {
-      if (!isWideSpread(reading, false) || (!quoted && this.silentSec >= CFG.spread.maxSilentSec)) this.wideSec = 0;
-      else if (quoted) this.wideSec += 1 + (this.wideSec > 0 ? this.silentSec : 0);
-      this.silentSec = quoted ? 0 : this.silentSec + 1;
+      const wide = isWideSpread(reading, false);
+      if (wide && !quoted) this.silentSec += 1;
+      const hung = this.silentSec > CFG.spread.maxSilentSec;
+      if (!wide || hung) this.wideSec = 0;
+      if (wide && quoted) this.wideSec += 1 + (hung ? 0 : this.silentSec);
+      if (!wide || quoted) this.silentSec = 0;
     }
     return { ...reading, wideSec: this.wideSec };
   }

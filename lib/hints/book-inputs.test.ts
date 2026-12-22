@@ -138,12 +138,15 @@ describe("SpreadWatch", () => {
     });
 
     test("silent seconds count once a wide quote follows: a thin coin quotes seldom", () => {
-      const { second, silent } = widened();
+      const { watch, second, silent } = widened();
       expect(second(4)).toBe(1);
       expect(silent(9)).toBe(1);
       expect(second(4)).toBe(11);
       expect(silent(3)).toBe(11);
       expect(second(1)).toBe(0);
+      // the same when the run begins with them
+      quote(watch, "X", 4);
+      expect([second(), second(), second(4)]).toEqual([0, 0, 2]);
     });
 
     test("a longer silence may be a stream that hangs: the count starts over", () => {
