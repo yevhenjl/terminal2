@@ -42,6 +42,18 @@ test("a Hint repeats no sooner than its cooldown: while the condition holds, and
   expect(engine.step({ symbol: "BTCUSDT", tf: "15m" }, { x: 11 }, 61_000).raised).toHaveLength(1);
 });
 
+test("a repeat ends the Hint before it, so no critical card is left behind when the condition is over", () => {
+  const engine = new HintEngine([rule(60)]);
+  const first = engine.step(AT, { x: 11 }, 0).raised;
+  const repeat = engine.step(AT, { x: 11 }, 60_000);
+  expect(repeat.ended).toEqual(first);
+  expect(engine.step(AT, { x: 1 }, 61_000).ended).toEqual(repeat.raised);
+});
+
+test("a Hint's time is whole milliseconds, whatever the clock offset", () => {
+  expect(new HintEngine([rule(0)]).step(AT, { x: 11 }, 1000.5).raised[0]).toMatchObject({ ts: 1001, id: "H16:BTCUSDT:5m:1001" });
+});
+
 test("without a cooldown a Hint comes once each time its condition appears", () => {
   const engine = new HintEngine([rule(0)]);
   const raised = [11, 12, 13, 1, 11, 11].map((x, i) => engine.step(AT, { x }, i * 1000).raised.length);

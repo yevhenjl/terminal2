@@ -24,8 +24,11 @@ test("refuses a malformed body, an unknown rule and a rule of the server", async
   const before = journal.recent().length;
   expect((await post("not json")).status).toBe(400);
   expect((await post({ hints: [] })).status).toBe(400);
-  expect((await post({ hints: [{ ...h16, id: "x", ruleId: "toString" }] })).status).toBe(400);
-  expect((await post({ hints: [{ ...h16, id: "y", ruleId: "H03" }] })).status).toBe(400);
-  expect((await post({ hints: [{ ...h16, id: "z", symbol: "btc; drop" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "toString:1", ruleId: "toString" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "H03:1", ruleId: "H03" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "H16:z", symbol: "btc; drop" }] })).status).toBe(400);
+  // an id of another rule would keep that rule's real Hint out of the table
+  expect((await post({ hints: [{ ...h16, id: "H03:b1:confirmed" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "H16:big", payload: { reason: "x".repeat(1000) } }] })).status).toBe(400);
   expect(journal.recent()).toHaveLength(before);
 });

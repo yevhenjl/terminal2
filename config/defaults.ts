@@ -508,6 +508,8 @@ export const DEFAULTS = {
 
   hints: {
     evalThrottleMs: 1000,
+    // H16: how often the page looks whether its data has just gone stale
+    staleCheckMs: 250,
     maxVisible: 3,
     // No `critical` entry on purpose: a critical hint stays until clicked or until its
     // condition clears (§11)

@@ -82,6 +82,26 @@ describe("ScreenerEngine", () => {
     expect(server.subscriptionsOf("market")).not.toContain("!forceOrder@arr");
   });
 
+  test("the Hints of one second go in one `hint` event: a burst must not cut a client off for unread events", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const hintJournal = vi.fn();
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("ETHUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog, hintJournal,
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    engine.start();
+    await advance(100);
+    frame(mini("BTCUSDT", 100), mini("ETHUSDT", 100));
+    await advance(300_000);
+    frame(mini("BTCUSDT", 107), mini("ETHUSDT", 93));
+    await advance(3000);
+    const sent = events.flatMap((e) => (e.type === "hint" ? [e.data.hints.map((h) => `${h.ruleId} ${h.symbol} ${h.payload.side}`).sort()] : []));
+    expect(sent).toEqual([["H05 BTCUSDT long", "H05 ETHUSDT short"]]);
+    expect(hintJournal).toHaveBeenCalledTimes(1);
+    engine.stop();
+  });
+
   test("lists only the listed symbols: TradFi, stablecoins and quarterlies never get a row", async () => {
     const { engine } = setup();
     engine.start();

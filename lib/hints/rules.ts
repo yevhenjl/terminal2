@@ -59,7 +59,7 @@ export const above = (value: number, threshold: number, active: boolean): boolea
 
 /** What the client rules read about the chart in front of the trader; later rules add their inputs. */
 export interface ClientHintContext {
-  /** Since the last kline event of the chart, ms. */
+  /** Since the exchange last sent the page market data, ms. */
   dataAgeMs: number;
   /** Since the shown order book lost its sync, ms; null while it is in sync, still loading or hidden. */
   bookLostMs: number | null;
@@ -96,7 +96,8 @@ export interface HintInput {
 }
 
 /** A Hint with its id and text. A derived Hint's id is made of its event, so one event can never give two. */
-export function makeHint({ ruleId, severity, ts, symbol, tf, candleTime, eventId, payload }: HintInput): Hint {
+export function makeHint({ ruleId, severity, ts: at, symbol, tf, candleTime, eventId, payload }: HintInput): Hint {
+  const ts = Math.round(at); // the measured clock offset can end in half a millisecond
   return {
     id: eventId === undefined ? `${ruleId}:${symbol}:${tf ?? ""}:${ts}` : `${ruleId}:${eventId}`,
     ts, symbol, ruleId, severity: severity ?? HINT_CATALOG[ruleId].severity, text: hintText(ruleId, payload), payload,

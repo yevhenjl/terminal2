@@ -428,7 +428,7 @@ export class ScreenerEngine {
     ].filter((h) => h !== null));
   }
 
-  /** Stores the Hints and sends one `hint` each; the page picks the ones of the symbols on its charts. */
+  /** Stores the Hints of this second and sends them in one `hint`; the page picks the ones of the symbols on its charts. */
   private publishHints(ts: number, hints: readonly Hint[]): void {
     if (hints.length === 0) return;
     try {
@@ -436,7 +436,7 @@ export class ScreenerEngine {
     } catch (error) {
       this.log.warn("screener: hints write failed", { error: String(error) });
     }
-    for (const hint of hints) this.publish({ type: "hint", data: { ts, hint } });
+    this.publish({ type: "hint", data: { ts, hints: [...hints] } });
   }
 
   /** The tracker's rows with the OI and RVOL columns filled in. */

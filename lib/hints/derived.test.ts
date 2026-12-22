@@ -71,7 +71,7 @@ test("acceptance: on the breakout-15m recording H01 comes before the breakout, H
   /** When the Breakout entered each state, as the page sees it. */
   const states: Record<string, number> = {};
   engine.onEvent((e) => {
-    if (e.type === "hint") hints.push(e.data.hint);
+    if (e.type === "hint") hints.push(...e.data.hints);
     if (e.type === "diff") for (const r of e.data.breakouts) states[r.state] ??= e.data.ts;
   });
   engine.start();

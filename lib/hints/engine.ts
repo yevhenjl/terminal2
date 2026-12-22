@@ -11,7 +11,7 @@ interface RuleState {
 
 export interface HintStep {
   raised: Hint[];
-  /** Hints whose condition stopped holding. */
+  /** Hints whose condition stopped holding, or that a repeat replaced. */
   ended: Hint[];
 }
 
@@ -41,6 +41,7 @@ export class HintEngine<Ctx> {
         continue;
       }
       const hint = makeHint({ ruleId: rule.id, severity: rule.severity, ts: nowMs, ...at, payload });
+      if (state?.hint) out.ended.push(state.hint); // the repeat takes the place of the one before it
       this.states.set(key, { active: true, hint, raisedAt: nowMs });
       out.raised.push(hint);
     }

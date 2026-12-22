@@ -176,6 +176,7 @@ export function CandleChart({
   // A scroll asked for and not done yet: the candles of its symbol may still be loading
   const scrollRef = useRef<{ symbol: string; t: number } | null>(null);
   const applyScrollRef = useRef<() => void>(() => {});
+  const loadOlderRef = useRef<() => Promise<void>>(async () => {});
   // the tape of the shown symbol, read by the book frame handler for the Walls' fills
   const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
@@ -434,13 +435,21 @@ export function CandleChart({
 
   // Scroll to the candle of a hint picked in the history (PRD §11.1): at once, or when the symbol's candles arrive
   useEffect(() => {
-    const apply = () => {
+    const apply = (nothingOlder = false) => {
       const target = scrollRef.current;
       const container = containerRef.current;
       const timeScale = chartRef.current?.timeScale();
       const range = timeScale?.getVisibleLogicalRange();
       if (!target || !container || !timeScale || !range) return;
       if (container.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || target.symbol !== symbol) return;
+      const oldest = shownRef.current[0];
+      if (oldest && oldest.t > target.t && !nothingOlder) {
+        // older than what is loaded: page back until its candle is there, or no more come
+        void loadOlderRef.current().then(() => {
+          if (scrollRef.current === target && applyScrollRef.current === apply) apply(shownRef.current[0]?.t === oldest.t);
+        });
+        return;
+      }
       scrollRef.current = null;
       const index = Math.max(0, shownRef.current.findLastIndex((c) => c.t <= target.t));
       const half = (range.to - range.from) / 2;
@@ -1188,8 +1197,10 @@ export function CandleChart({
       if (range && range.from < DEFAULTS.chart.olderTriggerBars) void feed.loadOlder();
     };
     timeScale.subscribeVisibleLogicalRangeChange(onRange);
+    loadOlderRef.current = () => feed.loadOlder();
     feed.start();
     return () => {
+      loadOlderRef.current = async () => {};
       timeScale.unsubscribeVisibleLogicalRangeChange(onRange);
       const candles = feed.candles();
       if (candles) cache.put(symbol, tf, candles);

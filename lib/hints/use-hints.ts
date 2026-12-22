@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { DEFAULTS } from "@/config/defaults";
 import type { BookStatus } from "@/lib/book/book-engine";
 import { hintSound } from "@/lib/notify/filter";
 import type { SoundPlayer } from "@/lib/notify/sounds";
 import { useServerStream } from "@/lib/stream/use-server-stream";
+import { isStale } from "@/lib/chart/stale";
 import type { Settings, TF } from "@/lib/types";
 import { readHintsHidden, writeHintsHidden } from "@/lib/view-state";
 import { BookWatch } from "./book-watch";
@@ -20,16 +22,16 @@ export interface UseHintsOptions {
   player: Pick<SoundPlayer, "play">;
   /** Exchange clock minus ours, ms. */
   clockOffsetMs: number;
-  /** Local time of the chart's last kline event. */
-  lastDataAt: { readonly current: number };
+  /** Local time of the last market data from the exchange. */
+  lastDataAt: () => number;
 }
 
 export interface UseHints extends HintView {
   dismiss: (id: string) => void;
   /** `H` and the switch in the history panel. */
   toggleHidden: () => void;
-  /** Evaluates the client rules now: a candle of the chart closed, or its data went stale. */
-  evaluate: () => void;
+  /** A candle of the chart closed: the client rules are evaluated at once. */
+  candleClosed: () => void;
   /** Status of the shown order book; a null key while the strip is hidden. */
   bookStatus: (key: string | null, status: BookStatus) => void;
 }
@@ -43,8 +45,8 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const [center] = useState(() => new HintCenter());
   const [book] = useState(() => new BookWatch());
   const view = useSyncExternalStore(center.subscribe, center.get, center.get);
-  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs });
-  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs }; });
+  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt });
+  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt }; });
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
   useEffect(() => center.configure(settings.hints), [center, settings.hints]);
@@ -69,7 +71,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     const outbox = new HintOutbox();
     const runner = new ClientHintRunner({
       chart: () => latest.current,
-      context: () => ({ dataAgeMs: Date.now() - lastDataAt.current, bookLostMs: book.lostMs(Date.now()) }),
+      context: () => ({ dataAgeMs: Date.now() - latest.current.lastDataAt(), bookLostMs: book.lostMs(Date.now()) }),
       now: () => Date.now() + latest.current.clockOffsetMs,
       enabled: (id) => hintRuleSettings(latest.current.settings.hints, id).enabled,
       onRaised: (raised) => {
@@ -80,11 +82,19 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     });
     runnerRef.current = runner;
     runner.start();
+    // H16 must not wait for the next second: 5 s without data plus a whole tick would use up its 6 s (PRD §11.4)
+    let stale = false;
+    const watch = setInterval(() => {
+      const now = isStale(Date.now(), latest.current.lastDataAt());
+      if (now && !stale) runner.evaluate();
+      stale = now;
+    }, DEFAULTS.hints.staleCheckMs);
     return () => {
+      clearInterval(watch);
       runner.stop();
       runnerRef.current = null;
     };
-  }, [center, book, lastDataAt]);
+  }, [center, book]);
 
   const dismiss = useCallback((id: string) => center.dismiss(id), [center]);
   const toggleHidden = useCallback(() => {
@@ -92,7 +102,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     center.setHidden(hidden);
     writeHintsHidden(hidden);
   }, [center]);
-  const evaluate = useCallback(() => runnerRef.current?.evaluate(), []);
+  const candleClosed = useCallback(() => runnerRef.current?.evaluate(), []);
   const bookStatus = useCallback((key: string | null, status: BookStatus) => book.update(key, status, Date.now()), [book]);
-  return { ...view, dismiss, toggleHidden, evaluate, bookStatus };
+  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus };
 }

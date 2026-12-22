@@ -9,7 +9,7 @@ export class HintHub {
     return () => this.listeners.delete(listener);
   }
 
-  push(hint: Hint): void {
-    for (const listener of this.listeners) listener(hint);
+  push(hints: readonly Hint[]): void {
+    for (const hint of hints) for (const listener of this.listeners) listener(hint);
   }
 }

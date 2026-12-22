@@ -30,6 +30,7 @@ import { useRating, useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Hint, Settings, Side, Signal, TF } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { nextHtfLevels } from "@/lib/levels/period";
+import { browserWsManager } from "@/lib/ws/browser-manager";
 import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 
 // The symbol and timeframe the trader left on come from the server settings (PRD §5); the terminal
@@ -261,13 +262,17 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   }, []);
 
   // Hints of the chart (PRD §11): cards, markers, history behind the bell
-  const hints = useHints({ symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt });
-  const { evaluate: evaluateHints, toggleHidden: toggleHintsHidden } = hints;
+  // A quiet symbol may trade less often than every 5 s; its mark price still comes every second. So H16 asks for any data
+  // on the market socket, while the yellow frame speaks of the candles alone
+  const lastMarketDataAt = useCallback(
+    () => Math.max(lastDataAt.current, browserWsManager().health().find((r) => r.route === "market")?.lastMessageAt ?? 0), [],
+  );
+  const hints = useHints({ symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt: lastMarketDataAt });
+  const { candleClosed, toggleHidden: toggleHintsHidden } = hints;
   const onLastCandle = useCallback((candle: Candle) => {
     setLastCandle(candle);
-    if (candle.closed) evaluateHints();
-  }, [evaluateHints]);
-  useEffect(() => { if (stale) evaluateHints(); }, [stale, evaluateHints]); // H16 comes with the frame, not up to 1 s later
+    if (candle.closed) candleClosed();
+  }, [candleClosed]);
   const toggleHints = useCallback(() => showPanel(panel === "hints" ? null : "hints"), [panel, showPanel]);
   // A click in the history opens the Hint's symbol and scrolls to its candle, on the timeframe that is shown
   const [scrollTo, setScrollTo] = useState<{ symbol: string; t: number } | null>(null);
