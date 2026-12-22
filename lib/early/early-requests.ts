@@ -27,10 +27,12 @@ type WithEarly = typeof globalThis & { [KEY]?: Record<string, EarlyRequest | und
 /**
  * The inline script. Written as text, not as a function turned into text: a bundler may rewrite a function so that it
  * needs helpers which do not exist yet. The settings are handed on only after the candles were asked for, so the page
- * can never be faster than its own early request. The same address as `klinesUrl`, checked by a test.
+ * can never be faster than its own early request. The same address as `klinesUrl`, checked by a test. It is an async
+ * module script (an ordinary inline one would wait for the stylesheet above it), so the page may in theory be first: then
+ * the script does nothing.
  */
 export const EARLY_REQUESTS_SCRIPT = `(function(){
-var early=window.${KEY}={};
+if(window.${KEY})return;var early=window.${KEY}={};
 function get(url,then){
 var json=fetch(url).then(function(r){if(!r.ok)throw new Error(url+" answered "+r.status);return r.json()}).then(then||function(x){return x});
 json.catch(function(){});
@@ -42,9 +44,9 @@ return s})
 
 /** The early answer for `url`, once; null when there is none, or it is too old. A failed one resolves to null too. */
 export function takeEarly(url: string): Promise<unknown> | null {
-  const early = (globalThis as WithEarly)[KEY];
-  const request = early?.[url];
-  if (!early || !request) return null;
+  const early = ((globalThis as WithEarly)[KEY] ??= {}); // set by the page itself, it tells a late script to stay out
+  const request = early[url];
+  if (!request) return null;
   delete early[url];
   if (Date.now() - request.at > MAX_AGE_MS) return null;
   return request.json.catch(() => null);

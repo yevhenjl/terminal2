@@ -29,8 +29,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <head>
-        {/* ahead of the stylesheet and the scripts: the settings and the chart's candles are on their way while those load */}
-        <script dangerouslySetInnerHTML={{ __html: EARLY_REQUESTS_SCRIPT }} />
+        {/* The settings and the chart's candles are asked for while the stylesheet and the scripts load. An async module,
+            because an ordinary inline script waits for the stylesheets before it */}
+        <script type="module" async dangerouslySetInnerHTML={{ __html: EARLY_REQUESTS_SCRIPT }} />
       </head>
       <body className="flex min-h-full flex-col bg-background text-foreground">{children}</body>
     </html>

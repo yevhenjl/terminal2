@@ -146,7 +146,8 @@ test("SR thresholds: a change saves the whole `srThresholds`; what is out of ord
   expect(onChange).toHaveBeenLastCalledWith({ takerFeeBps: 7 });
   cleanup();
 
-  const second = setup({ settings: { ...defaultSettings(), srThresholds: { ...base, natr5: { ...base.natr5, zeroAbovePct: 2 } } } });
+  const second = setup({ settings: { ...defaultSettings(), takerFeeBps: 3.6, srThresholds: { ...base, natr5: { ...base.natr5, zeroAbovePct: 2 } } } });
+  expect((screen.getByLabelText("Комиссия тейкера, %") as HTMLInputElement).value).toBe("0.036");
   fireEvent.click(screen.getByRole("button", { name: "Пороги рейтинга по умолчанию" }));
   expect(second.onChange).toHaveBeenLastCalledWith({ srThresholds: base, takerFeeBps: 5 });
 });

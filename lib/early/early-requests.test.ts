@@ -47,6 +47,13 @@ test("another symbol, timeframe or page of history does not take the early candl
   expect(urls().slice(2)).toEqual([klinesUrl("BTCUSDT", "15m", 1000), klinesUrl("龙虾USDT", "15m", 500, 5)]);
 });
 
+test("a script that runs after the page's own first request does nothing", async () => {
+  await fetchSettings();
+  runScript();
+  await fetchKlines("龙虾USDT", "15m", 1000);
+  expect(urls()).toEqual(["/api/settings", chartUrl]);
+});
+
 test("a failed early request is asked again by the page", async () => {
   fetchMock.mockResolvedValueOnce(new Response("{}", { status: 503 }));
   runScript();

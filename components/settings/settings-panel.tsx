@@ -297,8 +297,10 @@ function SrWeightsField({ weights, onChange }: { weights: Settings["srWeights"];
 }
 
 const USDT_PER_MILLION = 1_000_000;
-// Percent in the field, basis points in the settings; rounded, because 0.07 × 100 is 7.000000000000001
+// Percent in the field, basis points in the settings; rounded, because 0.07 × 100 is 7.000000000000001 and 3.6 / 100 is
+// 0.036000000000000004
 const pctToBps = (pct: number) => Number((pct * 100).toFixed(6));
+const bpsToPct = (bps: number) => Number((bps / 100).toFixed(8));
 
 /**
  * Thresholds of the Scalp Rating (PRD §10.6: the filters, the NATR₅ range, the penalties and their points) and the taker
@@ -331,6 +333,7 @@ function SrThresholdsField({ thresholds: t, takerFeeBps, onChange, onFeeChange, 
         <NumberField label="Лучший NATR₅ от, %" value={t.natr5.fullFromPct} onCommit={(fullFromPct) => setNatr({ fullFromPct })} />
         <NumberField label="Лучший NATR₅ до, %" value={t.natr5.fullToPct} onCommit={(fullToPct) => setNatr({ fullToPct })} />
       </div>
+      <p className="text-xs text-muted-foreground">Пороги NATR₅ идут по возрастанию: не ниже, лучший от, лучший до, не выше. Иначе значение не сохранится</p>
       <p className="text-xs text-muted-foreground">Штрафы: условие и сколько баллов снять (0 — выключен)</p>
       <div className="grid grid-cols-2 items-end gap-2">
         <NumberField label="Перегрев: от EMA20 дальше, ATR" value={t.overheatAtr} onCommit={(overheatAtr) => set({ overheatAtr })} />
@@ -341,7 +344,7 @@ function SrThresholdsField({ thresholds: t, takerFeeBps, onChange, onFeeChange, 
         <NumberField label="Списание funding: баллы" value={t.penalties.fundingSoon} min={0} max={100} onCommit={(fundingSoon) => setPoints({ fundingSoon })} />
         <NumberField label="Пила: CHOP выше (и для H17)" value={t.chopThreshold} min={0} max={100} onCommit={(chopThreshold) => set({ chopThreshold })} />
         <NumberField label="Пила: баллы" value={t.penalties.chop} min={0} max={100} onCommit={(chop) => setPoints({ chop })} />
-        <NumberField label="Комиссия тейкера, %" value={takerFeeBps / 100} min={0} max={1} onCommit={(pct) => onFeeChange(pctToBps(pct))} />
+        <NumberField label="Комиссия тейкера, %" value={bpsToPct(takerFeeBps)} min={0} max={1} onCommit={(pct) => onFeeChange(pctToBps(pct))} />
         <button
           type="button" disabled={isDefault} onClick={onReset} aria-label="Пороги рейтинга по умолчанию"
           className="h-8 rounded-md border border-input px-2 text-xs text-foreground disabled:opacity-50"

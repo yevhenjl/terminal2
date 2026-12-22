@@ -92,6 +92,43 @@ describe("history load and live updates", () => {
     expect(fetchHistory).toHaveBeenCalledTimes(2);
   });
 
+  test("the same for a repair after a reconnect: a candle that closed between its answer and the first event is loaded again", async () => {
+    const forming = history.at(-1)!;
+    const closed = { ...forming, c: forming.c + 5, closed: true };
+    const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>()
+      .mockResolvedValueOnce(history).mockResolvedValueOnce(history.slice(-50)).mockResolvedValue([closed]);
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    const event = (t: number) => ({ ...stream.events[4], k: { ...stream.events[4].k, t } });
+    server.push("market", event(forming.t));
+    server.dropAll();
+    await advance(5000);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    server.push("market", event(forming.t + STEP));
+    await advance(0);
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    expect(log.repairs.at(-1)!.at(-2)).toMatchObject({ t: forming.t, c: closed.c, closed: true });
+  });
+
+  test("a first event that comes while a repair runs is compared with the repair's answer", async () => {
+    const forming = history.at(-1)!;
+    const closed = { ...forming, c: forming.c + 5, closed: true };
+    let answer!: (c: Candle[]) => void;
+    const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>().mockResolvedValueOnce(history)
+      .mockImplementationOnce(() => new Promise((r) => (answer = r))).mockResolvedValue([closed]);
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    server.dropAll();
+    await advance(5000);
+    server.push("market", { ...stream.events[4], k: { ...stream.events[4].k, t: forming.t + STEP } });
+    answer(history.slice(-50)); // still forming in it
+    await advance(0);
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    expect(log.repairs.at(-1)!.at(-2)).toMatchObject({ t: forming.t, c: closed.c, closed: true });
+  });
+
   test("the same when the live events came before the history's answer", async () => {
     let resolveHistory!: (c: Candle[]) => void;
     const fetchHistory = vi.fn<(limit: number) => Promise<Candle[]>>()

@@ -10,6 +10,7 @@
 
 import { parseArgs } from "node:util";
 import { chromium, type Browser } from "@playwright/test";
+import { DOWN_COLOR, UP_COLOR } from "../lib/chart/price-line";
 
 const TARGET_MS = 1500;
 const TIMEOUT_MS = 30_000;
@@ -44,15 +45,33 @@ async function open(browser: Browser, url: string, cpu: number, delayMs: number)
         await route.continue();
       });
     }
-    await page.addInitScript(() => {
+    await page.addInitScript((colors) => {
+      const rgb = colors.map((hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)));
+      // candles really are on the canvas: their data may be set a frame before they are drawn
+      const drawn = (chart: HTMLElement) => [...chart.querySelectorAll("canvas")].some((canvas) => {
+        if (canvas.width < 600 || canvas.height < 200) return false;
+        // a strip in the middle: with 150 candles on the screen some of them cross it
+        const strip = canvas.getContext("2d")!.getImageData(Math.round(canvas.width / 2), 0, 60, canvas.height).data;
+        for (let i = 0; i < strip.length; i += 4) {
+          if (rgb.some(([r, g, b]) => strip[i] === r && strip[i + 1] === g && strip[i + 2] === b)) return true;
+        }
+        return false;
+      });
       const look = () => {
         const chart = document.querySelector<HTMLElement>('[data-testid="candle-chart"]');
-        // the chart draws in the frame after its data was set: that one's start is the end of this one
-        if (Number(chart?.dataset.bars ?? 0) > 0) requestAnimationFrame(() => performance.mark("chart-painted"));
-        else requestAnimationFrame(look);
+        if (chart && Number(chart.dataset.bars ?? 0) > 0) {
+          // a message is handled right after this frame, a next frame could wait behind other work
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = () => {
+            const at = performance.now();
+            if (drawn(chart)) performance.mark("chart-painted", { startTime: at });
+            else requestAnimationFrame(look);
+          };
+          port2.postMessage(null);
+        } else requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
-    });
+    }, [UP_COLOR, DOWN_COLOR]);
     await page.goto(url, { waitUntil: "commit" });
     await page.waitForFunction(() => performance.getEntriesByName("chart-painted").length > 0, null, { timeout: TIMEOUT_MS });
     return await page.evaluate(() => {
