@@ -26,20 +26,21 @@ export function HeaderMarket({ ticker, fallbackPrice, clockOffsetMs = 0 }: Heade
 
   return (
     <>
-      <span className="font-mono text-sm tabular-nums" data-testid="last-price">{price === null ? DASH : price}</span>
-      <span className={`font-mono text-xs tabular-nums ${tone(t.changePct24h)}`} data-testid="change-24h" title="Изменение за 24 ч">
-        {formatChange24h(t.changePct24h)}
-      </span>
-      <span className="text-xs text-muted-foreground" title="Mark price">
-        Mark <span className="font-mono tabular-nums text-foreground" data-testid="mark-price">{t.markPrice ?? DASH}</span>
-      </span>
-      <span className="text-xs text-muted-foreground" title="Funding, приведённый к 8 ч">
-        Funding{" "}
-        <span className={`font-mono tabular-nums ${tone(t.funding8h)}`} data-testid="funding">{formatFunding8h(t.funding8h)}</span>
-        <span className="ml-1 font-mono tabular-nums" data-testid="funding-timer">
-          {untilFunding === null ? DASH : formatFundingCountdown(untilFunding)}
-        </span>
-      </span>
+      <div className="font-mono text-xs leading-4 tabular-nums">
+        <div className="text-sm leading-4" data-testid="last-price">{price === null ? DASH : price}</div>
+        <div className={tone(t.changePct24h)} data-testid="change-24h" title="Изменение за 24 ч">{formatChange24h(t.changePct24h)}</div>
+      </div>
+      <div className="text-xs leading-4 text-muted-foreground" title="Mark price">
+        <div>Mark</div>
+        <div className="font-mono text-[11px] tabular-nums text-foreground" data-testid="mark-price">{t.markPrice ?? DASH}</div>
+      </div>
+      <div className="text-xs leading-4 text-muted-foreground" title="Funding, приведённый к 8 ч, и время до списания">
+        <div>Funding</div>
+        <div className="font-mono text-[11px] tabular-nums">
+          <span className={tone(t.funding8h)} data-testid="funding">{formatFunding8h(t.funding8h)}</span>{" "}
+          <span data-testid="funding-timer">{untilFunding === null ? DASH : formatFundingCountdown(untilFunding)}</span>
+        </div>
+      </div>
     </>
   );
 }
