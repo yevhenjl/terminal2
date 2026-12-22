@@ -17,9 +17,11 @@ export interface Liquidation {
 
 const forceOrder = z.object({
   e: z.literal("forceOrder"),
-  // symbol type since the merge of the COIN-M streams into this endpoint: 1 = USDⓈ-M, 2 = COIN-M
-  st: z.number().optional(),
-  o: z.object({ s: z.string(), S: z.enum(["BUY", "SELL"]), ap: decimal, z: decimal, T: z.number() }),
+  o: z.object({
+    s: z.string(), S: z.enum(["BUY", "SELL"]), ap: decimal, z: decimal, T: z.number(),
+    // symbol type since the merge of the COIN-M streams into this endpoint: 1 = USDⓈ-M, 2 = COIN-M
+    st: z.number().optional(),
+  }),
 });
 
 /**
@@ -32,7 +34,7 @@ export function parseLiquidation(raw: unknown): Liquidation | "invalid" | null {
   if (typeof raw !== "object" || raw === null || (raw as { e?: unknown }).e !== "forceOrder") return null;
   const parsed = forceOrder.safeParse(raw);
   if (!parsed.success) return "invalid";
-  if (parsed.data.st === 2) return null;
+  if (parsed.data.o.st === 2) return null;
   const { s, S, ap, z: filled, T } = parsed.data.o;
   const usdt = ap * filled;
   if (!(usdt > 0)) return null;

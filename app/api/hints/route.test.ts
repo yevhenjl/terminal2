@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { openDb } from "@/lib/db/open";
+import { hintEvent } from "@/lib/hints/events";
 import { HintJournal } from "@/lib/hints/journal";
 import { makeHint } from "@/lib/hints/rules";
 
@@ -26,9 +27,16 @@ test("refuses a malformed body, an unknown rule and a rule of the server", async
   expect((await post({ hints: [] })).status).toBe(400);
   expect((await post({ hints: [{ ...h16, id: "toString:1", ruleId: "toString" }] })).status).toBe(400);
   expect((await post({ hints: [{ ...h16, id: "H03:1", ruleId: "H03" }] })).status).toBe(400);
-  expect((await post({ hints: [{ ...h16, id: "H16:z", symbol: "btc; drop" }] })).status).toBe(400);
+  expect((await post({ hints: [{ ...h16, id: "H16:z", symbol: "" }] })).status).toBe(400);
   // an id of another rule would keep that rule's real Hint out of the table
   expect((await post({ hints: [{ ...h16, id: "H03:b1:confirmed" }] })).status).toBe(400);
   expect((await post({ hints: [{ ...h16, id: "H16:big", payload: { reason: "x".repeat(1000) } }] })).status).toBe(400);
   expect(journal.recent()).toHaveLength(before);
+});
+
+test("a Hint of a symbol with a non-Latin name goes through, and does not take the others of its event with it", async () => {
+  const other = makeHint({ ruleId: "H16", ts: 2000, symbol: "龙虾USDT", tf: "5m", payload: { reason: "ws" } });
+  expect(hintEvent.parse({ ts: 2000, hints: [h16, other] }).hints).toHaveLength(2);
+  expect((await post({ hints: [other] })).status).toBe(204);
+  expect(journal.recent(1)[0].symbol).toBe("龙虾USDT");
 });

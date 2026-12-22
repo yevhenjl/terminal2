@@ -6,7 +6,8 @@ import { HINT_CATALOG, isHintRuleId } from "./rules";
 const hint = z.object({
   id: z.string().min(1).max(200),
   ts: z.number().int(),
-  symbol: z.string().regex(/^[A-Z0-9]{2,20}$/),
+  // not only Latin letters: Binance lists symbols like 龙虾USDT, and one refused Hint would lose its whole event
+  symbol: z.string().min(1).max(30),
   tf: z.enum(["1m", "5m", "15m", "1h"]).optional(),
   ruleId: z.string(),
   severity: z.enum(["info", "warning", "critical"]),
