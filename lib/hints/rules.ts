@@ -118,6 +118,10 @@ const atMost = (value: number, threshold: number, active: boolean): boolean =>
 const below = (value: number, threshold: number, active: boolean): boolean =>
   value < (active ? threshold * (1 + CFG.hysteresisFrac) : threshold);
 
+/** The spread is past both thresholds of H19; without a tickSize it never is: a few ticks would pass for a wide spread. */
+export const isWideSpread = ({ bps, medianBps, ticks }: Omit<SpreadReading, "wideSec">, active: boolean): boolean =>
+  medianBps > 0 && ticks !== null && atLeast(ticks, CFG.spread.minTicks, active) && above(bps, CFG.spread.mult * medianBps, active);
+
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 /** Prices are bin middles, so float noise would show: 12 significant digits are more than any tick needs. */
 const roundPrice = (value: number) => Number(value.toPrecision(12));
@@ -277,7 +281,7 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     return { side, pct: Math.round(Math.abs(value) * 100) };
   }, (p) => String(p.side)),
   bookRule("H19", ({ spread, active }) =>
-    spread !== null && spread.medianBps > 0 && above(spread.bps, CFG.spread.mult * spread.medianBps, active)
+    spread !== null && isWideSpread(spread, active) && (active || spread.wideSec >= CFG.spread.holdSec)
       ? { bps: round(spread.bps, 3), median: round(spread.medianBps, 3) } : null),
   chartRule("H15", ({ chart, nowMs }) => {
     const candles = justClosed(chart, CFG.divergence.bars, nowMs);

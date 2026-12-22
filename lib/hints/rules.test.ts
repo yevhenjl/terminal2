@@ -222,7 +222,7 @@ test("the book and spread rules know no timeframe: switching it repeats nothing"
   const engine = new HintEngine(CLIENT_RULES);
   const ctx: ClientHintContext = {
     ...CALM, walls: [wall("bid", 996, 0.1)], pulledWalls: [{ side: "bid", price: 1, usdt: 1, leftUsdt: 0 }],
-    imbalance: { value: 0.9, heldMs: 60_000 }, spread: { bps: 9, medianBps: 1 },
+    imbalance: { value: 0.9, heldMs: 60_000 }, spread: { bps: 9, medianBps: 1, ticks: 9, wideSec: 5 },
   };
   const { raised } = engine.step({ symbol: "BTCUSDT", tf: "1m" }, ctx, 0);
   expect(raised.map((h) => h.ruleId)).toEqual(["H06", "H07", "H13", "H19"]);
@@ -255,9 +255,9 @@ test("H13: |I| from 0.4 for more than 10 s; lets go under 0.34; the other side i
   expect(at(0.33, 0, 123).ended).toBe(1);
 });
 
-test("H19: a spread over 3 medians of its hour; lets go 15% below; repeats after 5 minutes", () => {
+test("H19: a spread over 3 medians of its hour and 5 ticks, 5 seconds in a row; lets go 15% below; repeats after 5 minutes", () => {
   const step = clientRule("H19");
-  const at = (bps: number, sec: number, medianBps = 1) => step({ spread: { bps, medianBps } }, sec);
+  const at = (bps: number, sec: number, medianBps = 1, ticks: number | null = 100, wideSec = 5) => step({ spread: { bps, medianBps, ticks, wideSec } }, sec);
   expect(at(3, 0)).toEqual(NOTHING);
   expect(at(1, 1, 0)).toEqual(NOTHING);
   expect(at(3.01, 2).hint).toMatchObject({
@@ -267,6 +267,14 @@ test("H19: a spread over 3 medians of its hour; lets go 15% below; repeats after
   expect(at(2.55, 4).ended).toBe(1);
   expect(at(9, 301)).toEqual(NOTHING);
   expect(at(9, 302).raised).toBe(1);
+  expect(at(1, 303).ended).toBe(1);
+  // a median of one tick: 3 and 4 ticks are ordinary, 5 are a wide spread
+  expect(at(9, 700, 1, 4)).toEqual(NOTHING);
+  expect(at(9, 701, 1, null)).toEqual(NOTHING);
+  expect(at(9, 702, 1, 5, 4)).toEqual(NOTHING); // not yet 5 seconds in a row
+  expect(at(9, 703, 1, 5, 5).raised).toBe(1);
+  expect(at(2.6, 704, 1, 5, 0)).toEqual(NOTHING); // a Hint that is shown stays by the hysteresis alone
+  expect(at(9, 705, 1, 4).ended).toBe(1);
 });
 
 test("a rule's own timeframe wins over the evaluation's; restored Hints keep their cooldown", () => {
