@@ -3,6 +3,8 @@
 import { AssetStore } from "@/lib/assets/asset-store";
 import { diffEvent, signalEvent, snapshotEvent, tickersEvent } from "@/lib/screener/events";
 import { ratingEvent } from "@/lib/rating/events";
+import { liquidationsEvent } from "@/lib/liquidations/events";
+import { LiquidationHub } from "@/lib/liquidations/hub";
 import { RatingStore } from "@/lib/rating/rating-store";
 import { SignalStore } from "@/lib/signals/signal-store";
 
@@ -16,6 +18,7 @@ export class ServerStream {
   readonly assets = new AssetStore();
   readonly signals = new SignalStore();
   readonly ratings = new RatingStore();
+  readonly liquidations = new LiquidationHub();
   private source: EventSource | null = null;
   private users = 0;
 
@@ -50,19 +53,25 @@ export class ServerStream {
       this.assets.applySnapshot(e);
       this.signals.applySnapshot(e);
       this.ratings.apply(e.rating);
+      this.liquidations.connected();
     });
     on("tickers", (raw) => tickersEvent.parse(raw), (e) => this.assets.applyTickers(e));
     on("diff", (raw) => diffEvent.parse(raw), (e) => this.signals.applyDiff(e));
     on("rating", (raw) => ratingEvent.parse(raw), (e) => this.ratings.apply(e));
+    on("liquidations", (raw) => liquidationsEvent.parse(raw), (e) => this.liquidations.push(e.rows));
     on("signal", (raw) => signalEvent.parse(raw), (e) => this.signals.applySignal(e));
     source.onopen = () => this.assets.setConnected(true);
-    source.onerror = () => this.assets.setConnected(false);
+    source.onerror = () => {
+      this.assets.setConnected(false);
+      this.liquidations.disconnected();
+    };
   }
 
   private close(): void {
     this.source?.close();
     this.source = null;
     this.assets.setConnected(false);
+    this.liquidations.disconnected();
   }
 }
 

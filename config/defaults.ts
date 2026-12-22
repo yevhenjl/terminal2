@@ -464,6 +464,13 @@ export const DEFAULTS = {
   liq: {
     // Liquidations of one side within windowSec reach the TurnoverThreshold
     cascade: { minUsdt: 100_000, turnoverMult: 0.5, turnoverAvgMin: 60, windowSec: 60 },
+    // Rows of the `liquidations` table live this long (PRD §8)
+    retentionDays: 7,
+    // Chart markers (PRD §8): small below mediumUsdt, large from largeUsdt on; `size` multiplies the chart library's
+    // marker, which is never drawn below 12 px, so a multiplier under 1 would look like 1
+    marker: { mediumUsdt: 50_000, largeUsdt: 500_000, size: { small: 1, medium: 1.6, large: 2.5 } },
+    // The page asks for the stored liquidations again this long after a failed request
+    historyRetrySec: 5,
   },
 
   rvol: { projectionMinFrac: 0.25 },

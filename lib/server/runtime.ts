@@ -22,6 +22,8 @@ import { OiFallback } from "./oi-fallback";
 import { loadFundingInfo } from "./funding-info";
 import { RatingEngine } from "@/lib/rating/rating-engine";
 import { RatingSnapshots } from "@/lib/rating/snapshots";
+import { LiquidationStore } from "@/lib/liquidations/store";
+import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { consoleLogger } from "@/lib/log";
 import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
@@ -51,6 +53,7 @@ interface Runtime {
   bybitOi: BybitOiService | null;
   focus: FocusStore;
   oiFallback: OiFallback | null;
+  liquidations: LiquidationStore | null;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -66,6 +69,7 @@ function runtime(): Runtime {
     bybitOi: null,
     focus: new FocusStore(),
     oiFallback: null,
+    liquidations: null,
   });
 }
 
@@ -138,6 +142,7 @@ export function screenerEngine(): ScreenerEngine {
       oiChange15m: (symbol) => bybitOi().change15mPct(symbol) ?? oiFallback().changePct(symbol, DEFAULTS.bybit.oiChangeMin),
       breakout,
       rating,
+      liquidations: new LiquidationTracker({ ws, store: liquidationStore }),
     });
     let snapshots: RatingSnapshots | null = null;
     rt.screener.onEvent((event) => {
@@ -213,6 +218,11 @@ export function bybitOi(): BybitOiService {
     });
   }
   return rt.bybitOi;
+}
+
+/** The `liquidations` table (PRD §8), written by the screener's tracker and read by `/api/liquidations`. */
+export function liquidationStore(): LiquidationStore {
+  return (runtime().liquidations ??= new LiquidationStore(settingsDb()));
 }
 
 /** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */

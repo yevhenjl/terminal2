@@ -148,6 +148,8 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
   );
+  // the page asks for the stored liquidations at every (re)connection of `/api/stream`: none unless a test routes its own
+  await page.route("**/api/liquidations*", (route) => route.fulfill({ json: { minutes: [] } }));
   await page.route("**/api/health", (route) =>
     route.fulfill({
       json: { rest: { status: "ok", retryAfterSec: 0, resumeAt: null }, clock: { offsetMs: 12, warning: false }, warnings: [] },

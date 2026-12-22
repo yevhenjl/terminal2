@@ -57,6 +57,20 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX rating_snapshots_ts ON rating_snapshots (ts);
     CREATE INDEX rating_snapshots_symbol_ts ON rating_snapshots (symbol, ts)`,
   },
+  {
+    id: 4,
+    // Liquidations (PRD §8, T29): what `!forceOrder@arr` reported, summed per symbol, minute (`ts`, its open time) and
+    // side (`long` = longs were liquidated). A lower bound: the stream sends one liquidation per symbol and second.
+    sql: `CREATE TABLE liquidations (
+      symbol TEXT NOT NULL,
+      ts     INTEGER NOT NULL,
+      side   TEXT NOT NULL,
+      usdt   REAL NOT NULL,
+      count  INTEGER NOT NULL,
+      PRIMARY KEY (symbol, ts, side)
+    ) WITHOUT ROWID;
+    CREATE INDEX liquidations_ts ON liquidations (ts)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

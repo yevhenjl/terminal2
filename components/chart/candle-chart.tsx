@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
   createChart,
+  createSeriesMarkers,
   TickMarkType,
   LineStyle,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type MouseEventParams,
   type Time,
 } from "lightweight-charts";
@@ -44,6 +46,9 @@ import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
 import { formatAbsorb, hourTurnoverPerMin, wallMarketContext } from "@/lib/book/walls";
 import { TapeBubblesPrimitive } from "@/lib/tape/bubbles-primitive";
 import type { TapeStore } from "@/lib/tape/tape-store";
+import { LiquidationFeed } from "@/lib/liquidations/feed";
+import { candleLiquidations } from "@/lib/liquidations/markers";
+import { serverStream } from "@/lib/stream/server-stream";
 import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
@@ -149,6 +154,9 @@ export function CandleChart({
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
+  const liqMarkersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const liqFeedRef = useRef<LiquidationFeed | null>(null);
+  const drawLiquidationsRef = useRef<() => void>(() => {});
   // the tape of the shown symbol, read by the book frame handler for the Walls' fills
   const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
@@ -271,8 +279,10 @@ export function CandleChart({
     const bubblesPrimitive = new TapeBubblesPrimitive();
     seriesRef.current.attachPrimitive(bubblesPrimitive);
     bubblesRef.current = bubblesPrimitive;
+    liqMarkersRef.current = createSeriesMarkers<Time>(seriesRef.current, []);
     return () => {
       chart.remove();
+      liqMarkersRef.current = null;
       bubblesRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
@@ -335,6 +345,52 @@ export function CandleChart({
       container.dataset.tapeBubbles = "";
     };
   }, [tape, symbol, tf]);
+
+  // Liquidations of the symbol (PRD §8): the stored minutes and the live ones from `/api/stream`, whatever the timeframe
+  useEffect(() => {
+    const stream = serverStream();
+    const feed = new LiquidationFeed({ symbol, hub: stream.liquidations, onChange: () => drawLiquidationsRef.current() });
+    liqFeedRef.current = feed;
+    feed.start();
+    const release = stream.retain();
+    return () => {
+      feed.stop();
+      release();
+      liqFeedRef.current = null;
+    };
+  }, [symbol]);
+
+  // Their markers, summed per candle: red circles above the candle for liquidated longs, green ones below for shorts, the
+  // sum on the large ones only
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const candleMs = tfMs(tf);
+    let drawn = "";
+    const draw = () => {
+      const feed = liqFeedRef.current;
+      if (!feed) return;
+      // after a switch the shown candles are the previous symbol's until the new ones arrive
+      const candles = container.dataset.key === `${symbol}|${tf}` ? shownRef.current : [];
+      // called on every kline event: nothing to do unless a candle or a liquidation was added
+      const state = `${feed.version()}:${candles.length}:${candles[0]?.t}:${candles.at(-1)?.t}`;
+      if (state === drawn) return;
+      drawn = state;
+      const sums = candleLiquidations(feed.minutes(), candles, candleMs);
+      liqMarkersRef.current?.setMarkers(sums.map(({ t, side, usdt, tier }) => ({
+        time: (t / 1000) as Time, shape: "circle", size: DEFAULTS.liq.marker.size[tier],
+        position: side === "long" ? "aboveBar" : "belowBar", color: side === "long" ? DOWN_COLOR : UP_COLOR,
+        ...(tier === "large" && { text: formatUsdt(usdt) }),
+      })));
+      // Read by the e2e tests: the markers themselves are drawn on the canvas
+      container.dataset.liquidations = sums.map((s) => `${s.t}:${s.side}:${Math.round(s.usdt)}:${s.tier}`).join(" ");
+    };
+    drawLiquidationsRef.current = draw;
+    draw();
+    return () => {
+      drawLiquidationsRef.current = () => {};
+    };
+  }, [symbol, tf]);
 
   // Volume pane: bars, SMA20 and the projection of the forming candle, or delta, or CVD (PRD §8)
   useEffect(() => {
@@ -998,6 +1054,7 @@ export function CandleChart({
       renderOiRef.current();
       rebuildFibRef.current();
       rebuildVwapRef.current();
+      drawLiquidationsRef.current();
     };
     const setForming = (candle: Candle | undefined) => {
       formingRef.current = candle ?? null;
@@ -1021,6 +1078,7 @@ export function CandleChart({
       rebuildVwapRef.current();
       container.dataset.bars = "0";
       container.dataset.key = "";
+      drawLiquidationsRef.current();
       setForming(undefined);
     }
 
@@ -1052,6 +1110,7 @@ export function CandleChart({
         shownRef.current = feed.candles() ?? shownRef.current;
         drawVolumeRef.current(false);
         rebuildFibRef.current();
+        drawLiquidationsRef.current();
         container.dataset.bars = String(feed.candles()?.length ?? 0);
         setForming(candle);
         callbacks.current.onLastCandle?.(candle);
