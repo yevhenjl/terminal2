@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import klines from "@/fixtures/binance/klines-BTCUSDT-5m-120.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
 import type { Candle } from "@/lib/types";
-import { candleDelta, cvd } from "./delta";
+import { candleDelta, cvd, cvdDivergence } from "./delta";
 
 // fixtures/binance/klines-BTCUSDT-5m-120.json is a REST response exactly as Binance sent it
 const candles = parseKlineRows(klines.rows, klines.fetchedAt);
@@ -59,5 +59,24 @@ describe("CVD (PRD §8)", () => {
     const one: Candle[] = [{ t: 0, o: 1, h: 1, l: 1, c: 1, v: 1, qv: 10, takerBuyQv: 4, trades: 1, closed: true }];
     expect(cvd(one, { from: 5 })).toEqual([null]);
     expect(cvd([], "utcDay")).toEqual([]);
+  });
+});
+
+describe("price / CVD divergence (H15)", () => {
+  /** Candles by High, Low and Δ. */
+  const of = (...rows: [number, number, number][]): Candle[] =>
+    rows.map(([h, l, delta], t) => ({ t, o: l, h, l, c: h, v: 1, qv: 100, takerBuyQv: 50 + delta / 2, trades: 1, closed: true }));
+
+  test("a new High is a divergence only when the CVD has no new high; the same for a Low", () => {
+    expect(cvdDivergence(of([10, 5, 20], [11, 6, -10], [12, 7, 5]))).toBe("high"); // CVD 20, 10, 15
+    expect(cvdDivergence(of([10, 5, 20], [11, 6, -10], [12, 7, 11]))).toBeNull(); // 20, 10, 21
+    expect(cvdDivergence(of([10, 5, -20], [9, 4, 10], [8, 3, -5]))).toBe("low");
+    expect(cvdDivergence(of([10, 5, -20], [9, 4, 10], [8, 3, -11]))).toBeNull();
+    expect(cvdDivergence(of([10, 5, 20], [12, 6, -10], [12, 7, 5]))).toBeNull(); // the same High is no new one
+  });
+
+  test("a candle that takes both ends of the window says nothing", () => {
+    expect(cvdDivergence(of([10, 5, 20], [11, 6, -20], [12, 4, 10]))).toBeNull();
+    expect(cvdDivergence([])).toBeNull();
   });
 });

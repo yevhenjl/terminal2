@@ -11,6 +11,21 @@ export type VwapLine = { t: number; point: VwapPoint }[];
 /** Where the anchored VWAP starts: `manual` (Alt+Shift+click), `leg` (point A of the Swing Leg), or why it is not drawn. */
 export type VwapAnchorState = "manual" | "leg" | "noLeg" | "tooOld" | "loading";
 
+/** The session VWAP at the newest 1m candle, with its σ and the minutes it is made of. */
+export interface SessionVwap {
+  vwap: number;
+  sigma: number;
+  minutes: number;
+}
+
+/** Null while the session line is not drawn. */
+export function sessionVwap(model: Pick<VwapModel, "session" | "sessionFrom">, oneMinute: readonly Pick<Candle, "t">[], bands: VwapBands): SessionVwap | null {
+  const point = model.session.at(-1)?.point;
+  if (!point || oneMinute.length === 0) return null;
+  const from = Math.max(model.sessionFrom, oneMinute[0].t);
+  return { vwap: point.vwap, sigma: (point.upper1 - point.vwap) / bands[0], minutes: (point.t - from) / 60_000 + 1 };
+}
+
 export interface VwapModelInput {
   /** 1m candles of the symbol, ascending. */
   oneMinute: readonly Candle[];

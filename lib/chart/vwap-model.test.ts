@@ -3,7 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { lastSwingLeg } from "@/lib/fib/zigzag";
 import { vwapFrom } from "@/lib/indicators/vwap";
 import type { Candle } from "@/lib/types";
-import { buildVwapModel, hasMinuteGap, swingLegAnchorT } from "./vwap-model";
+import { buildVwapModel, hasMinuteGap, sessionVwap, swingLegAnchorT } from "./vwap-model";
 
 const MIN = 60_000;
 const now = Date.UTC(2026, 11, 19, 6, 30, 20);
@@ -104,4 +104,21 @@ describe("VWAP model (PRD §5)", () => {
     const model = buildVwapModel({ ...input(5 * MIN, day), oneMinute: [] });
     expect(model).toMatchObject({ session: [], anchored: [], anchor: "loading" });
   });
+});
+
+test("sessionVwap: the last point's VWAP and σ, and the minutes since 00:00 UTC or since the listing", () => {
+  const oneMinute = minutes(600);
+  const input = {
+    oneMinute, oneMinuteFromListing: false, bars: aggregate(oneMinute, 5 * MIN), tfMs: 5 * MIN, nowMs: now, manualT: null,
+    zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
+  };
+  const point = vwapFrom(oneMinute, day, [1, 2, 2.5]).at(-1)!;
+  const got = sessionVwap(buildVwapModel(input), oneMinute, DEFAULTS.vwap.bands)!;
+  expect(got.vwap).toBeCloseTo(point.vwap, 8);
+  expect(got.vwap + 2.5 * got.sigma).toBeCloseTo(point.upper25, 8);
+  expect(got.minutes).toBe(6 * 60 + 31); // 00:00 … 06:30
+  const listed = oneMinute.slice(-20);
+  expect(sessionVwap(buildVwapModel({ ...input, oneMinute: listed, oneMinuteFromListing: true }), listed, DEFAULTS.vwap.bands)!.minutes).toBe(20);
+  // too short a history: no session line, so nothing to be far from
+  expect(sessionVwap(buildVwapModel({ ...input, oneMinute: listed }), listed, DEFAULTS.vwap.bands)).toBeNull();
 });

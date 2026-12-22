@@ -34,7 +34,7 @@ import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { FibPrimitive } from "@/lib/fib/fib-primitive";
 import { buildFibGrid, roundToTick } from "@/lib/fib/levels";
-import { buildVwapModel, hasMinuteGap, type VwapAnchorState } from "@/lib/chart/vwap-model";
+import { buildVwapModel, hasMinuteGap, sessionVwap, type SessionVwap, type VwapAnchorState } from "@/lib/chart/vwap-model";
 import { VwapOverlay } from "@/lib/chart/vwap-overlay";
 import { BookClient } from "@/lib/book/book-client";
 import { BookStripPrimitive } from "@/lib/book/book-primitive";
@@ -49,10 +49,11 @@ import type { TapeStore } from "@/lib/tape/tape-store";
 import { LiquidationFeed } from "@/lib/liquidations/feed";
 import { candleLiquidations, liquidationMarkers } from "@/lib/liquidations/markers";
 import { serverStream } from "@/lib/stream/server-stream";
-import { HtfCache, HtfLevelsFeed } from "@/lib/levels/htf-levels-feed";
+import { HtfCache, HtfLevelsFeed, type HtfLevelsModel } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
 import { HintMarkerTooltip } from "@/components/hints/hint-marker-tooltip";
 import type { BookStatus } from "@/lib/book/book-engine";
+import type { ChartReader } from "@/lib/hints/chart-reading";
 import { HintHoverStore } from "@/lib/hints/marker-hover";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { OiLegend, VolumeLegend } from "@/components/chart/pane-legends";
@@ -107,6 +108,8 @@ export interface CandleChartProps {
   onBookStatus?: (key: string | null, status: BookStatus) => void;
   /** Every frame of the shown order book, for the book Hints; null when the strip shows none. */
   onBookFrame?: (frame: BookFrame | null) => void;
+  /** Gets a reader of the shown candles and lines, for the chart Hints; null when the chart is gone. */
+  onChartReader?: (read: ChartReader | null) => void;
 }
 
 const NO_HINTS: readonly Hint[] = [];
@@ -155,7 +158,7 @@ const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
   symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape,
-  hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame,
+  hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame, onChartReader,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -183,6 +186,11 @@ export function CandleChart({
   const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
   const fibZoneRef = useRef<readonly [number, number] | null>(null);
+  // The higher-timeframe levels and the session VWAP as they are drawn, for the chart Hints
+  const htfModelRef = useRef<HtfLevelsModel | null>(null);
+  const sessionVwapRef = useRef<SessionVwap | null>(null);
+  // The candle feed is live: not loading, and not repairing what a lost connection left out
+  const feedLiveRef = useRef(false);
   // Higher-timeframe candles and POCs seen so far: switching the levels back draws them at once (PRD §5)
   const [htfCache] = useState(() => new HtfCache());
   // Room the default zoom keeps free right of the last candle for the book strip, while it is shown (PRD §6)
@@ -229,7 +237,7 @@ export function CandleChart({
   const bookFrameRef = useRef<BookFrame | null>(null);
   const [stripHover] = useState(() => new StripHoverStore());
   const refreshPriceLineRef = useRef<() => void>(() => {});
-  const callbacks = useRef({ onStatus, onLastCandle, onData, onBookStatus, onBookFrame });
+  const callbacks = useRef({ onStatus, onLastCandle, onData, onBookStatus, onBookFrame, onChartReader });
   // Candles of the timeframes the trader just left: switching back renders them at once (PRD §5)
   const [cache] = useState(() => new SeriesCache());
 
@@ -250,7 +258,7 @@ export function CandleChart({
   /* eslint-enable react-hooks/refs, react-hooks/purity */
 
   useEffect(() => {
-    callbacks.current = { onStatus, onLastCandle, onData, onBookStatus, onBookFrame };
+    callbacks.current = { onStatus, onLastCandle, onData, onBookStatus, onBookFrame, onChartReader };
     tapeRef.current = tape;
     clockOffsetRef.current = clockOffsetMs;
     tfRef.current = tf;
@@ -434,6 +442,22 @@ export function CandleChart({
       hintHover.set(null);
     };
   }, [hintHover]);
+
+  // The chart Hints (PRD §11) read what is on the screen once a second
+  useEffect(() => {
+    callbacks.current.onChartReader?.(() => {
+      const container = containerRef.current;
+      const candles = shownRef.current;
+      if (!feedLiveRef.current || container?.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || candles.length === 0) return null;
+      // without the tickSize the zones are not rounded yet
+      const model = tickSizeRef.current?.symbol === symbol && htfModelRef.current?.symbol === symbol ? htfModelRef.current : null;
+      return {
+        symbol, tf, candles, fibZone: fibZoneRef.current, vwap: sessionVwapRef.current,
+        levels: model && { htf: model.htf, ph: model.levels.ph, pl: model.levels.pl, zones: model.zones },
+      };
+    });
+    return () => callbacks.current.onChartReader?.(null);
+  }, [symbol, tf]);
 
   // Scroll to the candle of a hint picked in the history (PRD §11.1): at once, or when the symbol's candles arrive
   useEffect(() => {
@@ -749,6 +773,7 @@ export function CandleChart({
       if (!vwapShow || !oneMinute) {
         built = "";
         overlay.clear();
+        sessionVwapRef.current = null;
         container.dataset.vwapSession = "";
         container.dataset.vwapSessionT = "";
         container.dataset.vwapAnchored = "";
@@ -768,6 +793,7 @@ export function CandleChart({
         oneMinute: oneMinute.candles, oneMinuteFromListing: oneMinute.fromListing, bars, tfMs: tfMs(tf), nowMs, manualT: vwapManualT, zigzag: DEFAULTS.fib.zigzag, bands: DEFAULTS.vwap.bands,
       });
       overlay.set(model.session, model.anchored, vwapBands);
+      sessionVwapRef.current = sessionVwap(model, oneMinute.candles, DEFAULTS.vwap.bands);
       const session = model.session.at(-1)?.point ?? null;
       const anchored = model.anchored.at(-1)?.point.vwap ?? null;
       // Read by the e2e tests: the lines themselves are drawn on the canvas
@@ -1068,6 +1094,7 @@ export function CandleChart({
     container.dataset.htfPeriod = "";
     container.dataset.htfZones = "";
     primitive.setFrame(null);
+    htfModelRef.current = null;
     if (htfLevels === "off") return;
     const controller = new AbortController();
     const feed = new HtfLevelsFeed({
@@ -1077,6 +1104,7 @@ export function CandleChart({
       tickSize: () => (tickSizeRef.current?.symbol === symbol ? tickSizeRef.current.tickSize : null),
       fibZone: () => fibZoneRef.current,
       onChange: (model) => {
+        htfModelRef.current = model;
         primitive.setFrame(model && { htf: model.htf, lines: model.lines, zones: model.zones });
         // «lo-hi:R:7[:broken]» per shown HTF Zone
         container.dataset.htfZones = model
@@ -1194,7 +1222,10 @@ export function CandleChart({
         setForming(candle);
         callbacks.current.onLastCandle?.(candle);
       },
-      onStatus: (status) => callbacks.current.onStatus?.(status),
+      onStatus: (status) => {
+        feedLiveRef.current = status === "live";
+        callbacks.current.onStatus?.(status);
+      },
     });
     // Scrolling near the left edge pages in older history (PRD §5 step 5)
     const onRange = (range: { from: number } | null) => {

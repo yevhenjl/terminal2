@@ -3,7 +3,7 @@ import type {
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
 import type { HtfTF } from "@/lib/types";
-import type { PeriodLevel, PeriodLevelKind } from "./period";
+import { HTF_LABEL, type PeriodLevel, type PeriodLevelKind } from "./period";
 import { zoneAlpha, zoneLabel, type ShownZone } from "./zones";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -19,13 +19,12 @@ const LINE: Record<PeriodLevelKind, { width: number; dash: number[] }> = {
   POC: { width: 1.5, dash: [6, 4] },
   PC: { width: 1, dash: [1, 3] },
 };
-const TF_LABEL: Record<HtfTF, string> = { "4h": "4ч", "1d": "1д", "1w": "1н" };
 const LABEL_PX = 12;
 // two labels side by side fit in the column the Fib labels keep free (`levels.style.labelColumnPx`)
 const MAX_LABEL_SPAN_PX = DEFAULTS.levels.style.labelColumnPx - 6;
 
 /** Text beside a line: «1д PH». */
-export const periodLabel = (htf: HtfTF, kind: PeriodLevelKind): string => `${TF_LABEL[htf]} ${kind}`;
+export const periodLabel = (htf: HtfTF, kind: PeriodLevelKind): string => `${HTF_LABEL[htf]} ${kind}`;
 
 export interface HtfLevelsFrame {
   htf: HtfTF;

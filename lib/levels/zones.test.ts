@@ -87,7 +87,7 @@ describe("walkZone (reference scenario, ATR 10, zone 100–105)", () => {
 
   it("counts reactions, tests, the break and the role change", () => {
     expect(zone).toEqual({
-      lo: 100, hi: 105, role: "S", pivotTs: [candles[0].t], reactions: 2, tests: 2, roleChanged: true,
+      key: `high:${candles[0].t}`, lo: 100, hi: 105, role: "S", pivotTs: [candles[0].t], reactions: 2, tests: 2, roleChanged: true,
       recentReaction: true, brokenT: candles[10].t,
     } satisfies HtfZone);
   });
@@ -172,7 +172,7 @@ describe("confluences", () => {
 
 describe("selectZones", () => {
   const z = (lo: number, hi: number, reactions: number, role: HtfZone["role"] = "R"): HtfZone => ({
-    lo, hi, role, pivotTs: [0], reactions, tests: 0, roleChanged: false, recentReaction: false, brokenT: null,
+    key: `high:${lo}`, lo, hi, role, pivotTs: [0], reactions, tests: 0, roleChanged: false, recentReaction: false, brokenT: null,
   });
   // price 1001, ATR 10 → ±30; round numbers every 500, so only 998–1002 holds one (1000)
   const model: ZonesModel = {
@@ -266,7 +266,7 @@ describe("buildZones, hand-computed", () => {
     // support: touch 7–13 and 15–23, never a high ≥ 106 within 5 candles: two tests
     expect(support).toMatchObject({ reactions: 0, tests: 2, roleChanged: false, recentReaction: false, brokenT: null });
     expect([zoneStrength(support, 0), zoneStrength(resistance, 0)]).toEqual([0, 5]);
-    expect(selectZones(model, 98)).toEqual([{ lo: 103.5, hi: 107, role: "R", strength: 5, broken: false }]);
+    expect(selectZones(model, 98)).toMatchObject([{ lo: 103.5, hi: 107, role: "R", strength: 5, broken: false }]);
   });
 });
 

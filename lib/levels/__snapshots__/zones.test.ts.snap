@@ -7,6 +7,7 @@ exports[`buildZones on a reference series > matches the reference output 1`] = `
     {
       "broken": false,
       "hi": 84.637413,
+      "key": "low:1772150400000",
       "lo": 82.233181,
       "role": "S",
       "strength": 7,
@@ -16,6 +17,7 @@ exports[`buildZones on a reference series > matches the reference output 1`] = `
     {
       "brokenT": null,
       "hi": 84.637413,
+      "key": "low:1772150400000",
       "lo": 82.233181,
       "pivotTs": [
         57,
@@ -36,6 +38,7 @@ exports[`buildZones on a reference series > matches the reference output 1`] = `
     {
       "brokenT": null,
       "hi": 118.645239,
+      "key": "high:1768780800000",
       "lo": 116.032897,
       "pivotTs": [
         18,
@@ -53,6 +56,7 @@ exports[`buildZones on a reference series > matches the reference output 1`] = `
     {
       "brokenT": null,
       "hi": 119.389838,
+      "key": "high:1775347200000",
       "lo": 116.758115,
       "pivotTs": [
         94,

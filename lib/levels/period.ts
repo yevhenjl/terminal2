@@ -8,6 +8,9 @@ import type { Candle, HtfTF, TF } from "@/lib/types";
 /** The higher timeframes in the order of the header switch and of `L`. */
 export const HTF_TIMEFRAMES = ["4h", "1d", "1w"] as const satisfies readonly HtfTF[];
 
+/** Short names of the higher timeframes. */
+export const HTF_LABEL: Record<HtfTF, string> = { "4h": "4ч", "1d": "1д", "1w": "1н" };
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 export const HTF_MS: Record<HtfTF, number> = { "4h": 4 * HOUR, "1d": DAY, "1w": 7 * DAY };

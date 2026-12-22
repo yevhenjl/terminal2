@@ -101,6 +101,8 @@ export function mergeBands(seeds: readonly ZoneSeed[], atr: number, mergeAtr: nu
 
 /** One HTF Zone with what its history says; the strength comes on top from {@link zoneStrength}. */
 export interface HtfZone extends Band {
+  /** Its oldest pivot, «high:<open time>»: the edges move with the ATR of every HTF close, this does not. */
+  key: string;
   /** Role now: the role of its oldest pivot, flipped by every break. */
   role: ZoneRole;
   /** Open times of the merged pivot candles, oldest first. */
@@ -190,7 +192,7 @@ export function walkZone(seed: ZoneSeed, candles: readonly Candle[], atr: number
     touching = touch;
   }
   return {
-    lo, hi, role, pivotTs: seed.pivots.map((p) => p.t), reactions, tests, roleChanged,
+    key: `${seed.pivots[0].kind}:${seed.pivots[0].t}`, lo, hi, role, pivotTs: seed.pivots.map((p) => p.t), reactions, tests, roleChanged,
     recentReaction: lastReaction >= 0 && last - lastReaction <= CFG.recentReactionBars,
     brokenT: brokenAt >= 0 ? candles[brokenAt].t : null,
   };
@@ -276,6 +278,8 @@ export interface ScoredZone extends Band {
 }
 
 export interface ShownZone extends Band {
+  /** The same zone after a rebuild has the same key (see {@link HtfZone}). */
+  key: string;
   role: ZoneRole;
   strength: number;
   broken: boolean;
@@ -293,7 +297,7 @@ export function selectZones(model: ZonesModel, price: number, confluences: Confl
     .sort((a, b) => b.s - a.s || a.d - b.d);
   const above = scored.filter(({ z }) => (z.lo + z.hi) / 2 >= price).slice(0, CFG.maxPerSide);
   const below = scored.filter(({ z }) => (z.lo + z.hi) / 2 < price).slice(0, CFG.maxPerSide);
-  return [...above, ...below].map(({ z, s }) => ({ lo: z.lo, hi: z.hi, role: z.role, strength: s, broken: z.brokenT !== null }));
+  return [...above, ...below].map(({ z, s }) => ({ key: z.key, lo: z.lo, hi: z.hi, role: z.role, strength: s, broken: z.brokenT !== null }));
 }
 
 /** Fill opacity by S: 10% at S 3 up to 35% at S 10. */

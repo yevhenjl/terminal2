@@ -3,7 +3,7 @@ import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
 import { CONTEXT_KLINES_LIMIT } from "../../lib/context/context-strip";
 import { mockPublicSocket } from "./public-socket";
 import { forceRealWebSocket } from "./real-websocket";
-import { mockSettings } from "./settings";
+import { CHART_HINTS_OFF, mockSettings } from "./settings";
 
 const TF_MS: Record<TF | HtfTF, number> = {
   "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000, "1w": 604_800_000,
@@ -107,8 +107,11 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
       : endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
     await route.fulfill({ json: { candles } });
   });
-  // the higher-timeframe levels (on by default) would add their own klines requests to every test: off unless asked for
-  if (!opts.realSettings) backend.settingsPuts = await mockSettings(page, { htfLevels: "off", ...opts.settings });
+  // the higher-timeframe levels (on by default) would add their own klines requests to every test, the chart Hints
+  // their cards and sounds: off unless asked for
+  if (!opts.realSettings) {
+    backend.settingsPuts = await mockSettings(page, { htfLevels: "off", ...opts.settings, hints: { ...CHART_HINTS_OFF, ...opts.settings?.hints } });
+  }
   await page.route("**/api/symbols*", (route) => {
     const wanted = new URL(route.request().url()).searchParams.get("symbol");
     const universe = ["BTCUSDT", "ETHUSDT"].filter((s) => !wanted || s === wanted);

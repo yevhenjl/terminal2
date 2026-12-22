@@ -1,4 +1,4 @@
-// Delta and CVD of PRD §8: pure functions on candles, shared by the chart and the coming hints (H15).
+// Delta and CVD of PRD §8: pure functions on candles, shared by the chart and the Hints (H15).
 
 import type { Candle } from "@/lib/types";
 
@@ -35,4 +35,20 @@ export function cvd(candles: readonly Candle[], anchor: CvdAnchor): (number | nu
     out[i] = sum;
   }
   return out;
+}
+
+/**
+ * Divergence of price and CVD at the newest candle (H15): `high` = its High is above every other of the window while the
+ * CVD at its close is not, `low` = its Low is below every other while the CVD is not. Null for neither, and for a
+ * candle that does both.
+ */
+export function cvdDivergence(candles: readonly Candle[]): "high" | "low" | null {
+  const last = candles.at(-1);
+  if (!last || candles.length < 2) return null;
+  const flow = cvd(candles, { from: 0 }) as number[];
+  const cvdNow = flow.pop()!;
+  const others = candles.slice(0, -1);
+  const high = others.every((c) => last.h > c.h) && !flow.every((v) => cvdNow > v);
+  const low = others.every((c) => last.l < c.l) && !flow.every((v) => cvdNow < v);
+  return high === low ? null : high ? "high" : "low";
 }
