@@ -44,10 +44,16 @@ export class SignalJournal {
    * One row per Signal (its newest line), oldest first.
    */
   open(kind: SignalKind, sinceTs: number): JournalRow[] {
-    const rows = this.db.prepare("SELECT * FROM signals WHERE kind = ? AND ts >= ? ORDER BY id").all(kind, sinceTs) as RawRow[];
+    // `+id`: ordered by a bare `id` SQLite walks the whole table instead of taking the index on `ts`
+    const rows = this.db.prepare("SELECT * FROM signals WHERE kind = ? AND ts >= ? ORDER BY +id").all(kind, sinceTs) as RawRow[];
     const last = new Map<string, RawRow>();
     for (const r of rows) last.set(r.signal_id, r);
     return [...last.values()].filter((r) => r.state !== "expired").map(toRow);
+  }
+
+  /** Every line of `kind` since a time, oldest first. */
+  since(kind: SignalKind, sinceTs: number): JournalRow[] {
+    return (this.db.prepare("SELECT * FROM signals WHERE kind = ? AND ts >= ? ORDER BY +id").all(kind, sinceTs) as RawRow[]).map(toRow);
   }
 
   /** The newest entries first; `symbol` narrows to one symbol. */

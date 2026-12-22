@@ -1,6 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { SnapshotEvent } from "@/lib/screener/events";
+import { onShutdown } from "./shutdown";
 
 /** What the stream needs from the screener engine. */
 export interface StreamSource {
@@ -30,7 +31,8 @@ export const SSE_PING = ": ping\n\n";
  * The `/api/stream` response (PRD §3, §10.5): `snapshot` on connect, `tickers` once a second from
  * the engine, `diff` (Signal rows that changed) and `signal` (a new Signal) when there are any,
  * `rating` every few seconds, `liquidations` (minute totals that grew) at most once a second, `hint` (the server Hints of that second), and a `: ping` heartbeat every 15 s so proxies keep the connection open. Every event
- * carries the engine's `ts`, exchange time corrected by the measured clock offset.
+ * carries the engine's `ts`, exchange time corrected by the measured clock offset. The stream ends when the server is
+ * told to stop, or the process would wait for it for ever; EventSource then connects to the next server.
  */
 export function createStreamResponse({ engine, signal }: StreamOptions): Response {
   let cleanup = () => {};
@@ -49,10 +51,12 @@ export function createStreamResponse({ engine, signal }: StreamOptions): Respons
       const unsubscribe = engine.onEvent((event) => write(sseEvent(event.type, event.data)));
       const heartbeat = setInterval(() => write(SSE_PING), DEFAULTS.stream.heartbeatSec * 1000);
       let closed = false;
+      let forget = () => {};
       cleanup = () => {
         if (closed) return;
         closed = true;
         unsubscribe();
+        forget();
         clearInterval(heartbeat);
         signal.removeEventListener("abort", cleanup);
         try {
@@ -63,6 +67,8 @@ export function createStreamResponse({ engine, signal }: StreamOptions): Respons
       };
       signal.addEventListener("abort", cleanup);
       if (signal.aborted) return cleanup();
+      forget = onShutdown(cleanup);
+      if (closed) return;
       write(sseEvent("snapshot", engine.snapshot()));
     },
     cancel() {

@@ -31,3 +31,9 @@ test("open(): the newest line of each Signal of a kind since a time, without the
   expect(journal.open("breakout15m", 5).map((r) => [r.signalId, r.state])).toEqual([["a", "breaking"]]);
   expect(journal.open("breakout15m", 0).map((r) => r.signalId)).toEqual(["old", "a"]);
 });
+
+test("since(): every line of a kind since a time, oldest first", () => {
+  const journal = new SignalJournal(openDb(":memory:"));
+  journal.record([entry(), entry({ ts: 10 }), entry({ ts: 11, kind: "breakout15m" }), entry({ ts: 12, event: "state", state: "expired" })]);
+  expect(journal.since("impulse5m", 10).map((r) => [r.ts, r.event, r.payload])).toEqual([[10, "raised", { m5Pct: 5.2 }], [12, "state", { m5Pct: 5.2 }]]);
+});

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { SnapshotEvent, TickerRow, TickersEvent } from "@/lib/screener/events";
+import { shutdown } from "./shutdown";
 import { createStreamResponse } from "./stream";
 
 const row = (symbol: string, last: number): TickerRow => ({
@@ -38,7 +39,10 @@ function collect(res: Response) {
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  Reflect.deleteProperty(globalThis, Symbol.for("scalp-terminal.shutdown")); // a stopped server stays stopped
+});
 
 test("is an uncached text/event-stream", () => {
   const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
@@ -120,4 +124,19 @@ test("does not send a Connection header (forbidden on HTTP/2)", () => {
   const res = createStreamResponse({ engine: fakeEngine(), signal: new AbortController().signal });
   expect(res.headers.get("connection")).toBeNull();
   void res.body?.cancel();
+});
+
+test("the stop of the server ends the streams, and one opened after it ends at once", async () => {
+  const engine = fakeEngine();
+  const open = () => createStreamResponse({ engine, signal: new AbortController().signal });
+  const body = open().text();
+  await advance(0);
+  shutdown();
+  expect(await body).toContain("event: snapshot");
+  expect(engine.listeners.size).toBe(0);
+  const late = open();
+  expect(late.status).toBe(200); // an error status would make EventSource give up for good
+  expect(await late.text()).toBe("");
+  expect(engine.listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

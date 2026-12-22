@@ -19,6 +19,7 @@ import { WsManager } from "@/lib/ws/ws-manager";
 import { BYBIT_PROTOCOL, BybitOiService, loadBybitInstruments } from "./bybit-oi";
 import { FocusStore, evaluatedSymbols as evaluated } from "./focus";
 import type { WsHealth } from "./health";
+import { isStopping, onShutdown } from "./shutdown";
 import { OiFallback } from "./oi-fallback";
 import { LongShortRatios } from "./long-short";
 import { loadFundingInfo } from "./funding-info";
@@ -59,6 +60,8 @@ interface Runtime {
   longShort: LongShortRatios | null;
   liquidations: LiquidationStore | null;
   hints: HintJournal | null;
+  /** `startScreener` ran: its stop is registered for the shutdown. */
+  stopRegistered: boolean;
 }
 
 // Next.js may load this module more than once (instrumentation vs route handlers): keep the state on globalThis
@@ -77,6 +80,7 @@ function runtime(): Runtime {
     longShort: null,
     liquidations: null,
     hints: null,
+    stopRegistered: false,
   });
 }
 
@@ -145,6 +149,7 @@ export function screenerEngine(): ScreenerEngine {
         let journal: SignalJournal | null = null;
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
+      loadImpulses: (sinceTs) => new SignalJournal(settingsDb()).since("impulse5m", sinceTs),
       hintJournal: (hints) => hintJournal().record(hints),
       lastHints: (sinceTs) => hintJournal().lastRaised(sinceTs),
       funding8hPct: (symbol) => rating.funding8hPct(symbol),
@@ -304,9 +309,17 @@ export function longShortRatios(): LongShortRatios {
   return rt.longShort;
 }
 
-/** Starts the screener engine, Bybit OI, the OI fallback and the long/short ratios (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. */
+/** Starts the screener engine, Bybit OI, the OI fallback and the long/short ratios (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. Not while the server stops. */
 export function startScreener(): ScreenerEngine {
   const engine = screenerEngine();
+  if (isStopping()) return engine;
+  const rt = runtime();
+  if (!rt.stopRegistered) {
+    rt.stopRegistered = true;
+    onShutdown(() => {
+      for (const part of [engine, bybitOi(), oiFallback(), longShortRatios()]) part.stop();
+    });
+  }
   engine.start();
   bybitOi().start();
   oiFallback().start();
