@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
+import { symbolSchema } from "@/lib/exchange/symbol";
 import { TIMEFRAMES } from "@/lib/chart/timeframes";
 import type { OIPoint, TF } from "@/lib/types";
 import { decimal } from "./zod";
@@ -36,17 +37,15 @@ export function parseOpenInterest(raw: unknown): { oi: number; time: number } {
   return { oi: openInterest, time };
 }
 
-const symbol = z.string().regex(/^[A-Z0-9]{2,20}$/, "symbol must be upper-case, e.g. BTCUSDT");
-
 /** Query of `/api/oi`: the CHART timeframe, the proxy picks Binance's period from it. */
 export const oiHistQuery = z.object({
-  symbol,
+  symbol: symbolSchema,
   tf: z.enum(TIMEFRAMES),
   limit: z.coerce.number().int().min(1).max(DEFAULTS.oi.pageSize).default(DEFAULTS.oi.pageSize),
   endTime: z.coerce.number().int().positive().optional(),
 });
 
-export const oiLiveQuery = z.object({ symbol });
+export const oiLiveQuery = z.object({ symbol: symbolSchema });
 
 /** Whose OI the pane shows (PRD §8): Binance alone, or «Сумма Binance + Bybit» (the default). */
 export const OI_SOURCES = ["binance", "sum"] as const;

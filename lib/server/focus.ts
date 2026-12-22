@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
+import { symbolSchema } from "@/lib/exchange/symbol";
 
 const CFG = DEFAULTS.focus;
 
 /** Body of `POST /api/focus`: the symbols on the page's charts, and which page (tab) sent them. */
 export const focusBody = z.object({
-  symbols: z.array(z.string().regex(/^[A-Z0-9]{2,30}$/)).max(CFG.maxSymbols),
+  symbols: z.array(symbolSchema).max(CFG.maxSymbols),
   // One page's report replaces its own previous one, never another tab's
   clientId: z.string().min(1).max(64).optional(),
 });

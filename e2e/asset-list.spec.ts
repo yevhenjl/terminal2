@@ -51,10 +51,15 @@ async function mockBackend(page: Page, opts: { symbols?: unknown; streamFails?: 
     const body = `retry: 300\nevent: snapshot\ndata: ${JSON.stringify({ ts: Date.now(), tickers: opts.streamRows ?? SYMBOLS.map((s) => rowOf(s, n)) })}\n\n`;
     return route.fulfill({ status: 200, contentType: "text/event-stream", body });
   });
+  const subscribed: string[] = [];
   await page.routeWebSocket(/fstream\.binance\.com\/market\/ws$/, (ws) => {
-    ws.onMessage((raw) => ws.send(JSON.stringify({ result: null, id: (JSON.parse(String(raw)) as { id: number }).id })));
+    ws.onMessage((raw) => {
+      const { method, params, id } = JSON.parse(String(raw)) as { method: string; params?: string[]; id: number };
+      if (method === "SUBSCRIBE") subscribed.push(...(params ?? []));
+      ws.send(JSON.stringify({ result: null, id }));
+    });
   });
-  return { klineSymbols };
+  return { klineSymbols, subscribed };
 }
 
 const rowsText = (page: Page) => page.getByTestId("asset-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.symbol));
@@ -89,6 +94,21 @@ test("click opens the symbol on the chart and marks it active", async ({ page })
   await expect(page.getByTestId("symbol")).toHaveText("ETHUSDT");
   await expect(page.locator('[data-symbol="ETHUSDT"]')).toHaveAttribute("aria-current", "true");
   await expect.poll(() => klineSymbols).toContain("ETHUSDT");
+});
+
+test("a symbol with a non-Latin name is found, opened and streamed like any other", async ({ page }) => {
+  const lobster = { symbol: "龙虾USDT", tickSize: "0.000001", turnover: 8e7, last: 0.0234, c24: 4 };
+  const { klineSymbols, subscribed } = await mockBackend(page, {
+    symbols: { symbols: [...SYMBOLS, lobster].map((s) => ({ symbol: s.symbol, tickSize: s.tickSize, pricePrecision: 2 })), tickers: [] },
+    streamRows: [...SYMBOLS, lobster].map((s) => rowOf(s, 0)),
+  });
+  await page.goto("/");
+  await page.getByRole("searchbox", { name: "Поиск" }).fill("龙");
+  await expect.poll(() => rowsText(page)).toEqual(["龙虾USDT"]);
+  await page.locator('[data-symbol="龙虾USDT"]').click();
+  await expect(page.getByTestId("symbol")).toHaveText("龙虾USDT");
+  await expect.poll(() => klineSymbols).toContain("龙虾USDT");
+  await expect.poll(() => subscribed).toContain("龙虾usdt@kline_5m");
 });
 
 test("search: «иес» finds BTC and Enter opens it; / focuses the box", async ({ page }) => {

@@ -3,8 +3,7 @@ import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { parseBinanceSnapshot } from "@/lib/exchange/binance/depth";
 import { fetchBybit } from "@/lib/exchange/bybit/rest";
 import { parseBybitSnapshot } from "@/lib/exchange/bybit/orderbook";
-
-const SYMBOL = /^[A-Z0-9]{2,30}$/;
+import { SYMBOL_PATTERN } from "@/lib/exchange/symbol";
 
 const BINANCE_PATH = { depth: "/fapi/v1/depth", rpi: "/fapi/v1/rpiDepth" } as const;
 
@@ -25,7 +24,7 @@ export async function GET(request: Request) {
   const exchange = params.get("exchange");
   const symbol = params.get("symbol") ?? "";
   if (exchange !== "bybit" && exchange !== "binance") return Response.json({ error: "exchange must be bybit or binance" }, { status: 400 });
-  if (!SYMBOL.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
+  if (!SYMBOL_PATTERN.test(symbol)) return Response.json({ error: "symbol is required" }, { status: 400 });
   if (exchange === "binance") {
     const kind = params.get("kind") ?? "depth";
     if (kind !== "depth" && kind !== "rpi") return Response.json({ error: "kind must be depth or rpi" }, { status: 400 });
