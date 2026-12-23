@@ -37,11 +37,12 @@ let n = 0;
 const push = () => act(() => hub.push([makeHint({ ruleId: "H01", ts: Date.now(), symbol: "BTCUSDT", tf: "15m", eventId: `e${++n}`, payload: { side: "long", level: 1, dist: 0.1 } })]));
 function setup(over: Partial<Settings> = {}, clockOffsetMs = 0) {
   const play = vi.fn();
+  const onOpen = vi.fn();
   const data = { at: Date.now(), filled: 0, funding: null as number | null };
-  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs, lastDataAt: () => data.at, filledBetween: () => data.filled, nextFundingAt: () => data.funding }), {
+  const hook = renderHook((settings: Settings) => useHints({ symbol: "BTCUSDT", tf: "5m", settings, player: { play }, clockOffsetMs, lastDataAt: () => data.at, filledBetween: () => data.filled, nextFundingAt: () => data.funding, onOpen }), {
     initialProps: { ...defaultSettings(), ...over },
   });
-  return { ...hook, play, data };
+  return { ...hook, play, onOpen, data };
 }
 
 test("a new Hint sounds by its severity at the common volume; its own switch, `M` and `H` silence it", () => {
@@ -57,6 +58,40 @@ test("a new Hint sounds by its severity at the common volume; its own switch, `M
   push();
   expect(play).toHaveBeenCalledTimes(1);
   expect(result.current.history).toHaveLength(4);
+  unmount();
+});
+
+test("a pump at a 4h level (H28) of any coin: sound and a browser notification that opens it; no notification to a page in focus or of a coin that is not a favorite", () => {
+  const shown: { title: string; body?: string; onclick?: () => void }[] = [];
+  vi.stubGlobal("Notification", class {
+    static permission = "granted";
+    onclick?: () => void;
+    body?: string;
+    constructor(public title: string, options: NotificationOptions) { this.body = options.body; shown.push(this); }
+    close() {}
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const pump = (symbol: string) => act(() => hub.push([makeHint({
+    ruleId: "H28", ts: Date.now(), symbol, tf: "5m", eventId: `p${++n}`, payload: { symbol, level: "PH", tf: "4h", from: 190, to: 190, beyond: 0 },
+  })]));
+  const { play, onOpen, rerender, unmount } = setup();
+  pump("SOLUSDT");
+  expect(play).toHaveBeenCalledWith("hintWarning", expect.any(Number));
+  expect(shown).toMatchObject([{ title: "SOLUSDT", body: "Памп SOLUSDT дошёл до 4ч PH 190" }]);
+  shown[0].onclick!();
+  expect(onOpen).toHaveBeenCalledWith("SOLUSDT");
+  push(); // other Hints notify nobody
+  focus.mockReturnValue(true);
+  pump("SOLUSDT");
+  focus.mockReturnValue(false);
+  play.mockClear();
+  rerender({ ...defaultSettings(), favorites: ["ETHUSDT"], notify: { ...defaultSettings().notify, favoritesOnly: true } });
+  pump("SOLUSDT");
+  expect(shown).toHaveLength(1);
+  expect(play).not.toHaveBeenCalled();
+  pump("ETHUSDT");
+  expect(shown).toHaveLength(2);
+  focus.mockRestore();
   unmount();
 });
 

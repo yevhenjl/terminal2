@@ -4,9 +4,16 @@ import type { Hint } from "@/lib/types";
 
 /**
  * Hint cards at the top left of the chart (PRD §11.1), under the verdict of a Reversal Setup, newest first. Info and warning cards let the pointer through and
- * leave on their own; a critical one stays until it is clicked or its condition is over.
+ * leave on their own; a critical one stays until it is clicked or its condition is over. A pump at a 4h level (H28) of another
+ * coin opens that coin.
  */
-export function HintToasts({ toasts, onDismiss }: { toasts: readonly Hint[]; onDismiss: (id: string) => void }) {
+export function HintToasts({ toasts, symbol, onDismiss, onOpen }: {
+  toasts: readonly Hint[];
+  /** The symbol on the chart. */
+  symbol: string;
+  onDismiss: (id: string) => void;
+  onOpen: (symbol: string) => void;
+}) {
   return (
     <div className="flex flex-col gap-1.5" role="log" aria-label="Подсказки" data-testid="hint-toasts">
       {toasts.map((hint) => {
@@ -19,6 +26,16 @@ export function HintToasts({ toasts, onDismiss }: { toasts: readonly Hint[]; onD
             <span>{hint.text}</span>
           </>
         );
+        if (hint.ruleId === "H28" && hint.symbol !== symbol) {
+          return (
+            <button
+              key={hint.id} type="button" onClick={() => onOpen(hint.symbol)} onWheel={passWheel} title={`Открыть ${hint.symbol}`}
+              className={`${className} pointer-events-auto cursor-pointer`} style={{ borderColor: color }} {...data}
+            >
+              {body}
+            </button>
+          );
+        }
         return hint.severity === "critical" ? (
           <button
             key={hint.id} type="button" onClick={() => onDismiss(hint.id)} onWheel={passWheel} title="Клик — убрать подсказку"

@@ -40,6 +40,11 @@ export class ImpulseWindow {
     }
   }
 
+  /** The lowest price of the window; null while it is empty. */
+  low(): number | null {
+    return this.window.min()?.price ?? null;
+  }
+
   metrics(price: number): ImpulseMetrics | null {
     const min = this.window.min();
     const max = this.window.max();

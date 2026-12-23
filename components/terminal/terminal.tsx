@@ -325,6 +325,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     symbol, tf, settings, player, clockOffsetMs: browserClock?.offsetMs ?? 0, lastDataAt: lastMarketDataAt,
     filledBetween: (side, from, to, sinceMs, untilMs) => tape.tape.filledBetween(side, from, to, sinceMs, untilMs),
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
+    onOpen: openSymbol,
   });
   const { spreadBps, tickSize: hintsTickSize } = hints;
   const [priceStep, setPriceStep] = useState<{ symbol: string; precision: number } | null>(null);
@@ -432,7 +433,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
                 onRetry={() => calculator.retry()} onClose={() => calculator.cancel()}
               />
             )}
-            <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
+            <HintToasts toasts={hints.toasts} symbol={symbol} onDismiss={hints.dismiss} onOpen={openSymbol} />
           </div>
           <StaleFrame stale={stale} />
           {panel === "settings" && <SettingsPanel settings={settings} saveError={saveError} onChange={update} onClose={closePanel} onTestSound={testSound} />}

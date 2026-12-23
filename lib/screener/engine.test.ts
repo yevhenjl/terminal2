@@ -826,4 +826,35 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     expect(next.sent).toHaveLength(1);
     next.engine.stop();
   });
+
+  test("H28: a pump of any listed symbol comes to the previous 4h High; asked for once it is a pump, not repeated after a restart", async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 22, 9));
+    const H4 = 14_400_000;
+    const loadKlines = vi.fn(async () => Array.from({ length: 30 }, (_, i): Candle => ({
+      t: Date.UTC(2026, 11, 22, 8) - (30 - i) * H4, o: 100, h: i === 29 ? 106 : 101, l: 99, c: 100, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: true,
+    })));
+    const pump = async (engine: ScreenerEngine) => {
+      engine.start();
+      await advance(100);
+      all(100, 100, 100);
+      await advance(5000);
+      expect(loadKlines).not.toHaveBeenCalled();
+      all(100, 100, 105.5);
+      await advance(3000);
+      expect(loadKlines).toHaveBeenCalledTimes(1);
+      all(100, 100, 106.1);
+      await advance(3000);
+      engine.stop();
+    };
+    const { engine, sent, journal } = setupRules({ loadKlines });
+    await pump(engine);
+    expect(sent.map((s) => s.hints)).toEqual([["H05 DOGEUSDT"], ["H28 DOGEUSDT"]]);
+    expect(loadKlines).toHaveBeenCalledWith("DOGEUSDT", "4h", 499);
+    expect(journal.since("H28", 0)).toMatchObject([{ symbol: "DOGEUSDT", payload: { level: "PH", from: 106, to: 106 } }]);
+
+    loadKlines.mockClear();
+    const next = setupRules({ loadKlines, hintsSince: (id, since) => journal.since(id, since) });
+    await pump(next.engine);
+    expect(next.sent.flatMap((s) => s.hints)).not.toContain("H28 DOGEUSDT");
+  });
 });

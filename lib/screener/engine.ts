@@ -21,7 +21,7 @@ import type { LiquidationTracker } from "@/lib/liquidations/tracker";
 import type { RatingSignal } from "@/lib/rating/score";
 import type { ReversalEvent } from "@/lib/reversal/events";
 import type { ReversalEngine, ReversalMarket, ReversalStep } from "@/lib/reversal/reversal-engine";
-import type { Candle, Hint, Side, Signal } from "@/lib/types";
+import type { Candle, Hint, HtfTF, Side, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import { impulseRow } from "./events";
@@ -29,6 +29,7 @@ import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, Ti
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { minutePath, MINUTE_SPAN } from "./minute-path";
 import { PriceRing } from "./price-ring";
+import { PumpLevelWatch } from "./pump-levels";
 
 export interface ScreenerEngineOptions {
   /** The server's WebSocket manager; the engine subscribes `!miniTicker@arr` on its `market` route. */
@@ -49,6 +50,10 @@ export interface ScreenerEngineOptions {
   hintJournal?: (hints: readonly Hint[]) => void;
   /** Rule Hints raised since a time, from the `hints` table: a restart does not forget their cooldowns. */
   lastHints?: (sinceTs: number) => Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[];
+  /** Hints of one rule since a time, from the `hints` table: H28 does not tell of the same level again after a restart. */
+  hintsSince?: (ruleId: string, sinceTs: number) => Pick<Hint, "symbol" | "ts" | "payload">[];
+  /** 4h candles of a coin that pumps, for H28 (PRD §10.9); without it there is no H28. */
+  loadKlines?: (symbol: string, tf: HtfTF, limit: number) => Promise<Candle[]>;
   /** Funding per 8 h of a symbol in percent (H14); null when unknown. */
   funding8hPct?: (symbol: string) => number | null;
   /** Accounts long / short of a symbol (H14); null when unknown. */
@@ -150,6 +155,7 @@ export class ScreenerEngine {
   private hintsFailing = false;
   private inPlay: InPlayEvent | null = null;
   private readonly hintRules = new HintEngine(SERVER_RULES);
+  private readonly pumpLevels: PumpLevelWatch | null;
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
   private tickers24hAt = Infinity;
@@ -163,6 +169,7 @@ export class ScreenerEngine {
 
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
+    this.pumpLevels = opts.loadKlines ? new PumpLevelWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
     // a plan cancelled by a trade does not wait for the next second
     opts.reversal?.listen((step) => this.publishHints(step.event.ts, this.publishReversal(step), []));
     opts.alerts?.listen({
@@ -347,6 +354,7 @@ export class ScreenerEngine {
     const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
+    derived.push(...this.pumpLevelStep(ts));
     this.ratingStep(ts);
     this.inPlayStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
@@ -424,8 +432,25 @@ export class ScreenerEngine {
     try {
       const longestMs = Math.max(...SERVER_RULES.map((r) => r.cooldownSec)) * 1000;
       this.hintRules.restore(this.opts.lastHints?.(this.opts.now() - longestMs) ?? []);
+      this.pumpLevels?.restore(this.opts.hintsSince?.("H28", this.opts.now() - PumpLevelWatch.memoryMs) ?? []);
     } catch (error) {
       this.log.warn("screener: hints unreadable, their cooldowns start over", { error: String(error) });
+    }
+  }
+
+  /** H28: the pumps that have come to a 4h level in this second (PRD §10.9). */
+  private pumpLevelStep(ts: number): Hint[] {
+    if (!this.pumpLevels || !this.pricesLive(ts, 0)) return [];
+    try {
+      return this.pumpLevels.step(ts, this.impulses.rows(), (symbol) => {
+        const state = this.states.get(symbol);
+        const low = state?.window.low() ?? null;
+        const tickSize = this.tickSizes.get(symbol);
+        return !this.listed?.has(symbol) || !state || state.last === null || low === null || tickSize === undefined ? null : { price: state.last, low, tickSize };
+      });
+    } catch (error) {
+      this.log.warn("screener: pump levels step failed", { error: String(error) });
+      return [];
     }
   }
 

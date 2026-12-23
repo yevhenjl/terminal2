@@ -186,6 +186,8 @@ export function screenerEngine(): ScreenerEngine {
       loadImpulses: (sinceTs) => new SignalJournal(settingsDb()).since("impulse5m", sinceTs),
       hintJournal: (hints) => hintJournal().record(hints),
       lastHints: (sinceTs) => hintJournal().lastRaised(sinceTs),
+      hintsSince: (ruleId, sinceTs) => hintJournal().since(ruleId, sinceTs),
+      loadKlines,
       funding8hPct: (symbol) => rating.funding8hPct(symbol),
       longShortRatio: (symbol) => longShortRatios().ratio(symbol),
       impulseMode: () => settings().impulseMode,

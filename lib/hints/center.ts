@@ -16,9 +16,6 @@ export interface HintView {
   hidden: boolean;
 }
 
-/** A fired alert speaks to the trader on whatever chart is open: they set it to be called back to its symbol. */
-const isForEveryChart = (hint: Hint): boolean => hint.ruleId === "H27";
-
 /** A firing's id, the Hint's `eventId`, begins with the id of its alert. */
 const alertIdOf = (hint: Hint): string | undefined => hint.eventId?.split(":")[0];
 
@@ -33,7 +30,7 @@ interface Entry {
 /**
  * The page's Hints (PRD §11.1): which cards are on the chart, and the session's history behind the bell. Server Hints
  * of other symbols wait aside until the trader opens their symbol; then they join the history, and show as cards if
- * they still would. A fired Price Alert (H27) does not wait.
+ * they still would. A fired Price Alert (H27) and a pump at a 4h level (H28) do not wait.
  */
 export class HintCenter {
   /** Oldest first. */
@@ -42,6 +39,7 @@ export class HintCenter {
   private symbol = "";
   private hidden = false;
   private settings: Settings["hints"] = {};
+  private watches: (symbol: string) => boolean = () => true;
   private view: HintView = { toasts: [], history: [], hidden: false };
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
@@ -62,7 +60,7 @@ export class HintCenter {
 
   add(hint: Hint): void {
     if (!hintRuleSettings(this.settings, hint.ruleId).enabled) return;
-    const here = hint.symbol === this.symbol || isForEveryChart(hint);
+    const here = this.isHere(hint);
     const list = here ? this.history : (this.aside.get(hint.symbol) ?? []);
     if (list.some((e) => e.hint.id === hint.id)) return;
     // a repeating Price Alert has one card, the last one: the older ones would each want a click
@@ -89,8 +87,10 @@ export class HintCenter {
     this.refresh();
   }
 
-  configure(settings: Settings["hints"]): void {
+  /** `watches`: the coins whose pumps (H28) are told on every chart, all or the favorites (`notify.favoritesOnly`). */
+  configure(settings: Settings["hints"], watches: (symbol: string) => boolean = () => true): void {
     this.settings = settings;
+    this.watches = watches;
     this.refresh();
   }
 
@@ -132,6 +132,14 @@ export class HintCenter {
     if (changed) this.refresh();
   }
 
+  /**
+   * About the chart's symbol, or for whatever chart is open: a fired alert, which the trader set to be called back to its
+   * symbol, and a pump at a 4h level, which is news of the whole market.
+   */
+  private isHere({ ruleId, symbol }: Hint): boolean {
+    return symbol === this.symbol || ruleId === "H27" || (ruleId === "H28" && this.watches(symbol));
+  }
+
   private loudEnough(hint: Hint): boolean {
     return severityRank(hint.severity) >= severityRank(hintRuleSettings(this.settings, hint.ruleId).minSeverity);
   }
@@ -139,7 +147,7 @@ export class HintCenter {
   private refresh(): void {
     const now = Date.now();
     const known = this.history.filter((e) => hintRuleSettings(this.settings, e.hint.ruleId).enabled).reverse();
-    const open = known.filter((e) => !e.closed && (e.hint.symbol === this.symbol || isForEveryChart(e.hint)) && expiresAt(e) > now && this.loudEnough(e.hint));
+    const open = known.filter((e) => !e.closed && this.isHere(e.hint) && expiresAt(e) > now && this.loudEnough(e.hint));
     this.view = {
       toasts: this.hidden ? [] : open.slice(0, CFG.maxVisible).map((e) => e.hint),
       history: known.map((e) => e.hint),

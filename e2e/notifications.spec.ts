@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { makeHint } from "../lib/hints/rules";
 import { defaultSettings } from "../lib/settings/schema";
 import type { Signal } from "../lib/types";
 import { mockBackend } from "./support/backend";
@@ -118,4 +119,38 @@ test("notification only when unfocused, sound only after the first click, M mute
   await notify.getByRole("button", { name: "Разрешить" }).click();
   await expect(notify.getByTestId("notify-permission")).toHaveAttribute("data-permission", "granted");
   expect(await page.evaluate(() => window.__permissionRequests)).toBe(1);
+});
+
+test("a pump of another coin at a 4h level (H28): card, sound and notification on any chart; a click on the card opens the coin", async ({ page }) => {
+  await installNotifyRecorders(page, "granted");
+  await mockBackend(page, { assets: true, settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } } });
+  await page.route("**/api/symbols*", (route) =>
+    route.fulfill({ json: { symbols: SYMBOLS.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }),
+  );
+  let send = () => {};
+  const asked = new Promise<void>((resolve) => { send = resolve; });
+  let connections = 0;
+  await page.route("**/api/stream", async (route) => {
+    let body = `retry: 200\n${sse("snapshot", { ts: Date.now(), tickers, impulses: [] })}`;
+    if (connections++ > 0) {
+      await asked;
+      const hint = makeHint({
+        ruleId: "H28", ts: Date.now(), symbol: "SOLUSDT", tf: "5m", eventId: "pump",
+        payload: { symbol: "SOLUSDT", level: "zone", tf: "4h", from: 190.5, to: 192, s: 7, price: 190.6, pct: 5.4, beyond: 0 },
+      });
+      body = `retry: 600000\n${sse("snapshot", { ts: Date.now(), tickers, impulses: [] })}${sse("hint", { ts: Date.now(), hints: [hint] })}`;
+    }
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body }).catch(() => {});
+  });
+  await page.goto("/");
+  const chart = page.getByTestId("candle-chart");
+  await expect(chart).toHaveAttribute("data-key", "BTCUSDT|5m");
+  await page.getByTestId("main-chart").click({ position: { x: 5, y: 5 } }); // unlocks the sound
+  send();
+  const card = page.locator('[data-testid="hint-toast"][data-rule="H28"]');
+  await expect(card).toHaveText(/Памп SOLUSDT дошёл до зоны 4ч 190\.5–192 \(сила 7\)/);
+  await expect.poll(() => notifications(page)).toEqual(["SOLUSDT"]);
+  await expect.poll(async () => (await tones(page)).length).toBeGreaterThan(0);
+  await card.click();
+  await expect(chart).toHaveAttribute("data-key", "SOLUSDT|5m");
 });
