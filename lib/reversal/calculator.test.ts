@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
-import type { Candle, HtfTF, TF } from "@/lib/types";
-import { calculatorPlan, calculatorRow, PositionCalculator, type CalculatorEntry, type LoadKlines } from "./calculator";
+import type { HtfTF, TF } from "@/lib/types";
+import { calculatorPlan, calculatorRow, PositionCalculator, type CalculatorEntry, type CalculatorMarket, type LoadKlines } from "./calculator";
 import { PlanEdits } from "./plan-lines";
 import { candlesAt, MIN, PUMP_AT } from "./testing/pump-fade";
 
@@ -47,7 +47,7 @@ test("a candle that was still forming at the entry is not a closed one", async (
   const { calculator } = setup();
   calculator.start({ ...ENTRY, t: ENTRY.t + 2 * MIN });
   await loaded(calculator);
-  const market = calculator.get()!.market as { candles5m: Candle[] };
+  const market = calculator.get()!.market as CalculatorMarket;
   expect(market.candles5m.slice(-2).map((k) => [k.t - ENTRY.t, k.closed])).toEqual([[-5 * MIN, true], [0, false]]);
 });
 
