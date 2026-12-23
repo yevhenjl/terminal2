@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
 import { symbolSchema } from "@/lib/exchange/symbol";
+import { defaultSrThresholds, settingsSchema } from "@/lib/settings/schema";
 import type { BacktestParams } from "@/lib/types";
 
 const CFG = DEFAULTS.backtest;
@@ -13,22 +14,25 @@ const floorToBar = (t: number) => Math.floor(t / BAR_MS) * BAR_MS;
 
 /**
  * Body of `POST /api/backtest` (PRD §12.5); only the symbols and the period are required. The period is cut to whole 5m
- * candles, so that a run may be repeated. What later tickets add (Hints, `ratingTop`, `reversal`, the maker entry, the
- * baseline: 43, 45) is refused instead of being ignored.
+ * candles, so that a run may be repeated. `reversal` (ticket 45) is refused instead of being ignored.
  */
 export const backtestRequest = z.object({
   symbols: z.union([z.literal("top50"), z.array(symbolSchema).min(1).max(CFG.limits.symbols)]),
   from: z.number().int().positive(),
   to: z.number().int().positive(),
-  events: z.array(z.enum(["breakout15m", "impulse5m"])).min(1).default(["breakout15m", "impulse5m"]),
+  events: z.array(z.enum(["breakout15m", "impulse5m", "hint", "ratingTop"])).min(1).default(["breakout15m", "impulse5m"]),
   kTp: barrier.default(CFG.kTp),
   kSl: barrier.default(CFG.kSl),
   horizonBars: z.number().int().min(1).max(CFG.limits.horizonBars).default(CFG.horizonBars),
   feeBps: bps.default(CFG.feeBps.takerTaker.entry),
+  makerFeeBps: bps.default(CFG.feeBps.makerEntry.entry),
   slippageBps: bps.default(CFG.slippageBps.defaultBps),
+  topN: z.number().int().min(1).max(CFG.limits.topN).default(CFG.topN),
+  rating: z.object({ weights: settingsSchema.srWeights, thresholds: settingsSchema.srThresholds, directionMode: settingsSchema.directionMode }).strict()
+    .default(() => ({ weights: { ...DEFAULTS.rating.weights }, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode })),
   impulseMode: z.enum(["move", "volatility"]).default(DEFAULTS.screener.impulse.mode),
-  execution: z.literal("takerTaker").default("takerTaker"),
-  baseline: z.literal(false).default(false),
+  execution: z.enum(["takerTaker", "makerEntry"]).default("takerTaker"),
+  baseline: z.boolean().default(true),
 }).strict().transform((p): BacktestParams => ({
   ...p,
   // one order and no repeats: the same choice is the same run
@@ -39,15 +43,25 @@ export const backtestRequest = z.object({
 })).refine((p) => p.from < p.to, { message: "the period must hold at least one 5m candle", path: ["to"] })
   .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] });
 
+type Variant = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "execution">;
+
+/** The grid of PRD §12.3: every take, stop and time limit with both executions. */
+export const GRID: readonly Variant[] = (["takerTaker", "makerEntry"] as const).flatMap((execution) =>
+  CFG.grid.horizonBars.flatMap((horizonBars) => CFG.grid.kSl.flatMap((kSl) => CFG.grid.kTp.map((kTp) => ({ execution, horizonBars, kSl, kTp })))));
+
+/** 5m candles that the longest trade of an event may last, that of the grid included. */
+export const longestBars = ({ horizonBars }: Pick<BacktestParams, "horizonBars">): number => Math.max(horizonBars, ...CFG.grid.horizonBars);
+
 /**
- * The period without what is not over yet: its last Signal must have the whole time of its trade in closed candles, or a
+ * The period without what is not over yet: its last event must have the whole time of its longest trade in closed candles, or a
  * repeat with the same parameters an hour later would find more trades. Our clock may be off by `clockMarginSec`. Null
  * when nothing is left.
  */
 export function finishedPeriod(params: BacktestParams, nowMs: number): BacktestParams | null {
-  const to = Math.min(params.to, floorToBar(nowMs - CFG.archive.clockMarginSec * 1000) - params.horizonBars * BAR_MS);
+  const to = Math.min(params.to, floorToBar(nowMs - CFG.archive.clockMarginSec * 1000) - longestBars(params) * BAR_MS);
   return params.from < to ? { ...params, to } : null;
 }
 
-/** Costs of a trade as a share of the price: two fees and the slippage (PRD §12.3: 0.13% by default). */
-export const costOf = ({ feeBps, slippageBps }: Pick<BacktestParams, "feeBps" | "slippageBps">): number => (2 * feeBps + slippageBps) / 10_000;
+/** Costs of a trade as a share of the price: the fees of both sides and the slippage (PRD §12.3: 0.13% by default, 0.10% with the maker entry). */
+export const costOf = ({ execution, feeBps, makerFeeBps, slippageBps }: Pick<BacktestParams, "execution" | "feeBps" | "makerFeeBps" | "slippageBps">): number =>
+  ((execution === "makerEntry" ? makerFeeBps : feeBps) + feeBps + slippageBps) / 10_000;

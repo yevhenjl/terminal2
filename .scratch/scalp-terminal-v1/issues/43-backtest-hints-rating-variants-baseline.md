@@ -6,7 +6,11 @@ PRD: §12.2 (disabled parts), §12.3 variants and grid, baseline. Original task:
 
 **Blocked by:** 41 Backtest engine and API (Impulse, Breakout); 28 SR wired through the screener; 31 Server rule Hints; 33 Chart Hints
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Report shows each event type vs. baseline and lists disabled rules/components
-- [ ] Maker-entry fills unit-tested
+- [x] Report shows each event type vs. baseline and lists disabled rules/components
+- [x] Maker-entry fills unit-tested
+
+## Comments
+
+- 2026-12-23 · Done on branch `claude/project-thread-9iuryp`. `lib/backtest/`: `hint-replay.ts` and `hint-sides.ts` (rule Hints), `rating-top.ts`, `baseline.ts`, `compare.ts` (errors), the grid and the maker entry in `barriers.ts`; the page has the comparison and the grid. Checked on real archives in the cloud: 30 coins × 120 days, results in README «Что показал прогон». Decisions are in `DECISIONS.md`.

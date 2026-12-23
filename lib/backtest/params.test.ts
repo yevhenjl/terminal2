@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
-import { backtestRequest } from "./params";
+import { DEFAULTS } from "@/config/defaults";
+import { defaultSrThresholds } from "@/lib/settings/schema";
+import { backtestRequest, costOf, finishedPeriod } from "./params";
 
 const FROM = Date.parse("2026-11-10T00:00:00Z");
 const DAY = 86_400_000;
@@ -8,7 +10,8 @@ const base = { symbols: ["ETHUSDT", "BTCUSDT", "ETHUSDT"], from: FROM + 61_000, 
 test("defaults of PRD App. B, whole 5m candles, one order of symbols", () => {
   expect(backtestRequest.parse(base)).toEqual({
     symbols: ["BTCUSDT", "ETHUSDT"], from: FROM, to: FROM + DAY, events: ["breakout15m", "impulse5m"],
-    kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3, impulseMode: "move", execution: "takerTaker", baseline: false,
+    kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3, impulseMode: "move", execution: "takerTaker", baseline: true,
+    makerFeeBps: 2, topN: 5, rating: { weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode },
   });
   expect(backtestRequest.parse({ ...base, symbols: "top50" }).symbols).toBe("top50");
 });
@@ -21,6 +24,26 @@ test.each([
   ["a barrier of nothing", { kTp: 0 }],
   ["half a candle", { horizonBars: 1.5 }],
   ["what a later ticket brings", { events: ["reversal"] }],
-  ["the maker entry", { execution: "makerEntry" }],
+  ["an execution there is none of", { execution: "makerMaker" }],
+  ["half of the market as a top", { topN: 11 }],
+  ["a rating with weights only", { rating: { weights: DEFAULTS.rating.weights } }],
   ["an unknown key", { ktp: 2 }],
 ])("refused: %s", (_, over) => expect(backtestRequest.safeParse({ ...base, ...over }).success).toBe(false));
+
+test("events and executions of ticket 43; the events in one order", () => {
+  expect(backtestRequest.parse({ ...base, events: ["ratingTop", "hint", "impulse5m", "hint"], execution: "makerEntry" }))
+    .toMatchObject({ events: ["hint", "impulse5m", "ratingTop"], execution: "makerEntry" });
+});
+
+test("costs of PRD §12.3: 0.13% for taker and taker, 0.10% with the maker entry", () => {
+  const params = backtestRequest.parse(base);
+  expect(costOf(params)).toBeCloseTo(0.0013, 12);
+  expect(costOf({ ...params, execution: "makerEntry" })).toBeCloseTo(0.001, 12);
+});
+
+test("the period ends where the longest trade of the grid can be over, or that of the run when it is longer", () => {
+  const params = backtestRequest.parse(base);
+  const now = params.to + 60_000;
+  expect(finishedPeriod(params, now)!.to).toBe(params.to - 24 * 300_000);
+  expect(finishedPeriod({ ...params, horizonBars: 48 }, now)!.to).toBe(params.to - 48 * 300_000);
+});

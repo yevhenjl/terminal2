@@ -1,9 +1,13 @@
 import { expect, test } from "vitest";
-import type { BacktestTrade } from "@/lib/types";
+import { DEFAULTS } from "@/config/defaults";
+import type { BacktestGridCell, BacktestTrade } from "@/lib/types";
+import type { Barriers } from "./barriers";
 import { metricsByEvent } from "./metrics";
-import { eventsOf, formProblem, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, strengthDeciles, type PageView } from "./view";
+import { backtestRequest, GRID } from "./params";
+import { bestCells, curveEvents, eventLabel, eventsOf, eventTrade, formProblem, GRID_COLUMNS, gridRows, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, strengthDeciles, type PageView } from "./view";
 
 const MIN = 60_000;
+const BARRIERS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, execution: "takerTaker", feeBps: 5, makerFeeBps: 2, slippageBps: 3 };
 const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
   runId: "r", symbol: "AUSDT", event: "impulse5m", side: "long", signalTs: 0, entryTs: 0, entry: 100, exitTs: 5 * MIN, exit: 101, atr: 1,
   outcome: 1, r: 1, strength: null, ...over,
@@ -18,7 +22,7 @@ test("the R curve goes by the exits and falls as far as the drawdown of the metr
   ];
   const curve = rCurve(trades, 0);
   expect(curve).toEqual([{ t: 0, r: 0 }, { t: 10 * MIN, r: 0.5 }, { t: 20 * MIN, r: -0.5 }, { t: 30 * MIN, r: -1.75 }, { t: 50 * MIN, r: 0.25 }]);
-  const { impulse5m } = metricsByEvent(trades, { kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3 });
+  const { impulse5m } = metricsByEvent(trades, BARRIERS);
   let peak = 0, fall = 0;
   for (const { r } of curve) { peak = Math.max(peak, r); fall = Math.max(fall, peak - r); }
   expect(fall).toBe(impulse5m.maxDdR);
@@ -55,8 +59,9 @@ test("the period holds both of its days, UTC; what cannot be run is told", () =>
   expect(formProblem("top50", null, 1)).toContain("не позже");
   expect(formProblem("top50", periodOf("2025-01-01", "2026-11-01"), 1)).toContain("400 дней");
   expect(formProblem("top50", day, 0)).toContain("тип событий");
-  expect(paramsText({ symbols: "top50", ...day!, events: [], kTp: 1.5, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3, impulseMode: "move", execution: "takerTaker", baseline: false }))
-    .toBe("01.11–01.11 · TP 1.5 · SL 1 · T 12");
+  const run = backtestRequest.parse({ symbols: "top50", ...day!, kTp: 1.5 });
+  expect(paramsText(run)).toBe("01.11–01.11 · TP 1.5 · SL 1 · T 12");
+  expect(paramsText({ ...run, execution: "makerEntry" })).toBe("01.11–01.11 · TP 1.5 · SL 1 · T 12 · лимит");
 });
 
 test("the view goes into the address and back", () => {
@@ -73,6 +78,35 @@ test("the list: cut to an event, sorted, each trade with its place in the run", 
   expect(ids(null, "newest")).toEqual([2, 1, 0]);
   expect(ids(null, "best")).toEqual([0, 2, 1]);
   expect(ids("impulse5m", "worst")).toEqual([2, 0]);
-  const metrics = metricsByEvent([...trades, trade({ event: "a new one" })], { kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3 });
+  const metrics = metricsByEvent([...trades, trade({ event: "a new one" })], BARRIERS);
   expect(eventsOf(metrics)).toEqual(["impulse5m", "breakout15m:breaking", "a new one"]);
+});
+
+test("Hints and the rating: their place, their names and the trade behind each", () => {
+  const events = ["hint:H12", "ratingTop", "hint:H04", "breakout15m:confirmed", "impulse5m"];
+  const sorted = eventsOf(metricsByEvent(events.map((event) => trade({ event })), BARRIERS));
+  expect(sorted).toEqual(["impulse5m", "breakout15m:confirmed", "ratingTop", "hint:H04", "hint:H12"]);
+  expect(sorted.map(eventLabel)).toEqual(["Импульс", "Подтверждён", "Топ рейтинга", "H04 Ложный пробой", "H12 Аномальный объём"]);
+  expect(eventLabel("hint:H26")).toBe("H26 Цена далеко от VWAP");
+  expect(eventLabel("hint:H99")).toBe("hint:H99");
+  expect(sorted.map(eventTrade)).toEqual([null, null, null, "против ложного пробоя", "по направлению свечи"]);
+  // tens of thousands of trades would flatten the curves of the Signals
+  expect(curveEvents(sorted, null)).toEqual(["impulse5m", "breakout15m:confirmed"]);
+  expect(curveEvents(sorted, "hint:H04")).toEqual(["hint:H04"]);
+  expect(curveEvents(["ratingTop"], null)).toEqual(["ratingTop"]);
+  expect(curveEvents(["hint:H04", "hint:H12"], null)).toEqual([]);
+});
+
+test("the grid as a table, and the best cell of each event that has enough trades", () => {
+  const cells = (event: string, n: number, avgR: (i: number) => number): BacktestGridCell[] =>
+    GRID.map((cell, i) => ({ event, ...cell, n, hitRate: 0.5, avgR: avgR(i), seR: null, baseline: null }));
+  const grid = [...cells("a", 300, (i) => -Math.abs(i - 20)), ...cells("b", DEFAULTS.backtest.minEvents - 1, () => 5)];
+  const rows = gridRows(grid, "a");
+  expect(rows.map((r) => `${r.execution} ${r.horizonBars}`)).toEqual(["takerTaker 6", "takerTaker 12", "takerTaker 24", "makerEntry 6", "makerEntry 12", "makerEntry 24"]);
+  for (const { execution, horizonBars, cells: row } of rows) {
+    expect(row.map((c) => ({ kSl: c!.kSl, kTp: c!.kTp }))).toEqual(GRID_COLUMNS);
+    expect(row.every((c) => c!.event === "a" && c!.execution === execution && c!.horizonBars === horizonBars)).toBe(true);
+  }
+  expect(bestCells(grid, ["b", "a"])).toEqual([{ event: "a", ...GRID[20], n: 300, hitRate: 0.5, avgR: expect.closeTo(0), seR: null, baseline: null }]);
+  expect(gridRows(grid, "c").flatMap((r) => r.cells).every((c) => c === undefined)).toBe(true);
 });

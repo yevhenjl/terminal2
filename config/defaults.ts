@@ -709,12 +709,20 @@ export const DEFAULTS = {
     // Runs in the list of the page (PRD §12.5)
     listedRuns: 20,
     // What one run may ask for
-    limits: { symbols: 100, days: 400, horizonBars: 288 },
+    limits: { symbols: 100, days: 400, horizonBars: 288, topN: 10 },
     // History loaded before the period: the 200 closed 15m candles of the warm-up (50 h), and long enough to tell that a
     // coin was listed for the Universe's 3 days
     leadDays: 3,
     // Signals by which a trade is opened: the states of a Breakout a trader may act on
     breakoutStates: ["preparing", "breaking", "confirmed"] as readonly BreakoutState[],
+    // `ratingTop`: at every 5m close the first topN coins by SR are an event each (PRD §12.4: the top 5)
+    topN: 5,
+    // Maker entry: the limit order waits this many 1m candles (PRD §12.3)
+    makerFillBars: 3,
+    // Trades fewer than this in a cell of the report say nothing yet (PRD §12.4)
+    minEvents: 200,
+    // The error of an average needs at least so many days: the trades of one day are not independent of each other
+    minErrorDays: 5,
     // History from data.binance.vision (PRD §12.1)
     archive: {
       cacheDir: "data/archive",

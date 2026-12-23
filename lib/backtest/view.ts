@@ -2,28 +2,54 @@
 import { DEFAULTS } from "@/config/defaults";
 import { tickerOf } from "@/lib/assets/search";
 import { symbolSchema } from "@/lib/exchange/symbol";
-import type { BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
-import { byExit } from "./order";
+import { HINT_CATALOG } from "@/lib/hints/rules";
+import type { BacktestGridCell, BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
+import { HINT_SIDES, isHistoryHint } from "./hint-sides";
+import { byExit, byText } from "./order";
 
 const DAY_MS = 86_400_000;
 
 /**
- * The event types of a report in the order of the page, a Breakout by the names its states have in the terminal. Each has
- * its own colour, whatever else is shown.
+ * The Signals and the top of the rating in the order of the page, a Breakout by the names its states have in the terminal.
+ * Each has its own colour, whatever else is shown.
  */
 export const EVENTS: readonly { event: string; label: string; color: string }[] = [
   { event: "impulse5m", label: "Импульс", color: "#338ced" },
   { event: "breakout15m:preparing", label: "Готовится", color: "#e76624" },
   { event: "breakout15m:breaking", label: "Пробой", color: "#00a888" },
   { event: "breakout15m:confirmed", label: "Подтверждён", color: "#d28e05" },
+  { event: "ratingTop", label: "Топ рейтинга", color: "#c75b9b" },
 ];
-export const eventLabel = (event: string): string => EVENTS.find((e) => e.event === event)?.label ?? event;
-export const eventColor = (event: string): string => EVENTS.find((e) => e.event === event)?.color ?? "#9aa0a6";
+const HINT_COLOR = "#9aa0a6"; // a dozen of them: their name tells them apart, and one is drawn at a time
+
+const hintOf = (event: string) => {
+  const id = event.startsWith("hint:") ? event.slice("hint:".length) : "";
+  return isHistoryHint(id) ? id : null;
+};
+export const eventLabel = (event: string): string => {
+  const hint = hintOf(event);
+  return hint ? `${hint} ${HINT_CATALOG[hint].title.replace(/ \(.*\)$/, "")}` : (EVENTS.find((e) => e.event === event)?.label ?? event);
+};
+export const eventColor = (event: string): string => EVENTS.find((e) => e.event === event)?.color ?? HINT_COLOR;
+
+/** The trade a Hint is measured by; null for the other events, whose side is their own. */
+export const eventTrade = (event: string): string | null => {
+  const hint = hintOf(event);
+  return hint && HINT_SIDES[hint].text;
+};
+const isSignal = (event: string) => event === "impulse5m" || event.startsWith("breakout15m");
+
+/** What the R curve draws: the chosen event, else the Signals. The Hints and the rating have so many trades that next to them the rest is a flat line. */
+export function curveEvents(events: readonly string[], chosen: string | null): string[] {
+  if (chosen !== null) return [chosen];
+  const signals = events.filter(isSignal);
+  return signals.length > 0 || events.length !== 1 ? signals : [...events];
+}
 
 /** The events of a report, those of `EVENTS` first. */
 export function eventsOf(metrics: BacktestReport["metrics"]): string[] {
   const rank = (event: string) => (EVENTS.findIndex((e) => e.event === event) + EVENTS.length + 1) % (EVENTS.length + 1);
-  return Object.keys(metrics).sort((a, b) => rank(a) - rank(b));
+  return Object.keys(metrics).sort((a, b) => rank(a) - rank(b) || byText(a, b));
 }
 
 export interface CurvePoint {
@@ -60,7 +86,7 @@ export interface DecileRow {
 }
 
 /**
- * Trades by decile of the Breakout Strength at their Signal (PRD §12.4, for the one score a trade has so far). Trades of
+ * Trades by decile of the score they have (PRD §12.4): the Breakout Strength, or SR for the top of the rating. Trades of
  * the same strength are never split between two deciles, so with many equal ones a decile may be missing.
  */
 export function strengthDeciles(trades: readonly BacktestTrade[]): DecileRow[] {
@@ -85,6 +111,38 @@ export function strengthDeciles(trades: readonly BacktestTrade[]): DecileRow[] {
   });
   return rows;
 }
+
+const GRID = DEFAULTS.backtest.grid;
+const MIN_EVENTS = DEFAULTS.backtest.minEvents;
+
+export interface GridRow {
+  execution: BacktestParams["execution"];
+  horizonBars: number;
+  /** By stop, then take: the order of `GRID_COLUMNS`. */
+  cells: (BacktestGridCell | undefined)[];
+}
+export const GRID_COLUMNS: readonly { kSl: number; kTp: number }[] = GRID.kSl.flatMap((kSl) => GRID.kTp.map((kTp) => ({ kSl, kTp })));
+
+/** The grid of one event as a table: a row for each execution and time limit. */
+export function gridRows(grid: readonly BacktestGridCell[], event: string): GridRow[] {
+  const own = grid.filter((cell) => cell.event === event);
+  return (["takerTaker", "makerEntry"] as const).flatMap((execution) => GRID.horizonBars.map((horizonBars) => ({
+    execution, horizonBars,
+    cells: GRID_COLUMNS.map(({ kSl, kTp }) => own.find((c) => c.execution === execution && c.horizonBars === horizonBars && c.kSl === kSl && c.kTp === kTp)),
+  })));
+}
+
+/** The best cell of every event, for those with enough trades to tell, in the order of `events`. */
+export const bestCells = (grid: readonly BacktestGridCell[], events: readonly string[]): BacktestGridCell[] =>
+  events.flatMap((event) => {
+    const known = grid.filter((cell) => cell.event === event && cell.n >= MIN_EVENTS);
+    return known.length === 0 ? [] : [known.reduce((best, cell) => (cell.avgR > best.avgR ? cell : best))];
+  });
+
+/** The 95% interval about an average: two standard errors. Null when the run has too few days. */
+export const margin = (se: number | null | undefined): number | null => (se == null ? null : 2 * se);
+
+export const EXECUTION: Record<BacktestParams["execution"], string> = { takerTaker: "по рынку", makerEntry: "лимитом" };
 
 /** Symbols typed by hand: «btc, SOL» → BTCUSDT, SOLUSDT; what cannot be a symbol goes to `bad`. */
 export function parseSymbols(text: string): { symbols: string[]; bad: string[] } {
@@ -135,8 +193,8 @@ export function symbolsText(symbols: BacktestParams["symbols"]): string {
 const dayMonth = (t: number) => day(t).slice(5).split("-").reverse().join(".");
 
 /** «23.11–22.12 · TP 1 · SL 1 · T 12»: the days are UTC, both included. */
-export const paramsText = ({ from, to, kTp, kSl, horizonBars }: BacktestParams): string =>
-  `${dayMonth(from)}–${dayMonth(to - 1)} · TP ${kTp} · SL ${kSl} · T ${horizonBars}`;
+export const paramsText = ({ from, to, kTp, kSl, horizonBars, execution }: BacktestParams): string =>
+  `${dayMonth(from)}–${dayMonth(to - 1)} · TP ${kTp} · SL ${kSl} · T ${horizonBars}${execution === "makerEntry" ? " · лимит" : ""}`;
 
 export type TradeSort = "newest" | "best" | "worst";
 

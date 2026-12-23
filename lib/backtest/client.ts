@@ -4,7 +4,7 @@ import type { BacktestProgress } from "./runner";
 export type BacktestResult = BacktestReport & { trades: BacktestTrade[] };
 
 /** Body of `POST /api/backtest` as the page sends it. */
-export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "slippageBps">;
+export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "slippageBps" | "execution">;
 
 const API = "/api/backtest";
 const runUrl = (runId: string) => `${API}/${encodeURIComponent(runId)}`;

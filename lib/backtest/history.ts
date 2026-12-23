@@ -34,4 +34,8 @@ export interface SymbolHistory {
   daily: Candle[];
   /** Open interest every 5 minutes as `openInterestHist` has it: a point at `t` is the value at `t` + 5 min. */
   oi: OIPoint[];
+  /** Accounts long / short of the whole market in the symbol, every 5 minutes: `ratio` is that of the moment `t`. */
+  ratios: { t: number; ratio: number }[];
+  /** 1h candles from 14 days before the period, for the volume by the time of day. */
+  hourly: Candle[];
 }
