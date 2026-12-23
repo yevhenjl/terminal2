@@ -12,7 +12,7 @@ function fakeEngine() {
   const listeners = new Set<(e: EngineEvent) => void>();
   return {
     listeners,
-    snapshot: (): SnapshotEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, reversals: [], endedPlans: [], alerts: [], firings: [] }),
+    snapshot: (): SnapshotEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, reversals: [], endedPlans: [], alerts: [], firings: [] }),
     onEvent: (fn: (e: EngineEvent) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -58,7 +58,7 @@ test("sends `snapshot` on connect, carrying the engine exchange-time ts", async 
   const frame = text().split("\n\n")[0];
   expect(frame.split("\n")[0]).toBe("event: snapshot");
   const data = JSON.parse(frame.split("\n")[1].replace("data: ", ""));
-  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, reversals: [], endedPlans: [], alerts: [], firings: [] });
+  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, reversals: [], endedPlans: [], alerts: [], firings: [] });
 });
 
 test("forwards `diff` and `signal` under their own event names", async () => {

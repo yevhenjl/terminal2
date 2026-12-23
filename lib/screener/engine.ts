@@ -7,6 +7,8 @@ import type { JournalEntry, JournalRow } from "@/lib/signals/journal";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import type { RatingEvent } from "@/lib/rating/events";
 import { hourTurnoverPerMin } from "@/lib/book/walls";
+import type { InPlayEvent } from "@/lib/in-play/events";
+import { inPlayRows } from "@/lib/in-play/in-play";
 import type { AlertFiring, AlertsEvent } from "@/lib/alerts/events";
 import type { AlertWatcher } from "@/lib/alerts/watcher";
 import { alertHint, breakoutHint, impulseHint } from "@/lib/hints/derived";
@@ -76,6 +78,7 @@ export type EngineEvent =
   | { type: "diff"; data: DiffEvent }
   | { type: "signal"; data: SignalEvent }
   | { type: "rating"; data: RatingEvent }
+  | { type: "inPlay"; data: InPlayEvent }
   | { type: "reversal"; data: ReversalEvent }
   | { type: "liquidations"; data: LiquidationsEvent }
   | { type: "hint"; data: HintEvent }
@@ -92,6 +95,9 @@ interface SymbolState {
   /** When the price last came from the stream (exchange ms), for the rating's freshness filter; null = never. */
   tickAt: number | null;
   change24hPct: number;
+  /** Extremes of the rolling 24 h; 0 until known. */
+  high24h: number;
+  low24h: number;
   quoteVolume24h: number;
   /** The row last sent to listeners, to emit only what changed. */
   emitted: TickerRow | null;
@@ -142,9 +148,11 @@ export class ScreenerEngine {
   private frameAt = -Infinity;
   private gapEndedAt = -Infinity;
   private hintsFailing = false;
+  private inPlay: InPlayEvent | null = null;
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
+  private tickers24hAt = Infinity;
   private coldStarted = false;
   private readonly log: Logger;
   private started = false;
@@ -212,7 +220,7 @@ export class ScreenerEngine {
     }
     return {
       ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
-      rating: this.opts.rating?.latest() ?? null, reversals: this.opts.reversal?.rows() ?? [],
+      rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, reversals: this.opts.reversal?.rows() ?? [],
       endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
   }
@@ -269,7 +277,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -286,6 +294,8 @@ export class ScreenerEngine {
       state.last = t.last;
       state.tickAt = now;
       state.change24hPct = t.open24h === 0 ? 0 : (t.last / t.open24h - 1) * 100;
+      state.high24h = t.high24h;
+      state.low24h = t.low24h;
       state.quoteVolume24h = t.quoteVolume24h;
     }
     this.opts.alerts?.onPrices(items);
@@ -338,6 +348,7 @@ export class ScreenerEngine {
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
     this.ratingStep(ts);
+    this.inPlayStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
     if (liquidations) this.publish({ type: "liquidations", data: liquidations });
     // after the `diff`: the page already has the Signal row a derived Hint speaks of
@@ -489,6 +500,35 @@ export class ScreenerEngine {
     const ctx = this.ratingContext(ts);
     const event = ctx && this.opts.rating!.tick(ctx);
     if (event) this.publish({ type: "rating", data: event });
+  }
+
+  /** «Монеты в игре» every `inPlay.recalcSec` (PRD §10.8), published as `inPlay`. */
+  private inPlayStep(ts: number): void {
+    if (!this.listed || !this.tickers24hLoaded) return; // a top of the few symbols seen so far would not be the top
+    if (this.inPlay && ts - this.inPlay.ts < DEFAULTS.inPlay.recalcSec * 1000) return;
+    const markets = this.listedInfo.flatMap(({ symbol, onboardDate }) => {
+      const state = this.states.get(symbol);
+      return state && !this.isSilent(state) ? [{ symbol, listedAt: onboardDate, high24h: state.high24h, low24h: state.low24h, quoteVolume24h: state.quoteVolume24h }] : [];
+    });
+    const funding = (symbol: string) => {
+      try {
+        return this.opts.funding8hPct?.(symbol) ?? null;
+      } catch {
+        return null; // H14 asks the same source every second and logs its failure
+      }
+    };
+    this.inPlay = { ts, rows: inPlayRows(markets, ts, funding) };
+    this.publish({ type: "inPlay", data: this.inPlay });
+  }
+
+  /**
+   * Whether a symbol has not traded for `inPlay.silentMin` while the stream ran: `!miniTicker@arr` leaves out what did not
+   * change, so a halted coin keeps its last extremes until the next list. A symbol never seen in the stream counts from
+   * the 24h numbers, and after a gap in the stream every symbol gets the time anew.
+   */
+  private isSilent(state: SymbolState): boolean {
+    const since = Math.max(state.tickAt ?? this.tickers24hAt, this.gapEndedAt);
+    return this.frameAt - since > DEFAULTS.inPlay.silentMin * MIN_MS;
   }
 
   /** What the rating reads from the screener at this second; null without a rating, a Breakout or the list. */
@@ -710,9 +750,12 @@ export class ScreenerEngine {
         if (state.last !== null) continue; // the live stream is newer
         state.last = t.last;
         state.change24hPct = t.change24hPct;
+        state.high24h = t.high24h;
+        state.low24h = t.low24h;
         state.quoteVolume24h = t.quoteVolume24h;
       }
       this.tickers24hLoaded = true;
+      this.tickers24hAt = this.opts.now();
       this.universeDirty = true;
       void this.coldStart();
     } catch (error) {

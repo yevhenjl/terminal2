@@ -27,3 +27,9 @@ export function useRating() {
   const { ratings } = useServerStream();
   return useSyncExternalStore(ratings.subscribe, ratings.get, ratings.get);
 }
+
+/** «Монеты в игре»: the last list from the server, null before the first one. */
+export function useInPlay() {
+  const { inPlay } = useServerStream();
+  return useSyncExternalStore(inPlay.subscribe, inPlay.get, inPlay.get);
+}

@@ -61,7 +61,7 @@ test("acceptance: on the breakout-15m recording H01 comes before the breakout, H
   const engine = new ScreenerEngine({
     ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: market.createSocket, log }),
     loadListed: async () => [{ symbol: fixture.symbol, baseAsset: "BTC", tickSize: "0.10", pricePrecision: 2, onboardDate: 0 }],
-    loadTickers: async () => [{ symbol: fixture.symbol, last: all.at(-5)!.c, change24hPct: 0, quoteVolume24h: 1e10 }],
+    loadTickers: async () => [{ symbol: fixture.symbol, last: all.at(-5)!.c, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 1e10 }],
     now: () => Date.now(), log, hintJournal: (hints) => journal.record(hints),
     breakout: new BreakoutScreener({
       ws: new WsManager<KlineRoute>({ baseUrl: "wss://fake.test", protocol: KLINE_PROTOCOL, createSocket: klines.createSocket, log }),

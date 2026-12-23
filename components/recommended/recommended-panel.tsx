@@ -4,15 +4,17 @@ import { useEffect, useMemo, useState } from "react";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
+import type { InPlayEvent } from "@/lib/in-play/events";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
+import { InPlayTable } from "./in-play-table";
 import { TopTable } from "./top-table";
 
-export type RecommendedTab = "top" | "impulse" | "breakoutLong" | "breakoutShort";
+export type RecommendedTab = "top" | "inPlay" | "impulse" | "breakoutLong" | "breakoutShort";
 
 const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
@@ -24,6 +26,8 @@ export interface RecommendedPanelProps {
   warmup?: WarmupStatus;
   /** «Топ для скальпа»: the last Scalp Rating recalculation. */
   rating?: RatingEvent;
+  /** «Монеты в игре»; null until the server has the 24h numbers. */
+  inPlay?: InPlayEvent | null;
   activeSymbol: string;
   onSelect: (symbol: string) => void;
   /** An Impulse row: opens the symbol with the plan of its Reversal Setup shown (PRD §10.2); `onSelect` when absent. */
@@ -102,11 +106,11 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
 
 /**
  * «Рекомендуемые» (PRD §4, §10.4, §10.6): a 640 px panel sliding over the chart with the «Топ для скальпа» (opens by
- * default), «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
+ * default), «Монеты в игре», «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -122,6 +126,7 @@ export function RecommendedPanel({
 
   const tabs: { id: RecommendedTab; label: string; count: number }[] = [
     { id: "top", label: "Топ для скальпа", count: 0 },
+    { id: "inPlay", label: "Монеты в игре", count: 0 },
     { id: "breakoutLong", label: "Пробой ЛОНГ", count: longRows.length },
     { id: "breakoutShort", label: "Пробой ШОРТ", count: shortRows.length },
     { id: "impulse", label: "Импульс ≥5%/5m", count: impulseRows.length },
@@ -156,6 +161,8 @@ export function RecommendedPanel({
       </div>
       {tab === "top" ? (
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
+      ) : tab === "inPlay" ? (
+        <InPlayTable inPlay={inPlay} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "impulse" ? (
         <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onOpenImpulse} />
       ) : (

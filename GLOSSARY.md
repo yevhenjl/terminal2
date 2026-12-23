@@ -14,6 +14,10 @@ A Universe symbol that has an active Signal in any state, or is in the top 30 by
 The symbols the trader has open on charts (one, or four in 2×2). The server always evaluates them as if they were Candidates. UI «активный символ».
 _Avoid_: selected symbol, current symbol
 
+**In Play**:
+The ten symbols with the widest 24h range (high / low − 1) among those with at least 5M 24h turnover, listed for at least 3 days. They are likelier to make a big move soon; the list never says to which side. It does not need the Universe. UI «Монеты в игре».
+_Avoid_: hot, pump list, signal
+
 ## Events and their delivery
 
 **Market Event**:

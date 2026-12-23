@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { RatingEvent, ScalpRatingRow } from "@/lib/rating/events";
+import type { InPlayRow } from "@/lib/in-play/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { RecommendedButton } from "./recommended-button";
@@ -266,4 +267,29 @@ test("the Impulse tab shows the state of the Reversal Setup and its E; the reaso
   expect(cells.map((c) => c.textContent)).toEqual(["Тренд жив 21", "Истощение 79", "Триггер 79", "Отмена", "—"]);
   expect(cells[1].title).toBe("Истощение: ждите слом структуры, потом шорт; нет 1m данных. Оценка истощения E 79 из 100: у PDH");
   expect(cells[2].title).not.toContain("нет 1m данных");
+});
+
+test("«Монеты в игре»: range, low and high, turnover and funding, no side in text or colour; a row click opens the symbol", () => {
+  const onSelect = vi.fn();
+  const rows: InPlayRow[] = [
+    { symbol: "EVAAUSDT", rangePct: 63.456, low24h: 0.000012, high24h: 0.0000196, quoteVolume24h: 120_000_000, funding8hPct: -0.4321 },
+    { symbol: "INITUSDT", rangePct: 41, low24h: 1, high24h: 1.41, quoteVolume24h: 7_500_000, funding8hPct: null },
+  ];
+  const panel = (inPlay: { ts: number; rows: InPlayRow[] } | null) => (
+    <RecommendedPanel impulses={[]} inPlay={inPlay} initialTab="inPlay" activeSymbol="INITUSDT" onSelect={onSelect} onClose={() => {}} />
+  );
+  const { rerender } = render(panel({ ts: 1, rows }));
+  const shown = screen.getAllByTestId("in-play-row");
+  expect(shown.map((r) => r.textContent)).toEqual(["1EVAA63.5%0.000012 – 0.0000196120M-0.4321%", "2INIT41.0%1 – 1.417.5M—"]);
+  expect(shown[1].getAttribute("aria-current")).toBe("true");
+  expect(screen.getByTestId("in-play-note").textContent).toContain(
+    "за следующие 4 часа уходила на 12% и больше вверх или вниз в 32% случаев, у любой монеты с оборотом от 5M в 3,7%",
+  );
+  for (const r of shown) expect(r.outerHTML).not.toMatch(/emerald|green|red-|rose|▲|▼|↑|↓|лонг|шорт|вверх|вниз/i);
+  fireEvent.click(shown[0]);
+  expect(onSelect).toHaveBeenCalledWith("EVAAUSDT");
+  rerender(panel(null));
+  expect(screen.getByTestId("in-play-empty").textContent).toContain("Список появится");
+  rerender(panel({ ts: 2, rows: [] }));
+  expect(screen.getByTestId("in-play-empty").textContent).toContain("от 5M USDT");
 });

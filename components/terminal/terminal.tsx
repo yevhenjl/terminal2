@@ -35,7 +35,7 @@ import type { SoundKind } from "@/lib/notify/filter";
 import type { BookFrame } from "@/lib/book/order-book";
 import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
-import { useRating, useSignals } from "@/lib/stream/use-server-stream";
+import { useInPlay, useRating, useSignals } from "@/lib/stream/use-server-stream";
 import type { Candle, Hint, Settings, Side, Signal, TF } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { nextHtfLevels } from "@/lib/levels/period";
@@ -109,6 +109,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
   const { impulses, breakouts, reversals, endedPlans, warmup, pulse } = useSignals();
   const rating = useRating();
+  const inPlay = useInPlay();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
   // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
   // shown, following the live row («Готовится» moves with H_N); once the row is gone, the level of the click stays
@@ -433,7 +434,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           )}
           {panel === "recommended" && (
             <RecommendedPanel
-              impulses={impulses} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} activeSymbol={symbol}
+              impulses={impulses} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} inPlay={inPlay} activeSymbol={symbol}
               onSelect={openSymbol} onOpenImpulse={openImpulse} onOpenBreakout={openBreakout} onClose={closePanel}
             />
           )}

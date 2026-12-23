@@ -68,7 +68,7 @@ async function live(
   const engine = new ScreenerEngine({
     ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quiet }),
     loadListed: async () => [{ symbol: "AUSDT", baseAsset: "A", tickSize: "0.01", pricePrecision: 2 }],
-    loadTickers: async () => [{ symbol: "AUSDT", last: 100, change24hPct: 0, quoteVolume24h: 50_000_000 } as never],
+    loadTickers: async () => [{ symbol: "AUSDT", last: 100, change24hPct: 0, high24h: 100, low24h: 100, quoteVolume24h: 50_000_000 } as never],
     now: () => Date.now(), breakout, impulseMode: () => impulseMode, journal: (entries) => journal.push(...entries), log: quiet,
   });
   engine.start();
@@ -98,7 +98,7 @@ async function live(
       const part = { ...m, h: Math.max(...seen), l: Math.min(...seen), c: prices[j], v: (m.v * j) / 3, qv: (m.qv * j) / 3, takerBuyQv: (m.takerBuyQv * j) / 3, trades: (m.trades * j) / 3 };
       send("5m", 5 * MIN_MS, m, part, false);
       send("15m", 15 * MIN_MS, m, part, false);
-      server.push("market", [{ e: "24hrMiniTicker", E: Date.now(), s: "AUSDT", c: String(prices[j]), o: "100", q: String(turnover) }]);
+      server.push("market", [{ e: "24hrMiniTicker", E: Date.now(), s: "AUSDT", c: String(prices[j]), o: "100", h: "110", l: "90", q: String(turnover) }]);
       await vi.advanceTimersByTimeAsync(1);
     }
   }

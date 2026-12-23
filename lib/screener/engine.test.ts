@@ -20,7 +20,7 @@ const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 const info = (symbol: string): SymbolInfo => ({ symbol, baseAsset: symbol.replace("USDT", ""), tickSize: "0.01", pricePrecision: 2 });
 const mini = (symbol: string, last: number, open = last, quoteVolume = 50_000_000) => ({
-  e: "24hrMiniTicker", E: Date.now(), s: symbol, c: String(last), o: String(open), q: String(quoteVolume),
+  e: "24hrMiniTicker", E: Date.now(), s: symbol, c: String(last), o: String(open), h: String(Math.max(open, last)), l: String(Math.min(open, last)), q: String(quoteVolume),
 });
 
 let server: FakeWsServer;
@@ -127,13 +127,74 @@ describe("ScreenerEngine", () => {
 
   test("before the first miniTicker frame the rows come from the 24h tickers", async () => {
     const { engine } = setup({
-      tickers: async () => [{ symbol: "ETHUSDT", last: 2000, change24hPct: -1.5, quoteVolume24h: 9e8 }],
+      tickers: async () => [{ symbol: "ETHUSDT", last: 2000, change24hPct: -1.5, high24h: 2050, low24h: 1990, quoteVolume24h: 9e8 }],
     });
     engine.start();
     await advance(100);
     expect(engine.snapshot().tickers).toEqual([
       { symbol: "ETHUSDT", last: 2000, change5mPct: null, change24hPct: -1.5, quoteVolume24h: 9e8 },
     ]);
+    engine.stop();
+  });
+
+  test("«Монеты в игре»: by 24h high / low whatever the side, with funding, every 5 s and in the snapshot", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    let loadTickers: () => Promise<Ticker24h[]> = async () => { throw new Error("offline"); };
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("BTCUSDT"), info("UPUSDT"), info("DOWNUSDT")], loadTickers: () => loadTickers(), now: () => Date.now(), log: quietLog,
+      funding8hPct: (symbol) => (symbol === "DOWNUSDT" ? -0.4 : null),
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    const sent = () => events.flatMap((e) => (e.type === "inPlay" ? [e.data.rows.map((r) => r.symbol)] : []));
+    engine.start();
+    await advance(100);
+    frame(mini("UPUSDT", 130, 100), mini("XAUUSDT", 9000, 3000));
+    await advance(3000);
+    expect(sent()).toEqual([]); // the 24h numbers of the whole market are not there yet: no top of the few seen so far
+    expect(engine.snapshot().inPlay).toBeNull();
+
+    loadTickers = async () => [
+      { symbol: "BTCUSDT", last: 100, change24hPct: 0, high24h: 101, low24h: 99, quoteVolume24h: 9e9 },
+      { symbol: "UPUSDT", last: 1, change24hPct: 0, high24h: 1, low24h: 1, quoteVolume24h: 9e9 }, // the stream is newer
+    ];
+    await advance(6000);
+    expect(sent()[0]).toEqual(["UPUSDT", "BTCUSDT"]);
+    frame(mini("DOWNUSDT", 60, 100));
+    await advance(5000);
+    expect(sent().at(-1)).toEqual(["DOWNUSDT", "UPUSDT", "BTCUSDT"]);
+    expect(engine.snapshot().inPlay?.rows[0]).toEqual({
+      symbol: "DOWNUSDT", rangePct: expect.closeTo(66.67, 2), high24h: 100, low24h: 60, quoteVolume24h: 50_000_000, funding8hPct: -0.4,
+    });
+    const before = sent().length;
+    await advance(10_000);
+    expect(sent()).toHaveLength(before + 2);
+    engine.stop();
+  });
+
+  test("«Монеты в игре» drops a coin that went silent while the others trade, but not after an outage of the whole stream", async () => {
+    const { engine } = setup({
+      listed: async () => [info("BTCUSDT"), info("HALTUSDT"), info("DEADUSDT")],
+      tickers: async () => ["BTCUSDT", "HALTUSDT", "DEADUSDT"].map((symbol) => ({ symbol, last: 100, change24hPct: 0, high24h: 400, low24h: 100, quoteVolume24h: 9e9 })),
+    });
+    const shown = () => engine.snapshot().inPlay?.rows.map((r) => r.symbol).sort();
+    engine.start();
+    await advance(100);
+    frame(mini("BTCUSDT", 100, 90), mini("HALTUSDT", 100, 400));
+    await advance(5000);
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]); // DEADUSDT: only the start-up numbers so far
+
+    await advance(600_000); // no frames at all: nobody is singled out
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]);
+    frame(mini("BTCUSDT", 101, 90)); // the stream is back, the others have their time to tick
+    await advance(6000);
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]);
+
+    for (let i = 0; i < 65; i++) {
+      frame(mini("BTCUSDT", 100 + (i % 2), 90));
+      await advance(5000);
+    }
+    expect(shown()).toEqual(["BTCUSDT"]);
     engine.stop();
   });
 
@@ -357,8 +418,8 @@ describe("ScreenerEngine: Impulse", () => {
     const { engine, events } = setupImpulse({
       loadColdStart,
       loadTickers: async () => [
-        { symbol: "SOLUSDT", last: 103.4, change24hPct: 0, quoteVolume24h: 5e8 },
-        { symbol: "BTCUSDT", last: 1, change24hPct: 0, quoteVolume24h: 5e6 },
+        { symbol: "SOLUSDT", last: 103.4, change24hPct: 0, high24h: 104, low24h: 100, quoteVolume24h: 5e8 },
+        { symbol: "BTCUSDT", last: 1, change24hPct: 0, high24h: 1, low24h: 1, quoteVolume24h: 5e6 },
       ],
     });
     engine.start();
