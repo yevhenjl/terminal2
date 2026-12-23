@@ -305,6 +305,22 @@ export const DEFAULTS = {
       // §10.2 «Волатильность»: by default the move is measured from the window's extreme to the current price
       mode: "move" as Settings["impulseMode"],
     },
+    // H28 «Памп дошёл до 4ч уровня» (§10.9): coins with an Impulse up in the table, its tail included
+    pumpLevels: {
+      htf: "4h" as HtfTF,
+      // one below the 500 of the chart: the request costs 2 of the weight limit instead of 5
+      historyBars: 499,
+      minZoneStrength: 6,
+      // the 4h candles are asked for this long after the period opens (its closing kline is final by then), again after a failure
+      reloadDelaySec: 5,
+      retrySec: 15,
+      // an Impulse first seen this long after it was raised was taken back from the journal
+      restoredSec: 5,
+      // the price this far above a level, %, has «gone past» it rather than «come to» it (words only)
+      pastPct: 1,
+      // the same level (or one that overlaps it) is not told again for so long
+      repeatMin: 60,
+    },
   },
 
   impulse: {

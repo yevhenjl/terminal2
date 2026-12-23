@@ -18,6 +18,7 @@ export function disabledFor({ events }: Pick<BacktestParams, "events">): Backtes
       { component: "Funding подсказок", effect: "Ставки funding не загружаются: H18 отключена, H14 работает только по отношению long/short" },
       { component: "H16", effect: "Подсказка об устаревших данных: на истории данные не устаревают" },
       { component: "H01–H03, H05", effect: "Отдельно не считаются: это события «Готовится», «Подтверждён» и «Импульс»" },
+      { component: "H28", effect: "Не считается: памп у 4ч уровня не говорит, в какую сторону торговать" },
       { component: "H23–H25", effect: "Отдельно не считаются: H24 это событие «Разворот», у H23 и H25 нет своей сделки" },
     ] : []),
     ...(rating ? [

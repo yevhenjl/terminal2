@@ -4,6 +4,10 @@ import type { Settings, Severity, Signal } from "@/lib/types";
 
 export type SoundKind = "long" | "short" | "impulse" | "hintInfo" | "hintWarning" | "hintCritical" | "alert";
 
+/** «Только избранное» leaves the trader's favorites only. */
+export const isWatched = (symbol: string, { favoritesOnly }: Pick<Settings["notify"], "favoritesOnly">, favorites: readonly string[]): boolean =>
+  !favoritesOnly || favorites.includes(symbol);
+
 /**
  * Whether a new Signal is worth a sound and a browser notification (PRD §10.4, §13.1, tickets 14 and 28):
  * a new Impulse always (an Impulse nearly always carries the «перегрет» penalty, so an SR threshold would silence it);
@@ -12,7 +16,7 @@ export type SoundKind = "long" | "short" | "impulse" | "hintInfo" | "hintWarning
  * so it is not lost silently. With «только избранное» only the trader's favorites, Impulse included.
  */
 export function shouldNotify(signal: Signal, notify: Settings["notify"], favorites: readonly string[]): boolean {
-  if (notify.favoritesOnly && !favorites.includes(signal.symbol)) return false;
+  if (!isWatched(signal.symbol, notify, favorites)) return false;
   if (signal.kind === "impulse5m") return true;
   const score = signal.sr ?? signal.strength;
   return score !== undefined && score >= notify.minSr;

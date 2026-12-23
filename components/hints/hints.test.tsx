@@ -12,13 +12,25 @@ const h16 = makeHint({ ruleId: "H16", ts: 2000, symbol: "BTCUSDT", tf: "5m", pay
 
 test("only a critical card takes the pointer: a click dismisses it", () => {
   const onDismiss = vi.fn();
-  render(<HintToasts toasts={[h16, h01]} onDismiss={onDismiss} />);
+  render(<HintToasts toasts={[h16, h01]} symbol="BTCUSDT" onDismiss={onDismiss} onOpen={vi.fn()} />);
   const [critical, warning] = screen.getAllByTestId("hint-toast");
   expect(critical.textContent).toContain("Данные устарели, не принимайте решений");
   fireEvent.click(warning);
   expect(onDismiss).not.toHaveBeenCalled();
   fireEvent.click(critical);
   expect(onDismiss).toHaveBeenCalledWith(h16.id);
+});
+
+test("a pump at a 4h level (H28) of another coin opens it; on its own chart the card lets the pointer through", () => {
+  const h28 = makeHint({ ruleId: "H28", ts: 3000, symbol: "SOLUSDT", tf: "5m", eventId: "b", payload: { symbol: "SOLUSDT", level: "PH", tf: "4h", from: 190, to: 190, beyond: 0 } });
+  const onOpen = vi.fn();
+  const props = { toasts: [h28], onDismiss: vi.fn(), onOpen };
+  const { rerender } = render(<HintToasts {...props} symbol="BTCUSDT" />);
+  fireEvent.click(screen.getByRole("button", { name: /Памп SOLUSDT дошёл до 4ч PH 190/ }));
+  expect(onOpen).toHaveBeenCalledWith("SOLUSDT");
+  rerender(<HintToasts {...props} symbol="SOLUSDT" />);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByTestId("hint-toast").textContent).toContain("Памп SOLUSDT");
 });
 
 test("the history filters by severity, a click picks a Hint, the switch and Esc work", () => {

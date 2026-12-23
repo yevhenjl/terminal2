@@ -18,6 +18,9 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
   ];
   for (const id of HINT_RULE_IDS) for (const p of payloads) expect(hintText(id, p).length).toBeLessThanOrEqual(80);
   for (const side of ["long", "short"]) for (const level of ["PH", "zone"]) expect(hintText("H22", { ...payloads[1], side, level }).length).toBeLessThanOrEqual(80);
+  for (const p of payloads) for (const level of ["PH", "zone"]) for (const beyond of [0, 12.3]) {
+    expect(hintText("H28", { ...p, symbol: "1000FLOKIUSDT", level, tf: "4h", beyond }).length).toBeLessThanOrEqual(80);
+  }
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
   expect(hintText("H03", payloads[1])).toBe("Пробой подтверждён объёмом ×—");
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");

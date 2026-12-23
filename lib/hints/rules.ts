@@ -58,7 +58,7 @@ export interface HintSpec {
   sound: boolean;
 }
 
-/** The rules that exist so far; later tickets add theirs. H01–H05, H23–H25 and H27 are derived from Market Events (`derived.ts`). */
+/** The rules that exist so far; later tickets add theirs. H01–H05, H23–H25 and H27 are derived from Market Events (`derived.ts`), H28 comes from `lib/screener/pump-levels.ts`. */
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
@@ -92,6 +92,7 @@ export const HINT_CATALOG = {
   H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
   // the alert itself has a sound
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },
+  H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;

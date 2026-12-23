@@ -54,11 +54,17 @@ export class HintJournal {
 
   /** The newest Hints first. */
   recent(limit = 100): StoredHint[] {
-    const rows = this.db.prepare("SELECT * FROM hints ORDER BY ts DESC, rowid DESC LIMIT ?").all(limit) as RawRow[];
-    return rows.map((r) => ({
-      id: r.id, ts: r.ts, symbol: r.symbol, ruleId: r.rule_id, severity: r.severity,
-      payload: JSON.parse(r.payload) as Hint["payload"],
-      ...(r.tf !== null && { tf: r.tf }), ...(r.event_id !== null && { eventId: r.event_id }),
-    }));
+    return (this.db.prepare("SELECT * FROM hints ORDER BY ts DESC, rowid DESC LIMIT ?").all(limit) as RawRow[]).map(stored);
+  }
+
+  /** The Hints of one rule from `sinceTs` on, oldest first. */
+  since(ruleId: string, sinceTs: number): StoredHint[] {
+    return (this.db.prepare("SELECT * FROM hints WHERE rule_id = ? AND ts >= ? ORDER BY ts, rowid").all(ruleId, sinceTs) as RawRow[]).map(stored);
   }
 }
+
+const stored = (r: RawRow): StoredHint => ({
+  id: r.id, ts: r.ts, symbol: r.symbol, ruleId: r.rule_id, severity: r.severity,
+  payload: JSON.parse(r.payload) as Hint["payload"],
+  ...(r.tf !== null && { tf: r.tf }), ...(r.event_id !== null && { eventId: r.event_id }),
+});

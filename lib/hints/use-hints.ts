@@ -5,7 +5,8 @@ import { DEFAULTS } from "@/config/defaults";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { BookFrame } from "@/lib/book/order-book";
 import { bookTickerStreamName, parseBookTicker } from "@/lib/exchange/binance/all-market";
-import { hintSound } from "@/lib/notify/filter";
+import { hintSound, isWatched } from "@/lib/notify/filter";
+import { browserEnv } from "@/lib/notify/notifier";
 import type { SoundPlayer } from "@/lib/notify/sounds";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import { isStale } from "@/lib/chart/stale";
@@ -24,7 +25,7 @@ import { SpreadWatch } from "./spread-watch";
 export interface UseHintsOptions {
   symbol: string;
   tf: TF;
-  settings: Pick<Settings, "hints" | "notify" | "srThresholds">;
+  settings: Pick<Settings, "favorites" | "hints" | "notify" | "srThresholds">;
   player: Pick<SoundPlayer, "play">;
   /** Exchange clock minus ours, ms. */
   clockOffsetMs: number;
@@ -34,6 +35,8 @@ export interface UseHintsOptions {
   filledBetween: FilledBetween;
   /** Exchange time of the symbol's next funding charge; null while unknown. */
   nextFundingAt: () => number | null;
+  /** The trader clicked the browser notification of a pump at a 4h level (H28). */
+  onOpen: (symbol: string) => void;
 }
 
 export interface UseHints extends HintView {
@@ -58,30 +61,39 @@ export interface UseHints extends HintView {
  * The Hints of the chart (PRD §11): server Hints from `/api/stream`, the browser's own rules, their cards, history,
  * sounds, and the `hints` table for the browser's ones.
  */
-export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }: UseHintsOptions): UseHints {
+export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt, onOpen }: UseHintsOptions): UseHints {
   const { hints: hub, signals } = useServerStream();
   const [center] = useState(() => new HintCenter());
   const [book] = useState(() => new BookWatch());
   const [feed] = useState(() => new BookFeed());
   const [spread] = useState(() => new SpreadWatch());
   const view = useSyncExternalStore(center.subscribe, center.get, center.get);
-  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt });
-  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt }; });
+  const latest = useRef({ symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt, onOpen });
+  useEffect(() => { latest.current = { symbol, tf, settings, player, clockOffsetMs, lastDataAt, filledBetween, nextFundingAt, onOpen }; });
   const readChart = useRef<ChartReader | null>(null);
   const tickSizes = useRef(new Map<string, number>());
 
   // before the subscriptions below, so the first Hint already meets the right symbol and settings
-  useEffect(() => center.configure(settings.hints), [center, settings.hints]);
+  const { favorites, notify: { favoritesOnly } } = settings;
+  useEffect(
+    () => center.configure(settings.hints, (of) => isWatched(of, { favoritesOnly }, favorites)), [center, settings.hints, favorites, favoritesOnly],
+  );
   useEffect(() => center.setSymbol(symbol), [center, symbol]);
   useEffect(() => {
     center.setHidden(readHintsHidden());
     return () => center.dispose();
   }, [center]);
 
-  useEffect(() => center.onNew((hint) => {
-    const { settings: { hints, notify }, player: sounds } = latest.current;
-    if (notify.sound && hintSounds(hints, hint)) sounds.play(hintSound(hint.severity), notify.volume);
-  }), [center]);
+  useEffect(() => {
+    const env = browserEnv();
+    return center.onNew((hint) => {
+      const { settings: { hints, notify, favorites: starred }, player: sounds } = latest.current;
+      if (notify.sound && hintSounds(hints, hint)) sounds.play(hintSound(hint.severity), notify.volume);
+      // the one Hint about the whole market: like a Signal, it calls the trader back to the page
+      if (hint.ruleId !== "H28" || !notify.browser || !isWatched(hint.symbol, notify, starred) || env.hasFocus() || env.permission() !== "granted") return;
+      env.show(hint.symbol, { body: hint.text, tag: hint.id, onClick: () => latest.current.onOpen(hint.symbol) });
+    });
+  }, [center]);
   useEffect(() => hub.subscribe({ onHint: (hint) => center.add(hint), onEnded: (id) => center.end(id) }), [hub, center]);
   useEffect(
     () => signals.subscribe(() => center.syncSignals(signals.getImpulses(), signals.getBreakouts(), signals.getReversals())),

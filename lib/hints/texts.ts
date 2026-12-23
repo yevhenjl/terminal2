@@ -1,3 +1,4 @@
+import { DEFAULTS } from "@/config/defaults";
 import { formatUsdt } from "@/lib/book/bins";
 import { HTF_LABEL } from "@/lib/levels/period";
 import type { HtfTF } from "@/lib/types";
@@ -52,6 +53,11 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
   H27: (p) => p.tf === undefined
     ? `Алерт ${p.symbol}: цена ${num(p.price)} ${p.side === "long" ? "▲" : "▼"}`
     : `Алерт ${p.symbol}: закрытие ${p.tf} ${p.side === "long" ? "выше" : "ниже"} ${num(p.price)}`,
+  // most of a pump's first levels are behind it when it is recognised: «дошёл» would be wrong of a price far above one
+  H28: (p) => {
+    const level = p.level === "zone" ? `зоны ${htf(p.tf)} ${num(p.from)}–${num(p.to)} (сила ${num(p.s, 0)})` : `${htf(p.tf)} ${p.level} ${num(p.from)}`;
+    return Number(p.beyond) > DEFAULTS.screener.pumpLevels.pastPct ? `Памп ${p.symbol} выше ${level} на ${num(p.beyond, 1)}%` : `Памп ${p.symbol} дошёл до ${level}`;
+  },
 };
 
 export const hintText = (ruleId: HintRuleId, payload: HintPayload): string => TEXTS[ruleId](payload);
