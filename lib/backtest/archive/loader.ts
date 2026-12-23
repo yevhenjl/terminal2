@@ -1,0 +1,235 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { DEFAULTS } from "@/config/defaults";
+import { symbolSchema } from "@/lib/exchange/symbol";
+import { consoleLogger, type Logger } from "@/lib/log";
+import type { Candle } from "@/lib/types";
+import { ArchiveRejectedError, downloadArchive, type DownloadOptions } from "./download";
+import { cachePath, DAY_MS, dayName, daysOf, dayStart, monthEnd, monthName, type ArchiveInterval, type ArchiveSeries } from "./files";
+import { klineFormat, METRICS_FORMAT, parseArchive, type ArchiveFormat, type ArchiveMetrics, type ArchiveRow } from "./parse";
+import { RestDays } from "./rest-day";
+
+const CFG = DEFAULTS.backtest.archive;
+
+/**
+ * A UTC day without data. `absent`: Binance has none (not listed yet, or the file is not out yet); `rejected`: the file is
+ * there but failed its checksum or its format. A backtest names these days in its report.
+ */
+export interface HistoryGap {
+  date: string;
+  reason: "absent" | "rejected";
+  detail?: string;
+}
+
+export interface History<T> {
+  /** Ascending by `t`, `from ≤ t < to`. Holes inside a day are left as they are, nothing is interpolated. */
+  rows: T[];
+  gaps: HistoryGap[];
+}
+
+export interface HistoryRange {
+  symbol: string;
+  /** UTC ms, half-open `[from, to)`. */
+  from: number;
+  to: number;
+}
+
+export interface ArchiveLoaderOptions extends DownloadOptions {
+  cacheDir?: string;
+  restDays?: Pick<RestDays, "load">;
+  now?: () => number;
+  log?: Logger;
+}
+
+type Day<T> = { rows: T[] } | { gap: HistoryGap };
+
+/** What one load works on: a series of one symbol and how its files read. */
+interface Series<T extends { t: number }> {
+  symbol: string;
+  name: ArchiveSeries;
+  format: ArchiveFormat<T>;
+  /** Metrics have daily files only. */
+  monthly: boolean;
+  /** For a young day without a file. */
+  rest?: (day: number) => Promise<T[]>;
+}
+
+/**
+ * History for the backtest from data.binance.vision (PRD §12.1): downloads a day once, checks its SHA-256 and its format,
+ * and keeps it as `data/archive/{symbol}/{interval}/{date}.csv`. The network being down is an error, not a gap: a backtest
+ * must not quietly run on less data than it was asked for.
+ *
+ * Use it on the main thread: a worker thread has a REST limiter of its own, which knows nothing of the screener's.
+ */
+export class ArchiveLoader {
+  private readonly root: string;
+  private readonly restDays: Pick<RestDays, "load">;
+  private readonly now: () => number;
+  private readonly log: Logger;
+
+  constructor(private readonly opts: ArchiveLoaderOptions = {}) {
+    this.root = opts.cacheDir ?? CFG.cacheDir;
+    this.restDays = opts.restDays ?? new RestDays();
+    this.now = opts.now ?? Date.now;
+    this.log = opts.log ?? consoleLogger;
+  }
+
+  /** Closed candles. The youngest days, today included, come over REST while the archive does not have them. */
+  klines({ interval, ...range }: HistoryRange & { interval: ArchiveInterval }): Promise<History<Candle>> {
+    return this.load(range, {
+      symbol: range.symbol, name: interval, format: klineFormat(interval), monthly: true,
+      rest: (day) => this.restDays.load(range.symbol, interval, day),
+    });
+  }
+
+  /** Open interest, long / short and taker ratios every 5 minutes. Today and a day whose file is not out yet are gaps. */
+  metrics(range: HistoryRange): Promise<History<ArchiveMetrics>> {
+    return this.load(range, { symbol: range.symbol, name: "metrics", format: METRICS_FORMAT, monthly: false });
+  }
+
+  private async load<T extends { t: number }>({ from, to }: HistoryRange, series: Series<T>): Promise<History<T>> {
+    symbolSchema.parse(series.symbol); // it becomes a folder name
+    const days = daysOf(from, Math.min(to, this.now()));
+    if (series.monthly) await this.cacheMonths(series, days);
+    const loaded = await mapLimit(days, CFG.concurrency, (day) => this.day(series, day));
+    const history: History<T> = { rows: [], gaps: [] };
+    for (const day of loaded) {
+      if ("gap" in day) history.gaps.push(day.gap);
+      else for (const row of day.rows) if (row.t >= from && row.t < to) history.rows.push(row);
+    }
+    return history;
+  }
+
+  private async day<T extends { t: number }>(series: Series<T>, day: number): Promise<Day<T>> {
+    const cached = this.readCache(series, day);
+    if (cached) return cached.length > 0 ? { rows: cached } : this.absent(day);
+
+    const age = (dayStart(this.now()) - day) / DAY_MS; // 0 is today, whose file cannot exist yet
+    let gap = this.absent(day);
+    if (age > 0) {
+      const file = await this.fetch(series, dayName(day));
+      if (file.rows && file.rows.length > 0) {
+        this.writeCache(series, day, file.rows);
+        return { rows: file.rows.map((r) => r.row) };
+      }
+      if (file.rejected) gap = { gap: { date: dayName(day), reason: "rejected", detail: file.rejected } };
+      else if (age > CFG.settledDays) this.writeCache(series, day, []);
+    }
+    if (series.rest && age <= CFG.restDays) {
+      const rows = await series.rest(day);
+      if (rows.length > 0) return { rows };
+    }
+    return gap;
+  }
+
+  /** Fills the cache from monthly files where they save requests: two instead of up to 62. */
+  private async cacheMonths<T extends { t: number }>(series: Series<T>, days: number[]): Promise<void> {
+    const missing = new Map<string, number[]>();
+    for (const day of days) {
+      if (monthEnd(monthName(day)) > this.now() || existsSync(this.path(series, day))) continue;
+      const month = monthName(day);
+      missing.set(month, [...(missing.get(month) ?? []), day]);
+    }
+    const months = [...missing].filter(([, absent]) => absent.length >= CFG.monthlyMinDays);
+    await mapLimit(months, CFG.concurrency, async ([month]) => {
+      const file = await this.fetch(series, month);
+      if (!file.rows || file.rows.length === 0) return; // not out yet, or rejected: the daily files are asked for
+      const byDay = new Map<number, ArchiveRow<T>[]>();
+      for (const row of file.rows) {
+        const day = dayStart(row.row.t);
+        const rows = byDay.get(day);
+        if (rows) rows.push(row);
+        else byDay.set(day, [row]);
+      }
+      for (const [day, rows] of byDay) if (!existsSync(this.path(series, day))) this.writeCache(series, day, rows);
+      // a day before the listing has no candles in the month and no file of its own: without a mark for it the next
+      // load would find the same days missing and take the whole month again
+      for (const day of daysOf(Date.parse(`${month}-01`), monthEnd(month))) {
+        if (byDay.has(day) || existsSync(this.path(series, day))) continue;
+        const daily = await this.fetch(series, dayName(day));
+        if (daily.rows) this.writeCache(series, day, daily.rows);
+      }
+    });
+  }
+
+  /** The verified rows of one file; no rows when there is no such file, `rejected` when it must not be used. */
+  private async fetch<T extends { t: number }>(
+    series: Series<T>, period: string,
+  ): Promise<{ rows: ArchiveRow<T>[]; rejected?: undefined } | { rows?: undefined; rejected: string }> {
+    try {
+      const file = await downloadArchive(series.symbol, series.name, period, this.opts);
+      if (!file) return { rows: [] };
+      return { rows: readPeriod(file.csv.toString("utf8"), series.format, period) };
+    } catch (error) {
+      if (!(error instanceof ArchiveRejectedError)) throw error;
+      this.log.warn("archive: file rejected", { symbol: series.symbol, series: series.name, period, error: error.message });
+      return { rejected: error.message };
+    }
+  }
+
+  private absent(day: number): { gap: HistoryGap } {
+    return { gap: { date: dayName(day), reason: "absent" } };
+  }
+
+  private path(series: { symbol: string; name: ArchiveSeries }, day: number): string {
+    return cachePath(this.root, series.symbol, series.name, dayName(day));
+  }
+
+  /** Rows of a cached day; empty for a day known to have none, null when it is not cached or no longer reads. */
+  private readCache<T extends { t: number }>(series: Series<T>, day: number): T[] | null {
+    const path = this.path(series, day);
+    if (!existsSync(path)) return null;
+    try {
+      return readPeriod(readFileSync(path, "utf8"), series.format, dayName(day)).map((r) => r.row);
+    } catch (error) {
+      this.log.warn("archive: cached file is damaged, downloading it again", { path, error: String(error) });
+      rmSync(path);
+      return null;
+    }
+  }
+
+  /** Written next to its place and renamed: a killed run leaves no half a day behind. */
+  private writeCache<T extends { t: number }>(series: Series<T>, day: number, rows: ArchiveRow<T>[]): void {
+    const path = this.path(series, day);
+    const draft = `${path}.${randomUUID()}.tmp`;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(draft, `${[series.format.header, ...rows.map((r) => r.line)].join("\n")}\n`);
+    renameSync(draft, path);
+  }
+}
+
+/** Rows of a file that must be about `period`; candles in µs, as Binance's spot archives have them, fail here. */
+function readPeriod<T extends { t: number }>(csv: string, format: ArchiveFormat<T>, period: string): ArchiveRow<T>[] {
+  const from = Date.parse(period.length === 7 ? `${period}-01` : period);
+  const to = period.length === 7 ? monthEnd(period) : from + DAY_MS;
+  let rows: ArchiveRow<T>[];
+  try {
+    rows = parseArchive(csv, format);
+  } catch (error) {
+    throw new ArchiveRejectedError(error instanceof Error ? error.message : String(error));
+  }
+  const outside = rows.find((r) => r.row.t < from || r.row.t >= to);
+  if (outside) throw new ArchiveRejectedError(`a row of ${outside.row.t} is outside ${period}`);
+  return rows;
+}
+
+/** `work` over the items, at most `limit` at a time; results in the order of the items. The first error stops the rest. */
+async function mapLimit<A, B>(items: readonly A[], limit: number, work: (item: A) => Promise<B>): Promise<B[]> {
+  const results = new Array<B>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (next < items.length && !failed) {
+      const i = next++;
+      try {
+        results[i] = await work(items[i]);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}

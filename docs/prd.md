@@ -848,7 +848,7 @@ SR = \max\!\left(0,\; 20 s_{eff} + 15 s_{cost} + 15 s_{act} + 15 s_{setup} + 10 
 ### 12.1. Данные
 
 - Архив: `https://data.binance.vision/data/futures/um/daily/klines/{SYMBOL}/{interval}/{SYMBOL}-{interval}-{YYYY-MM-DD}.zip` (и `monthly/...`); CSV с колонками open\_time, open, high, low, close, volume, close\_time, quote\_volume, count, taker\_buy\_volume, taker\_buy\_quote\_volume, ignore. Рядом лежит `.CHECKSUM` (SHA-256), его ДОЛЖНО проверять.
-- Метрики (OI, long/short ratio, taker ratio) в архиве: `data/futures/um/daily/metrics/{SYMBOL}/` (шаг 5 мин). Там же задача T15 ДОЛЖНА проверить наличие и формат `bookDepth` (суммарная глубина по диапазонам от цены) и `aggTrades`. Если они есть: `bookDepth` даёт признак s\_liq и частично стаканный компонент E, `aggTrades` — точную дельту и CVD на 1m. Чего нет, то бэктест отключает и помечает в отчёте.
+- Метрики (OI, long/short ratio, taker ratio) в архиве: `data/futures/um/daily/metrics/{SYMBOL}/` (шаг 5 мин). Там же задача T15 ДОЛЖНА проверить наличие и формат `bookDepth` (суммарная глубина по диапазонам от цены) и `aggTrades`. Если они есть: `bookDepth` даёт признак s\_liq и частично стаканный компонент E, `aggTrades` — точную дельту и CVD на 1m. Чего нет, то бэктест отключает и помечает в отчёте. Результат проверки (T15) — README, «История для бэктеста».
 - Свежие дни (сегодня и вчера) догружаются через REST `/fapi/v1/klines` (limit 1500).
 - Кэш: `data/archive/{symbol}/{interval}/{date}.csv`; повторно не скачивать.
 
@@ -1340,6 +1340,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | EXCHANGE | binance | в версии 1.0 только `binance`; `bybit` — после версии 1.0 (ADR-0001) |
 | BINANCE\_REST | https://fapi.binance.com | база REST |
 | BINANCE\_WS | wss://fstream.binance.com | база WS (маршруты /public и /market) |
+| BINANCE\_ARCHIVE | https://data.binance.vision | архивы истории для бэктеста |
 | DB\_PATH | ./data/terminal.db | файл SQLite |
 | BASIC\_AUTH\_USER / BASIC\_AUTH\_PASS | — | если заданы, `proxy.ts` (замена middleware в Next.js 16) включает Basic Auth (терминал однопользовательский) |
 | TELEGRAM\_BOT\_TOKEN / TELEGRAM\_CHAT\_ID | — | уведомления в Telegram (раздел 13) |
@@ -1359,4 +1360,5 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | `bun run test:e2e` | Playwright на фикстурах (без сети) |
 | `bun run fixtures:record` | записать 30 мин живых WS-сообщений и REST-ответов в `fixtures/` |
 | `bun run backtest -- --symbols BTCUSDT,ETHUSDT --days 30` | бэктест из консоли (тот же движок, что `/backtest`) |
+| `bun run archive --symbols BTCUSDT --days 30` | скачать историю для бэктеста в `data/archive`; `--check BTCUSDT` — что есть в архиве |
 | `docker build -t scalp-terminal . && docker run -p 3000:3000 -v $PWD/data:/app/data scalp-terminal` | запуск в Docker (M3, T30) |
