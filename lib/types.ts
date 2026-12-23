@@ -157,10 +157,11 @@ export interface ReversalCalibration { weights: ReversalComponents; currentWeigh
   passed: boolean; }                                        // можно применить: monotonic, positive и better
 export interface ReversalReport { variants: ReversalVariant[];
   deciles: Record<Side, BacktestDecile[]>;                  // первый слом структуры у каждой вершины по децилям E, при любом E
-  history: Record<Side, PlanHistory | null>;
+  history: Record<Side, PlanHistory | null>;                // для карточки: вход по рынку, весь выход на TP1
+  tp1BelowCosts: Record<Side, number | null>;               // доля планов по рынку, где до TP1 ближе, чем стоят издержки
   calibration: ReversalCalibration | null; }                // null — не запускали или мало данных
-/** Веса E, которые применил трейдер; без них действуют веса приложения B. */
-export interface AppliedReversalWeights { runId: string; weights: ReversalComponents; }
+/** Веса E, которые применил трейдер, и дни, по которым они подобраны; без них действуют веса приложения B. */
+export interface AppliedReversalWeights { runId: string; weights: ReversalComponents; trainedFrom: number; trainedTo: number; }
 export interface BacktestReport { runId: string; params: BacktestParams;
   symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
   status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;

@@ -15,7 +15,7 @@ const VARIANT_HEAD = ["", "Сделок", "TP1 раньше SL", "R после �
 const nameOf = ({ side, execution, exit }: ReversalVariant) => `${SIDE[side]} ${EXECUTION[execution]}, ${EXIT[exit]}`;
 
 /** The backtest of the Trade Plans (PRD §12.3): every way in and out, what E is worth, and the weights that were tried for it. */
-export function ReversalView({ runId, reversal: { variants, deciles, history, calibration }, applied, onApplied }: {
+export function ReversalView({ runId, reversal: { variants, deciles, history, tp1BelowCosts, calibration }, applied, onApplied }: {
   runId: string; reversal: ReversalReport;
   /** The settings hold the weights of E of this very run. */
   applied: boolean;
@@ -40,10 +40,11 @@ export function ReversalView({ runId, reversal: { variants, deciles, history, ca
       />
       {(history.short || history.long) && (
         <p className="max-w-4xl text-xs text-muted-foreground" data-testid="reversal-on-card">
-          На карточке плана ожидание считается от риска вместе с издержками, поэтому числа там другие: {SIDES.flatMap((side) => {
+          {SIDES.flatMap((side) => (tp1BelowCosts[side] === null ? [] : [`${SIDE[side]}: у ${Math.round(tp1BelowCosts[side] * 100)}% планов до TP1 ближе, чем стоят издержки, и даже взятый тейк даёт убыток.`])).join(" ")}
+          {" "}В единицах карточки плана, где риск считается вместе с издержками, вход по рынку даёт: {SIDES.flatMap((side) => {
             const h = history[side];
             return h ? [`${SIDE[side].toLowerCase()} ${signed(h.expectancyR)}${h.seR === null ? "" : ` ± ${(2 * h.seR).toFixed(2)}`} R`] : [];
-          }).join(", ")}.
+          }).join(", ")}. Карточка берёт прогон с вашими комиссией, видом импульса и весами E и с обычным проскальзыванием.
         </p>
       )}
       {paying.length > 0 && (

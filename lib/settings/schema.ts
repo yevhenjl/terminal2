@@ -74,7 +74,7 @@ export const settingsSchema = {
       decile: z.number().int().min(1).max(10), n: z.number().int().min(0), hitRate: finite, expectancyR: finite, from: finite, to: finite,
     })).min(1),
   }).nullable(),
-  reversalWeights: z.object({ runId: z.string(), weights: reversalWeights }).nullable(),
+  reversalWeights: z.object({ runId: z.string(), weights: reversalWeights, trainedFrom: finite, trainedTo: finite }).nullable(),
   directionMode,
   reversalPlan: z.boolean(),
   impulseMode,

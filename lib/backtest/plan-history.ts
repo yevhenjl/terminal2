@@ -13,10 +13,13 @@ export type PlanHistories = ReversalReport["history"];
 /** The weights of E that work now: those of the applied calibration, or App. B. */
 export const weightsOfE = ({ reversalWeights }: Pick<Settings, "reversalWeights">) => reversalWeights?.weights ?? DEFAULTS.reversal.weights;
 
-/** Whether a run measured the plan as the card offers it now: the same E, entry at the market, the trader's real costs. */
+/**
+ * Whether a run measured the plan as the card offers it now: the same E and the trader's fee with the usual slippage. One made
+ * for a look at other costs says nothing of it, and one over the days the applied weights were fitted to would praise them.
+ */
 const measures = (params: BacktestParams, now: PlanSettings): boolean =>
   sameNumbers(params.reversalWeights, weightsOfE(now)) && params.feeBps === now.takerFeeBps && params.impulseMode === now.impulseMode
-  && params.execution === "takerTaker" && params.slippageBps >= SLIPPAGE.defaultBps;
+  && params.slippageBps === SLIPPAGE.defaultBps && !(now.reversalWeights && params.from < now.reversalWeights.trainedTo && params.to > now.reversalWeights.trainedFrom);
 
 /**
  * The line «В похожих случаях» of the plan card (PRD §10.7) for either side: from the latest run that measured what the card

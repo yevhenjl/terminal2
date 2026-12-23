@@ -176,7 +176,7 @@ test("weights of E from a backtest can be given back; without them there is noth
   setup();
   expect(screen.queryByTestId("reversal-weights")).toBeNull();
   cleanup();
-  const { onChange } = setup({ settings: { ...defaultSettings(), reversalWeights: { runId: "r1", weights: { ...DEFAULTS.reversal.weights, candle: 50 } } } });
+  const { onChange } = setup({ settings: { ...defaultSettings(), reversalWeights: { runId: "r1", weights: { ...DEFAULTS.reversal.weights, candle: 50 }, trainedFrom: 1, trainedTo: 2 } } });
   fireEvent.click(screen.getByRole("button", { name: "Веса оценки истощения E по умолчанию" }));
   expect(onChange).toHaveBeenCalledWith({ reversalWeights: null });
 });

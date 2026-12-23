@@ -90,7 +90,7 @@ try {
   process.exit(1);
 }
 
-function printReversal({ variants, deciles: byE, history, calibration: c }: ReversalReport): void {
+function printReversal({ variants, deciles: byE, history, tp1BelowCosts, calibration: c }: ReversalReport): void {
   const side = (s: "long" | "short") => (s === "long" ? "лонг" : "шорт");
   const exit = { tp1: "весь на TP1", split: "частями" };
   const entry = { takerTaker: "по рынку", makerEntry: "лимитом" };
@@ -103,7 +103,7 @@ function printReversal({ variants, deciles: byE, history, calibration: c }: Reve
     console.log(`Децили E, ${side(s)}: все сломы структуры`);
     console.table(deciles(byE[s], "E"));
     const h = history[s];
-    if (h) console.log(`Карточка плана, ${side(s)}: TP1 раньше SL в ${percent(h.tp1Share)}% (n = ${h.n}), ожидание ${round(h.expectancyR)} ± ${error(h.seR)} R`);
+    if (h) console.log(`В единицах карточки плана, ${side(s)}: TP1 раньше SL в ${percent(h.tp1Share)}% (n = ${h.n}), ожидание ${round(h.expectancyR)} ± ${error(h.seR)} R; TP1 ближе издержек у ${percent(tp1BelowCosts[s] ?? 0)}% планов`);
   }
   if (!c) return;
   console.log("\nПодбор весов E: сделки с E от 60 на неделях проверки");

@@ -43,10 +43,14 @@ export interface ReversalReplayOptions {
   onBreak?: (found: StructureBreak) => void;
 }
 
+const NO_LIQUIDATIONS = { long: 0, short: 0 };
+
 /**
  * The live state machine of the Reversal Setups (PRD §10.7) over the history of one symbol, in the points of the path that
  * `replay` goes through. The 1m candles come with «Истощение» as they do live, but always: there is no cap of streams here.
- * Unknown, as live without data: liquidations, funding, the spread.
+ * Unknown, as live without data: funding and the spread. Liquidations are not in the archive either, but the terminal always
+ * watches them, so here nobody is liquidated: left out, their weight would go to the others and E ≥ 60 would be an easier
+ * bar than the live one.
  */
 export class ReversalReplay {
   private readonly tracker = new ReversalTracker();
@@ -117,7 +121,7 @@ export class ReversalReplay {
   private input({ part, forming, point, impulse, levels }: ReversalStepInput): ReversalInput {
     return {
       closed5m: this.closed, known: { atr: this.atr, zigzag: this.zigzag }, forming5m: forming, price: part.c, impulse, oneMinute: "none", candles1m: null, levels: levels(),
-      liquidations: null, cascadeUsdt: null, funding8hPct: null,
+      liquidations: NO_LIQUIDATIONS, cascadeUsdt: null, funding8hPct: null,
       btcChg15mPct: this.history.symbol === BENCHMARK ? null : (this.bench?.changePct(part.t, point, CFG.btc.minutes) ?? null),
       // whole 5-minute points only, as from the live fallback
       oiChangeSince: (from) => this.oi.changePct(part.t, Math.max(1, Math.round((part.t - from) / BAR_MS)) * OI_PERIOD_MIN, OI_AGE_MIN),

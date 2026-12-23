@@ -23,7 +23,7 @@ function replayed(history: SymbolHistory, weights = W) {
   return { triggers, breaks };
 }
 
-/** The live state machine over the fixture, once a second, with what history does not have unknown. */
+/** The live state machine over the fixture, once a second, with what history does not have: nobody is liquidated, the rest is unknown. */
 function live(shape: Shape): StructureBreak[] {
   const tracker = new ReversalTracker();
   const out: StructureBreak[] = [];
@@ -33,7 +33,7 @@ function live(shape: Shape): StructureBreak[] {
     const loaded = state === "exhaustion" || state === "trigger";
     const changes = tracker.step("AUSDT", {
       closed5m: m5.closed, forming5m: m5.forming, price: priceAt(ts, shape), impulse: null, oneMinute: loaded ? "ok" : "none", candles1m: loaded ? candlesAt(ts, 1, 1500, shape) : null,
-      levels: null, liquidations: null, cascadeUsdt: null, funding8hPct: null, btcChg15mPct: null, oiChangeSince: () => null,
+      levels: null, liquidations: { long: 0, short: 0 }, cascadeUsdt: null, funding8hPct: null, btcChg15mPct: null, oiChangeSince: () => null,
       spreadBps: null, tickSize: "0.01", riskUsdt: DEFAULTS.risk.usdt, takerFeeBps: 5,
     }, true, ts);
     for (const change of changes) if (change.type === "state" && change.row.state === "trigger" && change.row.plan) out.push({ ...change.row, plan: change.row.plan });

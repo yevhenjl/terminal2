@@ -32,6 +32,13 @@ test.each([
   ["an unknown key", { ktp: 2 }],
 ])("refused: %s", (_, over) => expect(backtestRequest.safeParse({ ...base, ...over }).success).toBe(false));
 
+test("a run of Reversal Setups is limited by the memory of its baseline", () => {
+  const symbols = Array.from({ length: 100 }, (_, i) => `C${i}USDT`);
+  const ok = (over: object) => backtestRequest.safeParse({ symbols, from: FROM, to: FROM + 201 * DAY, events: ["reversal"], ...over }).success;
+  expect([ok({}), ok({ to: FROM + 200 * DAY }), ok({ baseline: false }), ok({ events: ["hint"] })]).toEqual([false, true, true, true]);
+  expect([ok({ symbols: "top50", to: FROM + 400 * DAY }), ok({ symbols: "top50" })]).toEqual([true, true]);
+});
+
 test("every event and both executions; the events in one order", () => {
   expect(backtestRequest.parse({ ...base, events: ["reversal", "ratingTop", "hint", "impulse5m", "hint"], execution: "makerEntry" }))
     .toMatchObject({ events: ["hint", "impulse5m", "ratingTop", "reversal"], execution: "makerEntry" });

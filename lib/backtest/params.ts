@@ -10,6 +10,7 @@ export const BAR_MS = 5 * 60_000;
 
 const bps = z.number().min(0).max(100);
 const barrier = z.number().positive().max(10);
+const coinsOf = ({ symbols }: Pick<BacktestParams, "symbols">) => (symbols === "top50" ? 50 : symbols.length);
 const floorToBar = (t: number) => Math.floor(t / BAR_MS) * BAR_MS;
 
 /**
@@ -44,6 +45,10 @@ export const backtestRequest = z.object({
   to: floorToBar(p.to),
 })).refine((p) => p.from < p.to, { message: "the period must hold at least one 5m candle", path: ["to"] })
   .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] })
+  // the baseline of the plans keeps every minute of every coin in memory
+  .refine((p) => !(p.baseline && p.events.includes("reversal")) || coinsOf(p) * (p.to - p.from) <= CFG.limits.planCoinDays * DAY_MS, {
+    message: `Для разворотов слишком много данных: монет × дней должно быть не больше ${CFG.limits.planCoinDays}`, path: ["symbols"],
+  })
   .refine((p) => !p.calibrate || p.events.includes("ratingTop") || p.events.includes("reversal"), { message: "the weights are fitted to ratingTop or reversal", path: ["calibrate"] });
 
 type Variant = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "execution">;
@@ -67,6 +72,10 @@ export function finishedPeriod(params: BacktestParams, nowMs: number): BacktestP
 
 /** The shortest period that has a training and a test (PRD §12.4). */
 export const CALIBRATION_DAYS = CFG.walkForward.trainDays + CFG.walkForward.testDays;
+
+/** The days that the proposed weights of a run are fitted to: its last ones. */
+export const lastTraining = ({ from, to }: Pick<BacktestParams, "from" | "to">): { from: number; to: number } =>
+  ({ from: Math.max(from, to - CFG.walkForward.trainDays * DAY_MS), to });
 
 /** Why the weights cannot be fitted over the period that is left of a run, in words for the trader; null when they can. */
 export const calibrationProblem = ({ calibrate, from, to }: Pick<BacktestParams, "calibrate" | "from" | "to">): string | null =>

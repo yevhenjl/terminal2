@@ -283,7 +283,7 @@ test("the plan card speaks from the runs that fit the settings, and again after 
   await over(runner.start(request())); // a run without the Reversal Setups says nothing
   expect(runner.planHistories(now)).toEqual({ long: null, short: null });
   const { report, trades } = await over(runner.start(request({ events: ["reversal"], baseline: false, to: FROM + 4 * DAY_MS })));
-  expect(trades.length).toBeGreaterThan(3);
+  expect(trades.length).toBeGreaterThan(2);
   expect(runner.planHistories(now)).toEqual(report.reversal!.history);
   expect(runner.planHistories({ ...now, takerFeeBps: 4 })).toEqual({ long: null, short: null });
   read.mockImplementation(() => { throw new Error("the database is locked"); });

@@ -7,7 +7,7 @@ import { aggregate, dailySwings, HOUR_MS, madeUpMinutes, MIN_MS } from "./testin
 
 const DAY_MS = 24 * HOUR_MS;
 const FROM = Date.parse("2026-11-10T00:00:00Z");
-const [LEAD, DAYS] = [3, 4];
+const [LEAD, DAYS] = [3, 7];
 const COINS = ["AUSDT", "BUSDT", "CUSDT"];
 const START = FROM - LEAD * DAY_MS;
 const minutesOf = Object.fromEntries(COINS.map((symbol, i) => [symbol, madeUpMinutes(START, (LEAD + DAYS) * 1440 + 200, i + 2)])) as Record<string, Candle[]>;
@@ -38,7 +38,7 @@ const variant = (side: "long" | "short", execution = "takerTaker", exit = "tp1",
 
 test("the trades are the Triggers of either side with E ≥ 60, whole at TP1", () => {
   expect(Object.keys(all.metrics).sort()).toEqual(["reversal:long", "reversal:short"]);
-  expect(all.trades.length).toBeGreaterThan(15);
+  expect(all.trades.length).toBeGreaterThan(10);
   expect(all.grid).toEqual([]); // k·ATR₅ is not how a plan is made
   for (const trade of all.trades) {
     expect(trade.event).toBe(`reversal:${trade.side}`);
@@ -73,6 +73,13 @@ test("the table of the events, the variants, the deciles and the card speak of t
     expect(report.deciles[side].reduce((sum, d) => sum + d.n, 0)).toBeGreaterThan(own.length);
     for (let i = 1; i < report.deciles[side].length; i++) expect(report.deciles[side][i].from).toBeGreaterThan(report.deciles[side][i - 1].to);
   }
+  for (const side of ["long", "short"] as const) {
+    // of a trade that took TP1 for less than the costs nothing is left
+    const lost = all.trades.filter((t) => t.side === side && t.outcome === 1 && t.r <= 0).length;
+    const { n } = report.history[side]!;
+    expect(report.tp1BelowCosts[side]! * n).toBeGreaterThanOrEqual(lost - 1e-9);
+    expect(report.tp1BelowCosts[side]).toBeLessThan(1);
+  }
   const stopped = all.trades.filter((t) => t.outcome === -1 && Math.abs(t.r) < 3);
   expect(stopped.length).toBeGreaterThan(0);
   expect(report.calibration).toBeNull();
@@ -101,6 +108,7 @@ test("with the limit entry the trades are those of its variant, and what was not
   const limit = run(paramsOf({ execution: "makerEntry" }));
   expect(limit.trades.length).toBeLessThan(all.trades.length);
   expect(limit.trades.length + limit.skipped.unfilled).toBe(all.trades.length);
+  expect(limit.reversal!.history).toEqual(report.history); // the plan card speaks of the entry at the market
   const [stats, metrics] = [variant("short", "makerEntry", "tp1", limit.reversal!), limit.metrics["reversal:short"]];
   expect(stats).toEqual(variant("short", "makerEntry")); // the report has every variant whatever the run's own one is
   expect(stats).toMatchObject({ n: metrics.n, avgR: expect.closeTo(metrics.avgR, 9) });

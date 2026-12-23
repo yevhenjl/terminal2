@@ -15,19 +15,23 @@ test("the latest run that measured the plan with the settings of now, for either
   expect(planHistories([], NOW)).toEqual({ long: null, short: null });
   expect(planHistories([run(of(300), null), run(of(400), of(500))], NOW)).toEqual({ long: of(300), short: of(500) });
   const others: Partial<BacktestParams>[] = [
-    { feeBps: 4 }, { slippageBps: 0 }, { execution: "makerEntry" }, { impulseMode: "volatility" }, { reversalWeights: { ...W, candle: W.candle + 5 } },
+    { feeBps: 4 }, { slippageBps: 0 }, { slippageBps: 50 }, { impulseMode: "volatility" }, { reversalWeights: { ...W, candle: W.candle + 5 } },
   ];
   expect(planHistories([...others.map((over) => run(of(900), of(900), over)), run(of(300), of(300))], NOW)).toEqual({ long: of(300), short: of(300) });
-  // costs above the usual ones do not flatter
-  expect(planHistories([run(of(300), of(300), { slippageBps: 6 })], NOW).long).toEqual(of(300));
+  // a run's history is that of the entry at the market, whatever entry its own trades have
+  expect(planHistories([run(of(300), of(300), { execution: "makerEntry" })], NOW).long).toEqual(of(300));
 });
 
 test("with applied weights of E only the runs made with them count", () => {
   const weights = { ...W, candle: 50 };
-  const applied = { ...NOW, reversalWeights: { runId: "r", weights } };
+  const applied = { ...NOW, reversalWeights: { runId: "r", weights, trainedFrom: 1.1e12, trainedTo: 1.2e12 } };
   const runs = [run(of(300), of(300)), run(of(400), of(400), { reversalWeights: weights })];
   expect(planHistories(runs, applied).long).toEqual(of(400));
   expect(planHistories(runs, NOW).long).toEqual(of(300));
+  // nor may a run praise the weights over the very days they were fitted to
+  const over = (from: number, to: number) => planHistories([run(of(400), of(400), { reversalWeights: weights, from, to })], applied).long;
+  expect([over(1.19e12, 1.3e12), over(1e12, 1.11e12), over(1e12, 1.3e12)]).toEqual([null, null, null]);
+  expect([over(1e12, 1.1e12), over(1.2e12, 1.3e12)]).toEqual([of(400), of(400)]);
 });
 
 test("a look at one coin does not take the place of a large run, but is better than nothing", () => {

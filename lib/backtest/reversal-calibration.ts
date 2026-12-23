@@ -6,11 +6,10 @@ import type { BacktestParams, ReversalCalibration } from "@/lib/types";
 import { scorer, type BreakTable } from "./break-table";
 import { judgeDeciles, toSteps, walkForward } from "./calibration";
 import { TradeStats } from "./compare";
-import { BAR_MS } from "./params";
+import { BAR_MS, lastTraining } from "./params";
 import { decilesOfE } from "./reversal-deciles";
 
 const CFG = DEFAULTS.backtest;
-const DAY_MS = 86_400_000;
 const { step: STEP } = CFG.calibration;
 
 /** History has no liquidations, so their weight stays the trader's; the search shares out the rest. */
@@ -103,7 +102,7 @@ export function calibrateReversal({ breaks, params, onProgress }: ReversalCalibr
     }
     step();
   }
-  const last: Span = { from: Math.max(params.from, params.to - CFG.walkForward.trainDays * DAY_MS), to: params.to };
+  const last: Span = lastTraining(params);
   const proposal = fit(last, "net");
   step();
   if (fitted.value.n < CFG.minEvents || current.value.n < CFG.minEvents || proposal.value === -Infinity) return null;

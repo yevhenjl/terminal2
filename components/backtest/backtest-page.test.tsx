@@ -421,7 +421,7 @@ const reversalOf = (over: Partial<ReversalReport> = {}): ReversalReport => {
   return {
     variants: (["short", "long"] as const).flatMap((side) => [false, true].flatMap((paying) => (["takerTaker", "makerEntry"] as const).flatMap((execution) =>
       (["tp1", "split"] as const).map((exit) => ({ side, paying, execution, exit, stats: paying && side === "long" ? none : stats }))))),
-    deciles: { short: deciles, long: deciles }, history: { short: { n: 300, tp1Share: 0.73, expectancyR: -0.18, seR: 0.01 }, long: null }, calibration: null, ...over,
+    deciles: { short: deciles, long: deciles }, history: { short: { n: 300, tp1Share: 0.73, expectancyR: -0.18, seR: 0.01 }, long: null }, tp1BelowCosts: { short: 0.56, long: null }, calibration: null, ...over,
   };
 };
 const ofE = (passed: boolean): NonNullable<ReversalReport["calibration"]> => {
@@ -447,7 +447,7 @@ test("the Reversal Setups: every way in and out, the deciles of E, and that noth
   expect(rows("reversal-variants")).toHaveLength(8);
   expect(rows("reversal-variants")[0]).toBe("Шорт по рынку, весь выход на TP1");
   expect(rows("reversal-variants")[7]).toBe("Лонг лимитом, частями 50/30/20");
-  expect(screen.getByTestId("reversal-on-card").textContent).toContain("другие: шорт -0.18 ± 0.02 R.");
+  expect(screen.getByTestId("reversal-on-card").textContent).toMatch(/^Шорт: у 56% планов до TP1 ближе, чем стоят издержки.* вход по рынку даёт: шорт -0\.18 ± 0\.02 R\./);
   expect(rows("reversal-paying")).toHaveLength(4); // of the longs no plan pays
   expect(section.querySelectorAll("[data-testid=calibration-deciles]")).toHaveLength(2);
   expect(screen.queryByTestId("reversal-calibration")).toBeNull();
@@ -487,7 +487,7 @@ test("the weights of E: refused with the reasons, or applied after a second pres
   const calibration = ofE(true);
   runs.set("r1", reversalRun({ calibration }));
   onApply = () => {
-    settings = { reversalWeights: { runId: "r1", weights: calibration.weights } };
+    settings = { reversalWeights: { runId: "r1", weights: calibration.weights, trainedFrom: 1, trainedTo: 2 } };
     return Response.json({});
   };
   render(<BacktestPage />);

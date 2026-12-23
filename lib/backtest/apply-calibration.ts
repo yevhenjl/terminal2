@@ -1,6 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { sameNumbers } from "@/lib/rating/calibration";
 import type { BacktestReport, Settings } from "@/lib/types";
+import { lastTraining } from "./params";
 
 const { slippageBps: SLIPPAGE, feeBps: FEE } = DEFAULTS.backtest;
 
@@ -46,5 +47,6 @@ export function reversalWeightsPatch(
   if (params.feeBps !== now.takerFeeBps) return { refused: REFUSED.fee };
   if (params.slippageBps < SLIPPAGE.defaultBps) return { refused: "Издержки в прогоне занижены: подберите веса с обычным проскальзыванием" };
   if (params.impulseMode !== now.impulseMode) return { refused: REFUSED.impulse };
-  return { patch: { reversalWeights: { runId, weights: calibration.weights } } };
+  const { from: trainedFrom, to: trainedTo } = lastTraining(params);
+  return { patch: { reversalWeights: { runId, weights: calibration.weights, trainedFrom, trainedTo } } };
 }

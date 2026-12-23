@@ -59,8 +59,8 @@ test("the weights of E: only from a calibration that held, with the trader's cos
   const result = reversalWeightsPatch(of(true), now);
   if ("refused" in result) throw new Error(result.refused);
   // and nothing of the rating, whose calibration this run has too
-  expect(result.patch).toEqual({ reversalWeights: { runId: "r1", weights: fitted } });
-  expect(new SettingsStore(openDb(":memory:")).update(result.patch).reversalWeights).toEqual({ runId: "r1", weights: fitted });
+  expect(result.patch).toEqual({ reversalWeights: { runId: "r1", weights: fitted, trainedFrom: params.to - 30 * 86_400_000, trainedTo: params.to } });
+  expect(new SettingsStore(openDb(":memory:")).update(result.patch).reversalWeights).toEqual({ runId: "r1", weights: fitted, trainedFrom: params.to - 30 * 86_400_000, trainedTo: params.to });
 
   expect(refused(of(false))).toContain("не прошли проверку");
   expect(refused({ ...of(true), status: "running" })).toContain("не подбирались");

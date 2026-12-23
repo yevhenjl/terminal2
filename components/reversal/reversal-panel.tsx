@@ -210,7 +210,7 @@ function Exhaustion({ row, weights }: { row: ReversalRow; weights: ReversalCompo
 function History({ row }: { row: ReversalRow }) {
   const { text, verdict: judged, tone } = historyText(row);
   return (
-    <p className="text-muted-foreground" data-testid="reversal-history" title="Последний бэктест разворотов с вашими комиссией и весами: вход по рынку, весь выход на TP1. R здесь это риск плана вместе с издержками, стоп равен −1R">
+    <p className="text-muted-foreground" data-testid="reversal-history" title="Последний бэктест разворотов с вашими комиссией и весами и обычным проскальзыванием: вход по рынку, весь выход на TP1. R здесь это риск плана вместе с издержками, стоп равен −1R">
       {text}<span className={tone}>{judged}</span>
     </p>
   );

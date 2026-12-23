@@ -8,7 +8,7 @@ export function disabledFor({ events }: Pick<BacktestParams, "events">): Backtes
   const strength = events.includes("breakout15m") || rating;
   return [
     { component: "Стакан", effect: `Уровней стакана в архиве нет: глубина на исполнение не влияет${hint ? ", подсказки H06, H07 и H13 отключены" : ""}` },
-    { component: "Ликвидации", effect: `Истории ликвидаций нет${hint ? ": подсказка H11 отключена" : ", они не учитываются"}` },
+    { component: "Ликвидации", effect: `Истории ликвидаций нет${hint ? ": подсказка H11 отключена" : ", каскадов в прогоне не бывает"}` },
     { component: "Спред", effect: `Истории спреда нет: проскальзывание одно для всех монет, из параметров запуска${hint ? "; подсказка H19 отключена" : ""}` },
     ...(strength || hint || reversal ? [{
       component: "OI Bybit", effect: "OI только с Binance, точка раз в 5 минут; за дни без metrics "
@@ -26,7 +26,7 @@ export function disabledFor({ events }: Pick<BacktestParams, "events">): Backtes
       { component: "SR: разворот", effect: "Сторона из плана разворота не учитывается" },
     ] : []),
     ...(reversal ? [
-      { component: "E: ликвидации", effect: "Без истории ликвидаций нет их компонента в оценке истощения E; веса остальных пересчитаны до 100" },
+      { component: "E: ликвидации", effect: "Без истории ликвидаций их компонент всегда 0, как вживую без каскада; вживую каскад поднимет E, и триггеров будет немного больше" },
       { component: "E: funding", effect: "Ставки funding не загружаются: компонент «OI и funding» есть, только когда OI не вырос" },
       { component: "План: спред", effect: "Издержки в плане разворота посчитаны без спреда" },
     ] : []),

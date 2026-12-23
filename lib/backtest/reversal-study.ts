@@ -19,6 +19,8 @@ import type { RunTrade } from "./session";
 
 const MIN_MS = 60_000;
 const SIDES: readonly Side[] = ["short", "long"];
+/** The entry and the exit that the plan card speaks of. */
+const MARKET = PLAN_VARIANTS.findIndex((v) => v.exit === "tp1" && v.execution === "takerTaker");
 
 export const reversalEvent = (side: Side): string => `reversal:${side}`;
 
@@ -155,7 +157,7 @@ export class ReversalStudy {
     trades.sort(byEntry);
 
     const metrics: StudyResult["metrics"] = {};
-    const history: ReversalReport["history"] = { long: null, short: null };
+    const [long, short] = [this.card("long"), this.card("short")];
     for (const side of SIDES) {
       const own = trades.filter((trade) => trade.side === side);
       if (own.length === 0) continue;
@@ -164,14 +166,14 @@ export class ReversalStudy {
         ...metricsOf(own, this.params, (trade) => distances.get(trade)!), seR,
         baseline: baseline && { n: baseline.n, avgR: baseline.avgR, edgeR: baseline.edgeR, edgeSeR: baseline.edgeSeR },
       };
-      history[side] = this.history(own, distances);
     }
     const { from, to, reversalWeights, calibrate } = this.params;
     const deciles = (side: Side) => decilesOfE(this.breaks, [{ score: scorer(reversalWeights), span: { from, to } }], side);
     return {
       trades, metrics,
       report: {
-        variants, deciles: { long: deciles("long"), short: deciles("short") }, history,
+        variants, deciles: { long: deciles("long"), short: deciles("short") },
+        history: { long: long.history, short: short.history }, tp1BelowCosts: { long: long.tp1BelowCosts, short: short.tp1BelowCosts },
         calibration: calibrate ? calibrateReversal({ breaks: this.breaks, params: this.params, onProgress }) : null,
       },
     };
@@ -199,18 +201,26 @@ export class ReversalStudy {
     };
   }
 
-  /** The line of the plan card: its R:R counts the costs into the risk, so that the stop is −1R, and so does this. */
-  private history(trades: readonly RunTrade[], distances: ReadonlyMap<RunTrade, Distances>): PlanHistory {
+  /**
+   * The line of the plan card, for its entry at the market whatever the run's own is. Its R:R counts the costs into the risk, so
+   * that the stop is −1R, and so does this. Next to it the share of plans whose TP1 is nearer than the costs: these lose even
+   * when they win.
+   */
+  private card(side: Side): { history: PlanHistory | null; tp1BelowCosts: number | null } {
     const mean = new DailyMean();
-    const cost = costOf(this.params);
-    let takes = 0;
-    for (const trade of trades) {
-      const { entryTs, entry, r, outcome } = trade;
-      const { risk } = distances.get(trade)!;
-      mean.add(entryTs, (r * risk) / (risk + cost * entry));
+    const cost = this.costs[MARKET];
+    let [n, takes, below] = [0, 0, 0];
+    for (const { plan, entryTs, results } of this.traded) {
+      const result = results[MARKET];
+      if (plan.side !== side || !result) continue;
+      const { entry, grossR, costR, outcome } = result;
+      const risk = Math.abs(entry - plan.sl);
+      mean.add(entryTs, ((grossR - costR) * risk) / (risk + cost * entry));
+      n++;
       if (outcome === 1) takes++;
+      if (Math.abs(plan.tp[0] - entry) <= cost * entry) below++;
     }
-    return { n: trades.length, tp1Share: takes / trades.length, expectancyR: mean.mean, seR: mean.error };
+    return n === 0 ? { history: null, tp1BelowCosts: null } : { history: { n, tp1Share: takes / n, expectancyR: mean.mean, seR: mean.error }, tp1BelowCosts: below / n };
   }
 }
 
