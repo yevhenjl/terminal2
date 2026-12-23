@@ -24,3 +24,4 @@ PRD: §10.7 «Проверка бэктестом», §12.3 reversal, §12.4. Or
 ## Comments
 
 - 2026-12-23 · Done on branch `claude/project-thread-6fi3z9`. `reversal-replay.ts` (the live tracker over history), `plan-trade.ts` and `plan-market.ts` (a trade by its plan, the baseline), `break-table.ts`, `reversal-calibration.ts` and `reversal-study.ts` in `lib/backtest`; «Развороты» on `/backtest`; `plan-history.ts` and `history` / `calibrated` of the Reversal rows for the card and H24; setting `reversalWeights`. Result on real archives (50 coins × 173 days, README «Что показал бэктест разворотов»): no edge before costs, about −0.23 R after them for either side, entry and exit; E does not predict, so no weights are applied and H24 stays `info`. Decisions are in `DECISIONS.md`.
+- 2026-12-23 · Independent review: 6 findings, all fixed in the same PR; the run was repeated with liquidations as a known 0 in E (6 560 Triggers instead of 10 225, the same result).
