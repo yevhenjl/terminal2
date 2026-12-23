@@ -10,7 +10,7 @@ PRD: §5–9, §10.6, §11, §13.4, §15. ADR-0003. Original task: T24b.
 
 - [x] e2e smoke green on fixtures
 - [x] 24 h run within §15 memory, FPS and weight targets (server memory 317 MB against 300 MB, accepted by Yevhen)
-- [x] All acceptance criteria of the listed sections checked (first paint on the Mac is still to be re-measured, `docs/m2-acceptance.md`)
+- [x] All acceptance criteria of the listed sections checked (first paint re-measured on the Mac on 2026-12-23: median 1.41 s, `docs/m2-acceptance.md`)
 
 ## Comments
 
