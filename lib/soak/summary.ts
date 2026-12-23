@@ -8,6 +8,12 @@ export interface SoakSample {
   /** Server RSS and heap, MB; null when `/api/health` did not answer. */
   serverRssMb: number | null;
   serverHeapMb: number | null;
+  /** What V8 holds for that heap, its part for new objects, and buffers outside it, MB. Absent before 2026-12-23. */
+  serverHeapTotalMb?: number | null;
+  serverNewSpaceMb?: number | null;
+  serverExternalMb?: number | null;
+  /** Load average of the machine over the last minute: a busy one lowers the FPS. Absent before 2026-12-23. */
+  load1?: number | null;
   /** Highest `X-MBX-USED-WEIGHT-1M` since the server started, and Binance's limit per minute. */
   peakUsedWeight1m: number | null;
   weightLimit1m: number | null;
@@ -86,6 +92,8 @@ export interface SoakSummary {
   tabHeapLastHourMb: number | null;
   serverRssFirstHourMb: number | null;
   serverRssLastHourMb: number | null;
+  /** Where the server's memory was in the sample with the highest RSS, MB; null when the run did not record it. */
+  serverAtPeak: { rssMb: number; heapUsedMb: number | null; heapTotalMb: number; newSpaceMb: number | null; externalMb: number | null } | null;
   bans418: number;
   rateLimited429: number;
   /** Median and worst of the per-sample price latency p95, ms. */
@@ -212,6 +220,7 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
     tabHeapLastHourMb: meanOf(numbers(lastHour, (s) => s.tabHeapMb)),
     serverRssFirstHourMb: meanOf(numbers(firstHour, (s) => s.serverRssMb)),
     serverRssLastHourMb: meanOf(numbers(lastHour, (s) => s.serverRssMb)),
+    serverAtPeak: serverAtPeak(sorted, rssMax),
     bans418,
     rateLimited429,
     priceLatencyP95: latencyMedian === null || latencyMax === null ? null : { median: latencyMedian, max: latencyMax },
@@ -222,10 +231,20 @@ export function summarizeSoak(samples: SoakSample[], plan: SoakPlan | null = nul
   };
 }
 
+function serverAtPeak(samples: readonly SoakSample[], rssMax: number | null): SoakSummary["serverAtPeak"] {
+  const s = samples.find((x) => x.serverRssMb !== null && x.serverRssMb === rssMax);
+  if (!s || s.serverRssMb === null || s.serverHeapTotalMb == null) return null;
+  return {
+    rssMb: s.serverRssMb, heapUsedMb: s.serverHeapMb, heapTotalMb: s.serverHeapTotalMb,
+    newSpaceMb: s.serverNewSpaceMb ?? null, externalMb: s.serverExternalMb ?? null,
+  };
+}
+
 /** The summary as a short Markdown report. */
 export function formatSoakReport(s: SoakSummary): string {
   const time = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
   const mb = (x: number | null) => (x === null ? "—" : `${x} MB`);
+  const p = s.serverAtPeak;
   return [
     `# Прогон терминала (${s.hours} ч): ${s.ok ? "пройден" : "НЕ пройден"}`,
     "",
@@ -237,6 +256,7 @@ export function formatSoakReport(s: SoakSummary): string {
     "",
     `Вкладка, среднее за первый / последний час: ${mb(s.tabHeapFirstHourMb)} / ${mb(s.tabHeapLastHourMb)}.${s.workerHeapMaxMb === null ? "" : ` Из них Web Worker (стакан), максимум: ${mb(s.workerHeapMaxMb)}.`}`,
     `Сервер, среднее за первый / последний час: ${mb(s.serverRssFirstHourMb)} / ${mb(s.serverRssLastHourMb)}.`,
+    ...(p === null ? [] : [`Сервер в пике ${mb(p.rssMb)}: JS heap ${mb(p.heapTotalMb)} (занято ${mb(p.heapUsedMb)}, место для новых объектов ${mb(p.newSpaceMb)}), буферы вне heap ${mb(p.externalMb)}.`]),
     `Ответов 429: ${s.rateLimited429}. Обрывов WebSocket сервера: ${s.wsDrops}. Замеров, где /api/health был degraded: ${s.degradedSamples}.`,
     "",
   ].join("\n");
