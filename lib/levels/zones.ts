@@ -6,7 +6,8 @@
 import { DEFAULTS } from "@/config/defaults";
 import { atrWilder } from "@/lib/indicators/core";
 import type { Candle, HtfTF, Side } from "@/lib/types";
-import { periodLevels } from "./period";
+import { roundToTick } from "@/lib/fib/levels";
+import { periodLevels, type PeriodLevel } from "./period";
 
 const CFG = DEFAULTS.levels;
 
@@ -298,19 +299,41 @@ export interface ShownZone extends Band {
   broken: boolean;
 }
 
+/** A zone as it is drawn, with its exact band: the distance from the price is taken from that. */
+export interface ScoredShownZone {
+  band: Band;
+  shown: ShownZone;
+}
+
+/** The zones strong enough to draw (step 7: S ≥ 3), their edges rounded to `tick`; nothing here depends on the price. */
+export function scoreZones(model: ZonesModel, confluences: Confluences, tick: number | string | null = null): ScoredShownZone[] {
+  const edge = (price: number) => (tick ? roundToTick(price, tick) : price);
+  return model.zones.map((z) => ({
+    band: z, shown: { key: z.key, lo: edge(z.lo), hi: edge(z.hi), role: z.role, strength: zoneStrength(z, countConfluences(z, confluences)), broken: z.brokenT !== null },
+  })).filter(({ shown }) => shown.strength >= CFG.minZoneStrength);
+}
+
 /**
- * The zones to draw (step 7): within ±`rangeAtr`·ATR of the price (0 when the price is inside), S ≥ 3, at most 3 above
+ * The zones to draw (step 7): within ±`rangeAtr`·ATR of the price (0 when the price is inside), at most 3 above
  * the price and 3 below it (by their middle), the strongest first, then the nearest.
  */
-export function selectZones(model: ZonesModel, price: number, confluences: Confluences = {}): ShownZone[] {
-  const reach = CFG.rangeAtr * model.atr;
-  const scored = model.zones
-    .map((z) => ({ z, s: zoneStrength(z, countConfluences(z, confluences)), d: Math.max(0, z.lo - price, price - z.hi) }))
-    .filter(({ s, d }) => s >= CFG.minZoneStrength && d <= reach)
-    .sort((a, b) => b.s - a.s || a.d - b.d);
-  const above = scored.filter(({ z }) => (z.lo + z.hi) / 2 >= price).slice(0, CFG.maxPerSide);
-  const below = scored.filter(({ z }) => (z.lo + z.hi) / 2 < price).slice(0, CFG.maxPerSide);
-  return [...above, ...below].map(({ z, s }) => ({ key: z.key, lo: z.lo, hi: z.hi, role: z.role, strength: s, broken: z.brokenT !== null }));
+export function pickZones(scored: readonly ScoredShownZone[], atr: number, price: number): ShownZone[] {
+  const reach = CFG.rangeAtr * atr;
+  const near = scored.map(({ band, shown }) => ({ shown, mid: (band.lo + band.hi) / 2, d: Math.max(0, band.lo - price, price - band.hi) }))
+    .filter(({ d }) => d <= reach)
+    .sort((a, b) => b.shown.strength - a.shown.strength || a.d - b.d);
+  const above = near.filter(({ mid }) => mid >= price).slice(0, CFG.maxPerSide);
+  const below = near.filter(({ mid }) => mid < price).slice(0, CFG.maxPerSide);
+  return [...above, ...below].map(({ shown }) => shown);
+}
+
+export const selectZones = (model: ZonesModel, price: number, confluences: Confluences = {}): ShownZone[] =>
+  pickZones(scoreZones(model, confluences), model.atr, price);
+
+/** What confirms the zones of a chart (PRD §5 «Слой 2»): its period levels, the naked POC and the zone of its Fib grid. */
+export function chartConfluences(lines: readonly PeriodLevel[], fibZone: Confluences["fibZone"]): Confluences {
+  const poc = lines.find((l) => l.kind === "POC");
+  return { periodLevels: lines.filter((l) => l.kind !== "POC").map((l) => l.price), nakedPoc: poc && !poc.touched ? poc.price : null, fibZone };
 }
 
 /** Fill opacity by S: 10% at S 3 up to 35% at S 10. */

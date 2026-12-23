@@ -10,6 +10,32 @@ export type VwapBands = readonly [number, number, number];
 
 const DAY_MS = 86_400_000;
 
+/** The running sums of a VWAP: candles one after another, and what it would be with one more (the forming candle). */
+export class VwapSums {
+  private w = 0;
+  private mean = 0;
+  private m2 = 0;
+
+  add(k: VwapCandle): void {
+    [this.w, this.mean, this.m2] = this.next(k);
+  }
+
+  /** VWAP and σ with `k` on top; null while there is no volume. */
+  with(k: VwapCandle): { vwap: number; sigma: number } | null {
+    const [w, mean, m2] = this.next(k);
+    return w > 0 ? { vwap: mean, sigma: Math.sqrt(Math.max(0, m2 / w)) } : null;
+  }
+
+  private next({ h, l, c, v }: VwapCandle): [w: number, mean: number, m2: number] {
+    if (!(v > 0)) return [this.w, this.mean, this.m2];
+    const tp = (h + l + c) / 3;
+    const w = this.w + v;
+    const delta = tp - this.mean;
+    const mean = this.mean + (v / w) * delta;
+    return [w, mean, this.m2 + v * delta * (tp - mean)];
+  }
+}
+
 /** 00:00 UTC of the day `t` (ms) falls in: where the session VWAP starts. */
 export function utcDayStart(t: number): number {
   return Math.floor(t / DAY_MS) * DAY_MS;
@@ -24,21 +50,13 @@ export function utcDayStart(t: number): number {
  */
 export function vwapFrom(candles: readonly VwapCandle[], fromT: number, bands: VwapBands): VwapPoint[] {
   const out: VwapPoint[] = [];
-  let w = 0;
-  let mean = 0;
-  let m2 = 0;
+  const sums = new VwapSums();
   for (const k of candles) {
     if (k.t < fromT) continue;
-    const v = k.v;
-    if (v > 0) {
-      const tp = (k.h + k.l + k.c) / 3;
-      w += v;
-      const delta = tp - mean;
-      mean += (v / w) * delta;
-      m2 += v * delta * (tp - mean);
-    }
-    if (w <= 0) continue;
-    const sigma = Math.sqrt(Math.max(0, m2 / w));
+    const now = sums.with(k);
+    sums.add(k);
+    if (!now) continue;
+    const { vwap: mean, sigma } = now;
     out.push({
       t: k.t, vwap: mean,
       upper1: mean + bands[0] * sigma, lower1: mean - bands[0] * sigma,

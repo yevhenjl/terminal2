@@ -90,8 +90,8 @@ export class BacktestRunner {
   }
 
   /** Its trades in the order of their entries, in chunks. */
-  trades(runId: string): Generator<BacktestTrade[]> {
-    return this.store().trades(runId);
+  trades(runId: string, events: readonly string[] | null = null): Generator<BacktestTrade[]> {
+    return this.store().trades(runId, events);
   }
 
   /** Progress of every run from now on; returns the unsubscribe function. */

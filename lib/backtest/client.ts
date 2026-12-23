@@ -1,10 +1,9 @@
+import { DEFAULTS } from "@/config/defaults";
 import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import type { BacktestProgress } from "./runner";
 
-export type BacktestResult = BacktestReport & { trades: BacktestTrade[] };
-
 /** Body of `POST /api/backtest` as the page sends it. */
-export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "slippageBps">;
+export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "makerFeeBps" | "slippageBps" | "execution">;
 
 const API = "/api/backtest";
 const runUrl = (runId: string) => `${API}/${encodeURIComponent(runId)}`;
@@ -18,12 +17,20 @@ export async function fetchRuns(signal?: AbortSignal): Promise<BacktestRunSummar
   return ((await res.json()) as { runs: BacktestRunSummary[] }).runs;
 }
 
-/** A run with its trades in the order of their entries; null when the server does not know it. */
-export async function fetchResult(runId: string, signal?: AbortSignal): Promise<BacktestResult | null> {
-  const res = await fetch(`${runUrl(runId)}?trades=1`, { signal });
+/** The report of a run, without its trades; null when the server does not know it. */
+export async function fetchReport(runId: string, signal?: AbortSignal): Promise<BacktestReport | null> {
+  const res = await fetch(runUrl(runId), { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
-  return (await res.json()) as BacktestResult;
+  return (await res.json()) as BacktestReport;
+}
+
+/** The first `shownTrades` trades of these events in the order of their entries. */
+export async function fetchTrades(runId: string, events: readonly string[], signal?: AbortSignal): Promise<BacktestTrade[]> {
+  const query = new URLSearchParams([["trades", "1"], ["limit", String(DEFAULTS.backtest.shownTrades)], ...events.map((event) => ["event", event])]);
+  const res = await fetch(`${runUrl(runId)}?${query}`, { signal });
+  if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
+  return ((await res.json()) as { trades: BacktestTrade[] }).trades;
 }
 
 /** Starts a run; `busy` when another one is going, then `runId` is that one's. Rejects with the server's reason. */

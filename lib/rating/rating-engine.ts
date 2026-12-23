@@ -238,7 +238,7 @@ export class RatingEngine {
     const bench = ctx.candles5m(CFG.benchmark);
     const benchByT = this.benchIndex(ctx);
     const signals = pickSignals(ctx.impulses, ctx.breakouts);
-    const scored: { row: Omit<ScalpRatingRow, "rank" | "sr">; eff: number }[] = [];
+    const scored: RatedSymbol[] = [];
     let ready = 0;
     for (const map of [this.tod, this.todRetryAt, this.betas]) {
       for (const symbol of [...map.keys()]) if (!ctx.universe.has(symbol)) map.delete(symbol);
@@ -269,67 +269,25 @@ export class RatingEngine {
     return { ts: ctx.ts, rows, scores, betas, warmup: { ready, total: ctx.universe.size }, calibrated: false, gaps };
   }
 
-  /** One symbol: the exclusion filters (step 1), then d, the components and the penalties; null when excluded. */
+  /** One symbol: null when it is excluded at step 1. */
   private evaluate(
-    symbol: string, candles: readonly Candle[], ctx: RatingContext, benchByT: Map<number, number> | null,
-    signal: RatingSignal | null, { weights, thresholds, takerFeeBps, directionMode }: RatingSettings,
-  ): { row: Omit<ScalpRatingRow, "rank" | "sr">; eff: number } | null {
-    const ts = ctx.ts;
-    const quoteVol24h = ctx.turnover(symbol);
-    if (quoteVol24h < thresholds.minQuoteVol24h) return null;
+    symbol: string, candles: readonly Candle[], ctx: RatingContext, benchByT: ReadonlyMap<number, number> | null,
+    signal: RatingSignal | null, settings: RatingSettings,
+  ): RatedSymbol | null {
+    const { ts } = ctx;
     const tick = ctx.lastTickAt(symbol);
     if (tick === null || ts - tick > CFG.staleTickSec * 1000) return null;
-    const spread = this.spreads.median(symbol, ts);
-    if (spread !== null && spread > thresholds.maxSpreadBps) return null;
-    const natr5 = natr(candles, CFG.atrPeriod);
-    const t = thresholds.natr5;
-    if (natr5 === null || natr5 < t.zeroBelowPct || natr5 > t.zeroAbovePct) return null;
-
-    const closes = candles.map((k) => k.c);
-    const hourReturnPct = returnPct(closes, CFG.hourBars);
-    const d = direction(signal, this.opts.reversalSide?.(symbol) ?? null, hourReturnPct, directionMode);
-    if (!d) return null;
-
-    const hour = candles.slice(-CFG.hourBars);
-    const hourVolume = hour.reduce((sum, k) => sum + k.qv, 0);
-    const todMean = this.todMean(symbol, ts, candles.at(-1)!.t + M5_MS);
-    const tod = rvolTimeOfDay(hourVolume, todMean);
-    const rvol = tod ?? rvolHour(hourVolume, quoteVol24h);
-    const { betaValue, rs } = this.relative(symbol, candles, benchByT, hourReturnPct);
-    const atr = atrWilder(candles, CFG.atrPeriod).at(-1) ?? null;
-    const ema20 = ema(closes, CFG.overheatEmaPeriod).at(-1) ?? null;
-    const last = closes.at(-1)!;
-    const stretchAtr = atr !== null && atr > 0 && ema20 !== null ? Math.abs(last - ema20) / atr : null;
     const funding = this.funding.get(symbol);
-    const funding8h = this.funding8hPct(symbol);
-    const oiChg1h = finite(this.opts.oiChangePct(symbol, 60));
-    const cvd1h = hour.length === CFG.hourBars ? cvdSum(hour) : null;
-    const cr = spread === null ? null : costRatio(spread, takerFeeBps / 100, natr5);
-    const er12 = efficiencyRatio(closes, CFG.erBars);
-    const chop = choppiness(candles, CFG.chopPeriod);
-
-    const s = score({
-      side: d.side, dSource: d.source, signal: d.source === "signal" ? signal : null,
-      er12, costRatio: cr, rvol, quoteVol24h, natr5, oiChg1hPct: oiChg1h, cvd1h, rs1hPct: rs, stretchAtr,
-      funding8hPct: funding8h, fundingInMin: funding ? (funding.next - ts) / MIN_MS : null, chop,
-    }, weights, thresholds);
-
-    const features: RatingFeaturesWire = {
-      er12: round(er12, 3), costRatio: round(cr, 3), natr5: round(natr5, 3), rvolTod1h: round(rvol, 2),
-      rvolSource: tod !== null ? "tod" : rvol !== null ? "24h" : null, beta: round(betaValue, 2), rs: round(rs, 2),
-      chop: round(chop, 1), spreadBps: round(spread, 2), quoteVol24h: Math.round(quoteVol24h),
-      oiChg15m: round(finite(this.opts.oiChangePct(symbol, 15)), 2), oiChg1h: round(oiChg1h, 2),
-      cvd1h: cvd1h === null ? null : Math.round(cvd1h), funding8h: round(funding8h, 4), hourReturnPct: round(hourReturnPct, 2),
-    };
-    const sig = d.source === "signal" && signal ? signalBadge(signal) : null;
-    return {
-      eff: s.components.eff ?? 0,
-      row: {
-        symbol, srRaw: round(s.sr, 1)!, side: d.side, dSource: d.source, signal: sig,
-        components: roundAll(s.components, 3), points: roundAll(s.points, 1), penalties: s.penalties,
-        features, reasons: reasons(s, features, signal), expectancyR: null, calibrated: false,
-      },
-    };
+    return rateSymbol({
+      symbol, candles, benchByT, signal,
+      quoteVol24h: ctx.turnover(symbol),
+      spreadBps: this.spreads.median(symbol, ts),
+      reversalSide: this.opts.reversalSide?.(symbol) ?? null,
+      todMean: (windowEnd) => this.todMean(symbol, ts, windowEnd),
+      funding8hPct: this.funding8hPct(symbol),
+      fundingInMin: funding ? (funding.next - ts) / MIN_MS : null,
+      oiChangePct: (minutes) => this.opts.oiChangePct(symbol, minutes),
+    }, settings);
   }
 
   /**
@@ -343,34 +301,117 @@ export class RatingEngine {
     const benchT = bench?.at(-1)?.t ?? 0;
     const have = this.betas.get(symbol);
     if (have && have.t === t && have.benchT === benchT) return have.beta;
-    const beta = round(this.relative(symbol, candles, benchByT, null).betaValue, 2);
+    const beta = round(relativeToBenchmark(symbol, candles, benchByT, null).betaValue, 2);
     this.betas.set(symbol, { t, benchT, beta });
     return beta;
   }
+}
 
-  /** β over 288 5m returns against the benchmark (joined by candle time) and RS₁ₕ in percent. */
-  private relative(symbol: string, candles: readonly Candle[], benchByT: Map<number, number> | null, r1h: number | null) {
-    if (symbol === CFG.benchmark) return { betaValue: 1, rs: r1h === null ? null : 0 };
-    if (!benchByT) return { betaValue: null, rs: null };
-    const own: number[] = [];
-    const bench: number[] = [];
-    // walk back until betaBars + 1 common candles: one side's newest close not in yet, or a missing candle, must not
-    // cost the whole β
-    for (let i = candles.length - 1; i >= 0 && own.length < CFG.betaBars + 1; i--) {
-      const b = benchByT.get(candles[i].t);
-      if (b === undefined) continue;
-      own.push(candles[i].c);
-      bench.push(b);
-    }
-    own.reverse();
-    bench.reverse();
-    const betaValue = beta(own, bench, CFG.betaBars);
-    // both hour returns over the same aligned candles, so a missing newest benchmark close cannot shift one of them
-    const ownR1h = r1h === null ? null : returnPct(own, CFG.hourBars);
-    const benchR1h = returnPct(bench, CFG.hourBars);
-    const rs = betaValue === null || ownR1h === null || benchR1h === null ? null : relativeStrength(ownR1h, betaValue, benchR1h);
-    return { betaValue, rs };
+/** What the rating of one symbol is made of; the functions are only asked once the symbol has passed the filters. */
+export interface RatingSource {
+  symbol: string;
+  /** Closed 5m candles, oldest first. */
+  candles: readonly Candle[];
+  quoteVol24h: number;
+  /** Null = unknown, as every other number here: the filter, the component or the penalty made of it is left out. */
+  spreadBps: number | null;
+  signal: RatingSignal | null;
+  /** The side of a Reversal Setup in «Триггер». */
+  reversalSide: Side | null;
+  /** Mean 1h turnover at the time of day of the hour that ends at `windowEnd`. */
+  todMean: (windowEnd: number) => number | null;
+  funding8hPct: number | null;
+  /** Minutes to the next funding charge. */
+  fundingInMin: number | null;
+  oiChangePct: (minutes: number) => number | null;
+  /** Closes of the benchmark's 5m candles by their open time. */
+  benchByT: ReadonlyMap<number, number> | null;
+}
+
+export interface RatedSymbol {
+  row: Omit<ScalpRatingRow, "rank" | "sr">;
+  /** s_eff, the first tie-breaker. */
+  eff: number;
+}
+
+/**
+ * SR of one symbol (PRD §10.6): the exclusion filters (step 1), then d, the components and the penalties; null when
+ * excluded. Pure, shared by the live rating and the backtest.
+ */
+export function rateSymbol(src: RatingSource, { weights, thresholds, takerFeeBps, directionMode }: RatingSettings): RatedSymbol | null {
+  const { symbol, candles, quoteVol24h, spreadBps: spread, signal, funding8hPct: funding8h } = src;
+  if (quoteVol24h < thresholds.minQuoteVol24h) return null;
+  if (spread !== null && spread > thresholds.maxSpreadBps) return null;
+  const natr5 = natr(candles, CFG.atrPeriod);
+  const t = thresholds.natr5;
+  if (natr5 === null || natr5 < t.zeroBelowPct || natr5 > t.zeroAbovePct) return null;
+
+  const closes = candles.map((k) => k.c);
+  const hourReturnPct = returnPct(closes, CFG.hourBars);
+  const d = direction(signal, src.reversalSide, hourReturnPct, directionMode);
+  if (!d) return null;
+
+  const hour = candles.slice(-CFG.hourBars);
+  const hourVolume = hour.reduce((sum, k) => sum + k.qv, 0);
+  const tod = rvolTimeOfDay(hourVolume, src.todMean(candles.at(-1)!.t + M5_MS));
+  const rvol = tod ?? rvolHour(hourVolume, quoteVol24h);
+  const { betaValue, rs } = relativeToBenchmark(symbol, candles, src.benchByT, hourReturnPct);
+  const atr = atrWilder(candles, CFG.atrPeriod).at(-1) ?? null;
+  const ema20 = ema(closes, CFG.overheatEmaPeriod).at(-1) ?? null;
+  const last = closes.at(-1)!;
+  const stretchAtr = atr !== null && atr > 0 && ema20 !== null ? Math.abs(last - ema20) / atr : null;
+  const oiChg1h = finite(src.oiChangePct(60));
+  const cvd1h = hour.length === CFG.hourBars ? cvdSum(hour) : null;
+  const cr = spread === null ? null : costRatio(spread, takerFeeBps / 100, natr5);
+  const er12 = efficiencyRatio(closes, CFG.erBars);
+  const chop = choppiness(candles, CFG.chopPeriod);
+
+  const s = score({
+    side: d.side, dSource: d.source, signal: d.source === "signal" ? signal : null,
+    er12, costRatio: cr, rvol, quoteVol24h, natr5, oiChg1hPct: oiChg1h, cvd1h, rs1hPct: rs, stretchAtr,
+    funding8hPct: funding8h, fundingInMin: src.fundingInMin, chop,
+  }, weights, thresholds);
+
+  const features: RatingFeaturesWire = {
+    er12: round(er12, 3), costRatio: round(cr, 3), natr5: round(natr5, 3), rvolTod1h: round(rvol, 2),
+    rvolSource: tod !== null ? "tod" : rvol !== null ? "24h" : null, beta: round(betaValue, 2), rs: round(rs, 2),
+    chop: round(chop, 1), spreadBps: round(spread, 2), quoteVol24h: Math.round(quoteVol24h),
+    oiChg15m: round(finite(src.oiChangePct(15)), 2), oiChg1h: round(oiChg1h, 2),
+    cvd1h: cvd1h === null ? null : Math.round(cvd1h), funding8h: round(funding8h, 4), hourReturnPct: round(hourReturnPct, 2),
+  };
+  const sig = d.source === "signal" && signal ? signalBadge(signal) : null;
+  return {
+    eff: s.components.eff ?? 0,
+    row: {
+      symbol, srRaw: round(s.sr, 1)!, side: d.side, dSource: d.source, signal: sig,
+      components: roundAll(s.components, 3), points: roundAll(s.points, 1), penalties: s.penalties,
+      features, reasons: reasons(s, features, signal), expectancyR: null, calibrated: false,
+    },
+  };
+}
+
+/** β over 288 5m returns against the benchmark (joined by candle time) and RS₁ₕ in percent. */
+export function relativeToBenchmark(symbol: string, candles: readonly Candle[], benchByT: ReadonlyMap<number, number> | null, r1h: number | null): { betaValue: number | null; rs: number | null } {
+  if (symbol === CFG.benchmark) return { betaValue: 1, rs: r1h === null ? null : 0 };
+  if (!benchByT) return { betaValue: null, rs: null };
+  const own: number[] = [];
+  const bench: number[] = [];
+  // walk back until betaBars + 1 common candles: one side's newest close not in yet, or a missing candle, must not
+  // cost the whole β
+  for (let i = candles.length - 1; i >= 0 && own.length < CFG.betaBars + 1; i--) {
+    const b = benchByT.get(candles[i].t);
+    if (b === undefined) continue;
+    own.push(candles[i].c);
+    bench.push(b);
   }
+  own.reverse();
+  bench.reverse();
+  const betaValue = beta(own, bench, CFG.betaBars);
+  // both hour returns over the same aligned candles, so a missing newest benchmark close cannot shift one of them
+  const ownR1h = r1h === null ? null : returnPct(own, CFG.hourBars);
+  const benchR1h = returnPct(bench, CFG.hourBars);
+  const rs = betaValue === null || ownR1h === null || benchR1h === null ? null : relativeStrength(ownR1h, betaValue, benchR1h);
+  return { betaValue, rs };
 }
 
 /**

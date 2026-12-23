@@ -2,11 +2,13 @@ import { expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
 import { BarrierSimulator, breakEven, type Barriers } from "./barriers";
 import { packMinutes } from "./history";
+import { GRID } from "./params";
+import { madeUpMinutes } from "./testing/market";
 
 const MIN_MS = 60_000;
 const START = Date.parse("2026-11-10T00:00:00Z");
 const ENTRY = START + 100 * MIN_MS;
-const FREE: Barriers = { kTp: 1, kSl: 1, horizonBars: 2, feeBps: 0, slippageBps: 0 };
+const FREE: Barriers = { kTp: 1, kSl: 1, horizonBars: 2, execution: "takerTaker", feeBps: 0, makerFeeBps: 0, slippageBps: 0 };
 
 type Ohlc = [o: number, h: number, l: number, c: number];
 
@@ -18,7 +20,7 @@ function market(after: Ohlc[], count = 200): Candle[] {
   });
 }
 const trade = (minutes: Candle[], side: "long" | "short", params = FREE, signalTs = ENTRY - 1000) =>
-  new BarrierSimulator(packMinutes(minutes)).trade("AUSDT", { event: "e", side, signalTs, strength: 70 }, params);
+  new BarrierSimulator(packMinutes(minutes), [params]).trade("AUSDT", { event: "e", side, signalTs, strength: 70 });
 
 test("entry at the next 5m open, take at +1·ATR₅", () => {
   expect(trade(market([[100, 101, 99.5, 101], [101, 102, 101, 102]]), "long")).toEqual({
@@ -72,4 +74,78 @@ test("break-even share: the numbers of PRD §12.3, and barriers of different siz
   expect(breakEven({ entry: 100, atr: 0.3 }, costs)).toBeCloseTo(0.7167, 4);
   expect(breakEven({ entry: 100, atr: 0.5 }, costs)).toBeCloseTo(0.63, 10);
   expect(breakEven({ entry: 100, atr: 1 }, { ...FREE, kTp: 2 })).toBeCloseTo(1 / 3, 10);
+});
+
+const MAKER: Barriers = { ...FREE, execution: "makerEntry" };
+
+test("maker entry: filled in the first of 3 minutes whose price goes through the open, not when it only touches it", () => {
+  const up: Ohlc = [100, 101, 100, 100.5]; // comes back to the limit and no further
+  const through: Ohlc = [100, 101, 99.9, 100.5];
+  const take: Ohlc = [101, 102, 101, 102];
+  expect(trade(market([through, take]), "long", MAKER)).toEqual({
+    symbol: "AUSDT", event: "e", side: "long", signalTs: ENTRY - 1000, entryTs: ENTRY, entry: 100, atr: 2,
+    exitTs: ENTRY + 2 * MIN_MS, exit: 102, outcome: 1, r: 1, strength: 70,
+  });
+  expect(trade(market([up, up, through, take]), "long", MAKER)).toMatchObject({ entryTs: ENTRY + 2 * MIN_MS, entry: 100, outcome: 1 });
+  expect(trade(market([up, up, up, through, take]), "long", MAKER)).toBe("unfilled");
+  // the short sells above the open
+  expect(trade(market([[100, 100, 99, 99.5], [99.5, 100.1, 99, 99], [99, 99, 98, 98]]), "short", MAKER))
+    .toMatchObject({ entryTs: ENTRY + MIN_MS, entry: 100, exitTs: ENTRY + 3 * MIN_MS, exit: 98, outcome: 1 });
+});
+
+test("maker entry: a move before the fill is not its own, and a coin that runs away gives no trade", () => {
+  // the taker has its take in the first minute, the order is never filled
+  const away: Ohlc[] = [[100, 102.5, 100, 102.5], [102.5, 104, 102, 104], [104, 105, 103, 105]];
+  expect(trade(market(away), "long")).toMatchObject({ outcome: 1 });
+  expect(trade(market(away), "long", MAKER)).toBe("unfilled");
+  // up to the take, then back through the limit: that take came first
+  expect(trade(market([[100, 102.5, 100, 102], [102, 102, 99.5, 100]]), "long", MAKER)).toMatchObject({ entryTs: ENTRY + MIN_MS, outcome: 0, r: 0 });
+});
+
+test("maker entry: of the minute of the fill only the close proves a take, but its worst price does the stop", () => {
+  expect(trade(market([[100, 103, 99.9, 101]]), "long", MAKER)).toMatchObject({ outcome: 0 });
+  expect(trade(market([[100, 103, 99.9, 102.5]]), "long", MAKER)).toMatchObject({ entryTs: ENTRY, exitTs: ENTRY + MIN_MS, exit: 102, outcome: 1 });
+  expect(trade(market([[100, 103, 98, 102.5]]), "long", MAKER)).toMatchObject({ exit: 98, outcome: -1, r: -1 });
+});
+
+test("maker entry: its costs are the maker's fee in, the taker's out and the slippage; the time limit does not move with the fill", () => {
+  const minutes = market([[100, 100.5, 100, 100.5], [100.5, 100.5, 99.9, 100], ...Array.from({ length: 7 }, (): Ohlc => [100, 100.5, 99.5, 100]), [100, 101, 100, 101], [101, 110, 90, 101]]);
+  const paid = trade(minutes, "long", { ...MAKER, feeBps: 5, makerFeeBps: 2, slippageBps: 3 }) as { r: number };
+  expect(paid).toMatchObject({ entryTs: ENTRY + MIN_MS, exitTs: ENTRY + 10 * MIN_MS, exit: 101, outcome: 0 });
+  expect(paid.r).toBeCloseTo(0.5 - 0.05, 12); // 0.10 of a risk of 2
+});
+
+test("the grid gives with every cell what a run with the settings of that cell would", () => {
+  const minutes = packMinutes(madeUpMinutes(START, 3000, 3));
+  const costs = { feeBps: 5, makerFeeBps: 2, slippageBps: 3 };
+  const variants = GRID.map((cell) => ({ ...cell, ...costs }));
+  expect(variants).toHaveLength(36);
+  const grid = new BarrierSimulator(minutes, variants);
+  const alone = variants.map((v) => new BarrierSimulator(minutes, [v]));
+  const out = { r: new Float32Array(36), outcome: new Int8Array(36) };
+  const seen = new Set<string>();
+  for (let at = START + 100 * MIN_MS; at < START + 2800 * MIN_MS; at += 5 * MIN_MS) {
+    for (const side of ["long", "short"] as const) {
+      expect(grid.outcomes(at, side, out)).toBeNull();
+      alone.forEach((simulator, i) => {
+        const one = simulator.trade("AUSDT", { event: "e", side, signalTs: at, strength: null });
+        if (typeof one === "string") {
+          expect([one, out.r[i], out.outcome[i]]).toEqual(["unfilled", NaN, 0]);
+          seen.add(one);
+        } else {
+          expect([out.r[i], out.outcome[i]]).toEqual([Math.fround(one.r), one.outcome]);
+          seen.add(`${variants[i].execution} ${one.outcome}`);
+        }
+      });
+    }
+  }
+  expect(seen.size).toBe(7); // every outcome of both executions, and orders that were not filled
+});
+
+test("an event counts for no variant when the longest one is not over", () => {
+  const minutes = packMinutes(market([[100, 103, 100, 103]], 129));
+  const long = { ...FREE, horizonBars: 6 };
+  const out = { r: new Float32Array(2), outcome: new Int8Array(2) };
+  expect(new BarrierSimulator(minutes, [FREE, long]).outcomes(ENTRY, "long", out)).toBe("unfinished");
+  expect(new BarrierSimulator(minutes, [FREE]).outcomes(ENTRY, "long", out)).toBeNull();
 });

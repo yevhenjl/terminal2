@@ -4,7 +4,7 @@ import { metricsByEvent } from "./metrics";
 import { byEntry } from "./order";
 import type { RunTrade } from "./session";
 
-const PARAMS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 0 };
+const PARAMS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, execution: "takerTaker", feeBps: 5, makerFeeBps: 2, slippageBps: 0 };
 const MIN = 60_000;
 const trade = (r: number, outcome: 1 | 0 | -1, entryMin: number, exitMin: number, event = "impulse5m"): RunTrade => ({
   symbol: "AUSDT", event, side: "long", signalTs: 0, entryTs: entryMin * MIN, entry: 100, exitTs: exitMin * MIN, exit: 100, atr: 1, outcome, r, strength: null,
@@ -18,6 +18,7 @@ test("metrics of PRD §12.4 by hand", () => {
   expect(m.hitRate).toBeCloseTo(0.4);
   expect(m.breakEvenHitRate).toBeCloseTo(0.55); // ½ + 0.1 / (2 · 1)
   expect(m.avgR).toBeCloseTo(-0.02);
+  expect(m.costR).toBeCloseTo(0.1); // 0.10% of 100, with a risk of 1
   expect(m.expectancy).toBeCloseTo(0.6 * 0.7 - 0.4 * 1.1); // p·avgWin − (1 − p)·avgLoss
   expect(m.profitFactor).toBeCloseTo(2.1 / 2.2);
   expect(m.maxDdR).toBeCloseTo(2.2);

@@ -3,8 +3,9 @@ import { openDb } from "@/lib/db/open";
 import { DAY_MS, dayName, INTERVAL_MS } from "./archive/files";
 import type { HistoryGap } from "./archive/loader";
 import { backtestRequest } from "./params";
-import { ranges, type RunOptions } from "./run";
+import { ranges, runBacktest, type RunOptions } from "./run";
 import { BacktestRunner, BusyError, type BacktestProgress } from "./runner";
+import type { SessionRequest } from "./session";
 import { BacktestStore } from "./store";
 import { localThread } from "./testing/local-thread";
 import { aggregate, madeUpMinutes } from "./testing/market";
@@ -56,6 +57,23 @@ test("the same parameters give the identical result, whatever comes first from t
   expect(new Set(one.trades.map((t) => t.symbol))).toEqual(new Set(["AUSDT", "BUSDT"]));
   expect(bare(again)).toEqual(bare(one));
   expect(bare(other)).toEqual(bare(one));
+});
+
+test("with every kind of event and the maker entry too", async () => {
+  const over = { events: ["breakout15m", "impulse5m", "hint", "ratingTop"], execution: "makerEntry", symbols: "top50" };
+  const bare = ({ report, trades }: Awaited<ReturnType<ReturnType<typeof setup>["over"]>>) => ({ report: { ...report, runId: "", symbols: [] }, trades: trades.map((t) => ({ ...t, runId: "" })) });
+  const results = [];
+  for (const symbols of [["AUSDT", "BUSDT"], ["BUSDT", "AUSDT"]]) {
+    const one = setup({ topSymbols: async () => symbols });
+    results.push(bare(await one.over(one.runner.start(request(over)))));
+  }
+  expect(results[1]).toEqual(results[0]);
+  const { report, trades } = results[0];
+  expect(new Set(trades.map((t) => t.event.split(":")[0]))).toEqual(new Set(["breakout15m", "impulse5m", "hint", "ratingTop"]));
+  expect(report.skipped.unfilled).toBeGreaterThan(0);
+  expect(report.grid).toHaveLength(36 * new Set(report.grid.map((g) => g.event)).size);
+  expect(report.disabled.map((d) => d.effect).join()).toMatch(/H06, H07 и H13.*H11.*H19/);
+  expect(report.warnings.join()).toContain("цена не вернулась к лимиту");
 });
 
 test("the report: metrics by event, what was off, the Signals of the period only", async () => {
@@ -131,13 +149,17 @@ test("a cancel does not wait for the list of the top 50", async () => {
 test("trades are read in chunks, in the order they were written", async () => {
   const store = new BacktestStore(openDb(":memory:"));
   const trades = Array.from({ length: 10_000 }, (_, i) => ({
-    symbol: "AUSDT", event: "impulse5m" as const, side: "long" as const, signalTs: i, entryTs: i, entry: 1, exitTs: i, exit: 1, atr: 1, outcome: 0 as const, r: 0, strength: null,
+    symbol: "AUSDT", event: i === 7000 || i === 9000 ? "hint:H12" : "impulse5m", side: "long" as const, signalTs: i, entryTs: i, entry: 1, exitTs: i, exit: 1, atr: 1, outcome: 0 as const, r: 0, strength: null,
   }));
   store.create("r", request(), NOW);
-  await store.finish("r", { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0 }, warnings: [] }, trades, NOW);
+  await store.finish("r", { symbols: [], metrics: {}, grid: [], disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] }, trades, NOW);
   const chunks = [...store.trades("r")];
   expect(chunks.map((chunk) => chunk.length)).toEqual([5000, 5000]);
   expect(chunks.flat().every((trade, i) => trade.signalTs === i && trade.runId === "r")).toBe(true);
+  // of one event: also when a whole chunk has none of it
+  expect([...store.trades("r", ["hint:H12"])].flat().map((trade) => trade.signalTs)).toEqual([7000, 9000]);
+  expect([...store.trades("r", ["hint:H12", "impulse5m"])].flat()).toHaveLength(10_000);
+  expect([...store.trades("r", [])]).toEqual([]);
 });
 
 test("the list: newest first, how each ended, the one that is going with its progress", async () => {
@@ -160,6 +182,14 @@ test("the list: newest first, how each ended, the one that is going with its pro
   expect(list[0].createdTs).toBeGreaterThan(list[1].createdTs);
   await runner.cancel(second);
   expect(runner.list()[0]).toMatchObject({ runId: second, status: "error", error: "Прогон отменён" });
+});
+
+test("a report of an older version has no grid and no unfilled orders", async () => {
+  const db = openDb(":memory:");
+  const store = new BacktestStore(db);
+  store.create("r", request(), NOW);
+  db.prepare("UPDATE backtest_runs SET status = 'done', report = ? WHERE id = 'r'").run(JSON.stringify({ symbols: ["AUSDT"], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 1, hole: 0, noAtr: 0 }, warnings: [] }));
+  expect(store.report("r")).toMatchObject({ symbols: ["AUSDT"], grid: [], skipped: { unfinished: 1 } });
 });
 
 test("a run that was going when the process died is an error at the next start", () => {
@@ -192,8 +222,8 @@ test("a run up to now stops where every trade can be over: the same parameters g
     } },
   });
   const first = await over(runner.start(request()));
-  expect(first.report.params.to).toBe(FROM + DAY_MS - 60 * 60_000); // T = 12 candles
-  expect(first.report.skipped).toEqual({ unfinished: 0, hole: 0, noAtr: 0 });
+  expect(first.report.params.to).toBe(FROM + DAY_MS - 120 * 60_000); // the longest T of the grid is 24 candles
+  expect(first.report.skipped).toEqual({ unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 });
   now += 2 * 3_600_000;
   const later = await over(runner.start(first.report.params));
   expect({ ...later.report, runId: "" }).toEqual({ ...first.report, runId: "" });
@@ -207,6 +237,22 @@ test("a run whose result and failure could not be stored is over all the same", 
   store.fail = () => { throw new Error("disk full"); };
   const runId = runner.start(request({ symbols: ["AUSDT"] }));
   expect((await over(runId)).report).toMatchObject({ status: "error", error: "disk full" });
+});
+
+test("the thread gets OI by the start of its 5 minutes and the long/short ratio at the time it was stamped with", async () => {
+  const seen: SessionRequest[] = [];
+  const stamps = [FROM + 300_000, FROM + 600_000];
+  const { klines } = loader();
+  await runBacktest({
+    params: request({ symbols: ["AUSDT"], events: ["hint"] }), symbols: ["AUSDT"],
+    loader: { klines, metrics: async () => ({
+      rows: stamps.map((t, i) => ({ t, oi: 1000 + i, oiUsdt: 1, topAccountsRatio: null, topPositionsRatio: null, longShortRatio: 2 + i, takerRatio: null })), gaps: [],
+    }) },
+    thread: () => { const thread = localThread(); return { ...thread, post: (message, transfer) => { seen.push(message); thread.post(message, transfer); } }; },
+  });
+  const history = seen.flatMap((message) => (message.type === "symbol" ? [message.history] : []))[0];
+  expect(history.oi.map(({ t, oi }) => [t, oi])).toEqual([[FROM, 1000], [FROM + 300_000, 1001]]);
+  expect(history.ratios).toEqual([{ t: stamps[0], ratio: 2 }, { t: stamps[1], ratio: 3 }]);
 });
 
 test("days in a row of one reason are one gap", () => {

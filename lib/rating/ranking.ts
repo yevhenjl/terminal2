@@ -15,7 +15,8 @@ export interface Ranked extends RankInput {
   sr: number;
 }
 
-const compare = (a: Ranked, b: Ranked) =>
+/** The order of the list: SR, then s_eff, then the turnover (PRD §10.6 step 5). */
+export const compare = (a: Ranked, b: Ranked) =>
   b.sr - a.sr || b.eff - a.eff || b.turnover - a.turnover || a.symbol.localeCompare(b.symbol);
 
 export class RatingRanker {

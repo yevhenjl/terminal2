@@ -16,11 +16,13 @@ const SORTS: [TradeSort, string][] = [["newest", "Сначала новые"], [
 const price = (x: number) => Number(x.toPrecision(6)).toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 });
 
 /** The trades of a run; a click opens the terminal at the moment of the Signal (PRD §12.5). */
-export function TradeList({ trades, sort, opened, onSort, onOpen }: {
+export function TradeList({ trades, sort, opened, note, onSort, onOpen }: {
   trades: readonly ListedTrade[];
   sort: TradeSort;
   /** The trade whose chart was opened last: the list comes back to it. */
   opened: number | null;
+  /** What the list leaves out. */
+  note?: string;
   onSort: (sort: TradeSort) => void;
   onOpen: (index: number) => void;
 }) {
@@ -51,7 +53,7 @@ export function TradeList({ trades, sort, opened, onSort, onOpen }: {
             </button>
           ))}
         </div>
-        <span className="text-muted-foreground">Клик открывает график на моменте сигнала</span>
+        <span className="text-muted-foreground">Клик открывает график на моменте сигнала{note && `. ${note}`}</span>
       </header>
       <div className="rounded-md border border-border text-xs">
         <div className={`${COLUMNS} h-7 border-b border-border text-muted-foreground`}>
@@ -63,7 +65,7 @@ export function TradeList({ trades, sort, opened, onSort, onOpen }: {
           <span className="text-right">Выход</span>
           <span className="pl-3" title="Чем закрылась сделка">Исход</span>
           <span className="text-right">R</span>
-          <span className="text-right" title="Сила Пробоя в момент сигнала">Сила</span>
+          <span className="text-right" title="Сила Пробоя в момент сигнала, у топа рейтинга SR">Сила</span>
         </div>
         <div ref={scrollRef} className="h-96 overflow-y-auto" data-testid="backtest-trades">
           <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -79,9 +81,9 @@ export function TradeList({ trades, sort, opened, onSort, onOpen }: {
                 >
                   <time>{formatCrosshairTime(trade.signalTs / 1000)}</time>
                   <span className="truncate font-sans font-medium">{tickerOf(trade.symbol)}</span>
-                  <span className="flex items-center gap-1.5 truncate font-sans">
+                  <span className="flex min-w-0 items-center gap-1.5 font-sans" title={eventLabel(trade.event)}>
                     <span className="h-0.5 w-3 shrink-0 rounded-full" style={{ background: eventColor(trade.event) }} aria-hidden />
-                    {eventLabel(trade.event)}
+                    <span className="truncate">{eventLabel(trade.event)}</span>
                   </span>
                   <span className={`font-sans ${long ? "text-emerald-400" : "text-red-400"}`}>{long ? "▲ лонг" : "▼ шорт"}</span>
                   <span className="text-right">{price(trade.entry)}</span>

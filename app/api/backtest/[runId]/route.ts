@@ -3,15 +3,20 @@ import { connection } from "next/server";
 import type { BacktestReport, BacktestTrade } from "@/lib/types";
 import { backtestRunner } from "@/lib/server/runtime";
 
-/** `BacktestReport` of a run, going or over (PRD §12.5); `?trades=1` adds its `trades`, in the order of their entries. */
+/**
+ * `BacktestReport` of a run, going or over (PRD §12.5); `?trades=1` adds its `trades`, in the order of their entries:
+ * with `event` (may repeat) those of these events only, with `limit` no more than so many. */
 export async function GET(request: Request, { params }: { params: Promise<{ runId: string }> }) {
   await connection();
   const { runId } = await params;
   const report = backtestRunner().report(runId);
   if (!report) return Response.json({ error: "no such backtest" }, { status: 404 });
   const headers = { "Cache-Control": "no-store", "Content-Type": "application/json" };
-  if (new URL(request.url).searchParams.get("trades") !== "1") return Response.json(report, { headers });
-  const pieces = withTrades(report, backtestRunner().trades(runId));
+  const query = new URL(request.url).searchParams;
+  if (query.get("trades") !== "1") return Response.json(report, { headers });
+  const limit = Number(query.get("limit") ?? Infinity);
+  if (!(limit > 0)) return Response.json({ error: "limit must be a positive number" }, { status: 400 });
+  const pieces = withTrades(report, backtestRunner().trades(runId, query.has("event") ? query.getAll("event") : null), limit);
   const body = new ReadableStream<string>({
     async pull(controller) {
       await setImmediate();
@@ -24,12 +29,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ runI
 }
 
 /** The JSON of `{ ...report, trades }` in pieces: 90 000 trades at once would hold the screener, on the same thread, for 0.2 s. */
-function* withTrades(report: BacktestReport, chunks: Iterable<BacktestTrade[]>): Generator<string, void> {
+function* withTrades(report: BacktestReport, chunks: Iterable<BacktestTrade[]>, limit: number): Generator<string, void> {
   yield `${JSON.stringify(report).slice(0, -1)},"trades":[`;
   let comma = "";
+  let left = limit;
   for (const trades of chunks) {
-    yield comma + JSON.stringify(trades).slice(1, -1);
+    yield comma + JSON.stringify(trades.slice(0, left)).slice(1, -1);
     comma = ",";
+    left -= trades.length;
+    if (left <= 0) break;
   }
   yield "]}";
 }

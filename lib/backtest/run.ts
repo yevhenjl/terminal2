@@ -4,13 +4,18 @@ import type { BacktestGap, BacktestParams, BacktestReport, Candle, OIPoint } fro
 import { DAY_MS, dayName, dayStart } from "./archive/files";
 import type { ArchiveLoader, History, HistoryGap } from "./archive/loader";
 import type { ArchiveMetrics } from "./archive/parse";
-import { DISABLED } from "./disabled";
+import { disabledFor } from "./disabled";
 import { buffersOf, packMinutes, type SymbolHistory } from "./history";
-import { BAR_MS } from "./params";
+import { byText } from "./order";
+import { BAR_MS, longestBars } from "./params";
 import type { RunTrade, SessionReply, SessionRequest, SessionResult } from "./session";
 
 const CFG = DEFAULTS.backtest;
 const DAILY_BARS = DEFAULTS.levels.historyBars["1d"];
+const { benchmark: BENCHMARK, todDays: TOD_DAYS } = DEFAULTS.rating;
+
+/** With fewer coins than this the baseline is not the market's average but that of a handful. */
+const FEW_COINS = 5;
 
 /** The backtest's thread as `run` sees it. */
 export interface SessionThread {
@@ -33,7 +38,7 @@ export function startThread(): SessionThread {
   };
 }
 
-export type RunResult = Pick<BacktestReport, "metrics" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
+export type RunResult = Pick<BacktestReport, "metrics" | "grid" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
 
 export interface RunOptions {
   params: BacktestParams;
@@ -51,7 +56,9 @@ export interface RunOptions {
  * replays it on a thread of its own, a symbol at a time; the next symbol is loaded meanwhile. The same parameters over the
  * same history give the same result.
  */
-export async function runBacktest({ params, symbols, loader, onProgress, signal, thread = startThread }: RunOptions): Promise<RunResult> {
+export async function runBacktest({ params, symbols: chosen, loader, onProgress, signal, thread = startThread }: RunOptions): Promise<RunResult> {
+  // the top 50 come in the order of today's turnover, and the last digit of a sum depends on the order
+  const symbols = [...chosen].sort(byText);
   signal?.throwIfAborted();
   const worker = thread();
   const failure = Promise.withResolvers<never>();
@@ -84,6 +91,13 @@ export async function runBacktest({ params, symbols, loader, onProgress, signal,
   const empty: string[] = [];
   try {
     worker.post({ type: "params", params });
+    // BTC for β, RS and H20; it may not be a coin of the run
+    if (params.events.includes("hint") || params.events.includes("ratingTop")) {
+      const { rows, gaps: found } = await Promise.race([loadMinutes(loader, BENCHMARK, params, signal), failure.promise]);
+      const minutes = packMinutes(rows);
+      if (!symbols.includes(BENCHMARK)) gaps.push(...ranges(BENCHMARK, "1m", found));
+      worker.post({ type: "benchmark", minutes }, buffersOf(minutes));
+    }
     let next = symbols.length > 0 ? loadSymbol(loader, symbols[0], params, signal) : null;
     for (let i = 0; next; i++) {
       const { history, gaps: found } = await Promise.race([next, failure.promise]);
@@ -100,27 +114,39 @@ export async function runBacktest({ params, symbols, loader, onProgress, signal,
     signal?.removeEventListener("abort", abort);
     worker.stop();
   }
-  const { trades, metrics, skipped } = result!;
-  return { trades, metrics, skipped, gaps, disabled: DISABLED, warnings: warningsOf(params, empty, gaps, skipped) };
+  const { trades, metrics, grid, skipped } = result!;
+  return { trades, metrics, grid, skipped, gaps, disabled: disabledFor(params), warnings: warningsOf(params, symbols, empty, gaps, skipped) };
 }
+
+const historyFrom = (params: BacktestParams) => dayStart(params.from) - CFG.leadDays * DAY_MS;
+
+const loadMinutes = (loader: RunOptions["loader"], symbol: string, params: BacktestParams, signal?: AbortSignal): Promise<History<Candle>> =>
+  // an event just before `to` enters after it
+  loader.klines({ symbol, interval: "1m", from: historyFrom(params), to: params.to + (longestBars(params) + 1) * BAR_MS, signal });
 
 /** Everything the replay of one symbol reads, and the days it lacks. */
 async function loadSymbol(loader: RunOptions["loader"], symbol: string, params: BacktestParams, signal?: AbortSignal): Promise<{ history: SymbolHistory; gaps: BacktestGap[] }> {
-  const from = dayStart(params.from) - CFG.leadDays * DAY_MS;
-  const to = params.to + (params.horizonBars + 1) * BAR_MS; // a Signal just before `to` enters after it
-  const minutes = await loader.klines({ symbol, interval: "1m", from, to, signal });
-  // the OI and the daily zones go into the Breakout Strength only
-  const breakout = params.events.includes("breakout15m") && minutes.rows.length > 0;
-  const metrics: History<ArchiveMetrics> = breakout ? await loader.metrics({ symbol, from: dayStart(params.from) - DAY_MS, to: params.to, signal }) : { rows: [], gaps: [] };
-  const daily: History<Candle> = breakout
-    ? await loader.klines({ symbol, interval: "1d", from: from - DAILY_BARS * DAY_MS, to: dayStart(params.to), signal }) : { rows: [], gaps: [] };
+  const from = historyFrom(params);
+  const minutes = await loadMinutes(loader, symbol, params, signal);
+  const none = { rows: [], gaps: [] };
+  // an Impulse needs nothing but the minutes
+  const more = params.events.some((event) => event !== "impulse5m") && minutes.rows.length > 0;
+  const metrics: History<ArchiveMetrics> = more ? await loader.metrics({ symbol, from: dayStart(params.from) - DAY_MS, to: params.to, signal }) : none;
+  const daily: History<Candle> = more
+    ? await loader.klines({ symbol, interval: "1d", from: from - DAILY_BARS * DAY_MS, to: dayStart(params.to), signal }) : none;
+  const hourly: History<Candle> = more && params.events.includes("ratingTop")
+    ? await loader.klines({ symbol, interval: "1h", from: dayStart(params.from) - TOD_DAYS * DAY_MS, to: dayStart(params.to), signal }) : none;
   // before its first day the coin was not listed yet; a 1m day like that is told, because the period was asked for
   const listed = daily.rows.length > 0 ? dayName(daily.rows[0].t) : null;
   return {
-    history: { symbol, from, minutes: packMinutes(minutes.rows), daily: daily.rows, oi: oiPoints(metrics.rows) },
+    history: {
+      symbol, from, minutes: packMinutes(minutes.rows), daily: daily.rows, oi: oiPoints(metrics.rows), hourly: hourly.rows,
+      ratios: metrics.rows.flatMap(({ t, longShortRatio }) => (longShortRatio === null ? [] : [{ t, ratio: longShortRatio }])),
+    },
     gaps: [
       ...ranges(symbol, "1m", minutes.gaps), ...ranges(symbol, "metrics", metrics.gaps),
       ...ranges(symbol, "1d", daily.gaps.filter((gap) => listed === null || gap.date > listed)),
+      ...ranges(symbol, "1h", hourly.gaps.filter((gap) => listed === null || gap.date > listed)),
     ],
   };
 }
@@ -140,16 +166,21 @@ export function ranges(symbol: string, series: BacktestGap["series"], gaps: read
   return out;
 }
 
-function warningsOf(params: BacktestParams, empty: readonly string[], gaps: readonly BacktestGap[], skipped: BacktestReport["skipped"]): string[] {
+function warningsOf(params: BacktestParams, symbols: readonly string[], empty: readonly string[], gaps: readonly BacktestGap[], skipped: BacktestReport["skipped"]): string[] {
   const out: string[] = [];
   if (params.symbols === "top50") {
     out.push(`Топ-${CFG.topSymbols} взят по сегодняшнему обороту: монеты, которые с тех пор упали в обороте или сняты с торгов, в прогон не попали, и результат может быть завышен`);
   }
+  const other = symbols.length - empty.length;
+  if (params.baseline && other > 0 && other < FEW_COINS) {
+    out.push(other === 1 ? "Сравнить со случайной монетой не с чем: в прогоне одна монета" : `Случайная монета выбирается только из монет прогона, а их ${other}: сравнение грубое`);
+  }
   if (empty.length > 0) out.push(`Нет свечей за период: ${empty.join(", ")}`);
   const partial = new Set(gaps.filter((gap) => gap.series === "1m" && !empty.includes(gap.symbol)).map((gap) => gap.symbol));
   if (partial.size > 0) out.push(`Не за все дни есть свечи: ${[...partial].join(", ")}`);
-  if (skipped.unfinished > 0) out.push(`Сигналов без сделки, потому что история кончается раньше неё: ${skipped.unfinished}`);
-  if (skipped.hole > 0) out.push(`Сигналов без сделки из-за пропущенных минут: ${skipped.hole}`);
-  if (skipped.noAtr > 0) out.push(`Сигналов без сделки, потому что у новой монеты ещё нет ATR₅: ${skipped.noAtr}`);
+  if (skipped.unfinished > 0) out.push(`Событий без сделки, потому что история кончается раньше неё: ${skipped.unfinished}`);
+  if (skipped.hole > 0) out.push(`Событий без сделки из-за пропущенных минут: ${skipped.hole}`);
+  if (skipped.unfilled > 0) out.push(`Событий без сделки, потому что цена не вернулась к лимиту: ${skipped.unfilled}`);
+  if (skipped.noAtr > 0) out.push(`Событий без сделки, потому что у новой монеты ещё нет ATR₅: ${skipped.noAtr}`);
   return out;
 }

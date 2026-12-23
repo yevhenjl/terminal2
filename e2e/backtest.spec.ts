@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { DEFAULTS } from "../config/defaults";
 import { cachePath, DAY_MS, dayName } from "../lib/backtest/archive/files";
 import { klineFormat } from "../lib/backtest/archive/parse";
 import { madeUpMinutes } from "../lib/backtest/testing/market";
@@ -71,7 +72,10 @@ test("a backtest over the API: progress on the stream, a report with trades, the
   try {
     const api = `${server.origin}/api/backtest`;
     const post = (body: unknown) => fetch(api, { method: "POST", body: JSON.stringify(body) });
-    const body = { symbols: [SYMBOL], from: FROM, to: FROM + 3 * DAY_MS };
+    const body = { symbols: [SYMBOL], from: FROM, to: FROM + 3 * DAY_MS, events: ["breakout15m", "impulse5m", "hint", "ratingTop"] };
+    // the trader's own weights are what SR is made of
+    const srWeights = { ...DEFAULTS.rating.weights, eff: DEFAULTS.rating.weights.eff - 5, act: DEFAULTS.rating.weights.act + 5 };
+    expect((await fetch(`${server.origin}/api/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ srWeights }) })).status).toBe(200);
 
     expect((await post({ ...body, kTp: -1 })).status).toBe(400);
     expect((await fetch(`${api}/nothing`)).status).toBe(404);
@@ -96,9 +100,14 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     };
     const { events, report } = await run();
     expect(events.length).toBeGreaterThan(1);
-    expect(report).toMatchObject({ status: "done", symbols: [SYMBOL], params: { feeBps: 5, impulseMode: "move" } });
+    expect(report).toMatchObject({ status: "done", symbols: [SYMBOL], params: { feeBps: 5, impulseMode: "move", rating: { weights: srWeights } } });
     expect(report.trades.length).toBeGreaterThan(10);
-    expect(report.metrics["breakout15m:breaking"].n).toBeGreaterThan(0);
+    expect(new Set(Object.keys(report.metrics).map((event) => event.split(":")[0]))).toEqual(new Set(body.events));
+    expect(report.grid).toHaveLength(36 * Object.keys(report.metrics).length);
+    expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07 и H13 отключены");
+
+    const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
+    expect(some.trades).toEqual(report.trades.filter((t) => t.event === "ratingTop").slice(0, 7));
 
     const again = (await run()).report;
     const bare = (r: typeof report) => ({ ...r, runId: "", trades: r.trades.map((t) => ({ ...t, runId: "" })) });
@@ -113,6 +122,7 @@ test("the page: a run shows its progress, then its results; a click on a trade o
   const server = await startServer();
   try {
     await mockBackend(page, { settings: { lastSymbol: "BTCUSDT", defaultTf: "1h", ...BOOK_OFF } }); // the chart's side; `/api/backtest` is real
+    await page.setViewportSize({ width: 1280, height: 900 }); // at 720 the badge of the dev server lies on «Запустить»
     await page.goto(`${server.origin}/backtest`);
     await expect(page.getByTestId("backtest-empty")).toBeVisible({ timeout: 60_000 });
     await page.getByLabel("Монеты через запятую").fill("made");
@@ -144,7 +154,9 @@ test("the page: a run shows its progress, then its results; a click on a trade o
     await expect(page.getByLabel("Монеты через запятую")).toHaveValue("MADE");
 
     // a trade from the middle of the list: weeks before the candles the chart loads at first
+    await expect(page.getByTestId("best-row").first()).toBeVisible();
     await page.getByRole("button", { name: "Пробой", exact: true }).click();
+    await expect(page.getByTestId("grid-row")).toHaveCount(6);
     const list = page.getByTestId("backtest-trades");
     await list.evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
     const row = list.getByTestId("trade-row").nth(12);

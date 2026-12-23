@@ -10,3 +10,8 @@ PRD: §10.7 «Проверка бэктестом», §12.3 reversal, §12.4. Or
 
 - [ ] E-decile report with expectancy in R after costs, IS and OOS side by side
 - [ ] Plan card history line and H24 severity reflect the latest run
+
+## Notes from ticket 43
+
+- `Baseline` and `compare` take any `Outcomes`; a plan with its own barriers needs its own simulator, and the baseline then has to use the same distances in ATR₅ on the other coins.
+- `HINT_SIDES` leaves out H23–H25; `disabled.ts` says they come with this ticket.

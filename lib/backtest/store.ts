@@ -15,9 +15,9 @@ interface RunRow {
 }
 
 /** What is written once a run is over. */
-export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "disabled" | "gaps" | "skipped" | "warnings">;
+export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "grid" | "disabled" | "gaps" | "skipped" | "warnings">;
 
-const EMPTY: StoredReport = { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0 }, warnings: [] };
+const EMPTY: StoredReport = { symbols: [], metrics: {}, grid: [], disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] };
 
 /** `backtest_runs` and `backtest_trades` (PRD §12.5). */
 export class BacktestStore {
@@ -59,7 +59,9 @@ export class BacktestStore {
     if (!row) return null;
     return {
       runId: row.id, params: JSON.parse(row.params) as BacktestParams, status: row.status, progress: row.status === "done" ? 1 : 0,
-      ...(row.error !== null && { error: row.error }), calibration: [], ...(row.report ? (JSON.parse(row.report) as StoredReport) : EMPTY),
+      ...(row.error !== null && { error: row.error }), calibration: [],
+      // the reports of older versions lack what was added since
+      ...EMPTY, ...(row.report !== null && (JSON.parse(row.report) as Partial<StoredReport>)),
     };
   }
 
@@ -74,14 +76,15 @@ export class BacktestStore {
     }));
   }
 
-  /** The trades of a run in the order of their entries, a chunk at a time: a run may have hundreds of thousands. */
-  *trades(id: string): Generator<BacktestTrade[]> {
+  /** The trades of a run in the order of their entries, a chunk at a time: a run may have millions. Of all events or of `events` only. */
+  *trades(id: string, events: readonly string[] | null = null): Generator<BacktestTrade[]> {
+    const { count } = this.db.prepare("SELECT COALESCE(MAX(seq) + 1, 0) AS count FROM backtest_trades WHERE run_id = ?").get(id) as { count: number };
     const chunk = this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
-      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ? ORDER BY seq`);
-    for (let from = 0; ; from += CHUNK) {
-      const trades = chunk.all(id, from, from + CHUNK) as BacktestTrade[];
+      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ?
+      ${events ? "AND event IN (SELECT value FROM json_each(?))" : ""} ORDER BY seq`);
+    for (let from = 0; from < count; from += CHUNK) {
+      const trades = chunk.all(id, from, from + CHUNK, ...(events ? [JSON.stringify(events)] : [])) as BacktestTrade[];
       if (trades.length > 0) yield trades;
-      if (trades.length < CHUNK) return;
     }
   }
 }

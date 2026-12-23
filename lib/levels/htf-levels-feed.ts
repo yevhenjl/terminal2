@@ -7,7 +7,7 @@ import type { Candle, HtfTF, TF } from "@/lib/types";
 import {
   approximatePoc, HTF_MS, levelLines, periodLevels, periodStart, pocSourceTf, type PeriodLevel, type PeriodLevels,
 } from "./period";
-import { buildZones, selectZones, type ShownZone, type ZonesModel } from "./zones";
+import { buildZones, chartConfluences, pickZones, scoreZones, type ShownZone, type ZonesModel } from "./zones";
 
 // The POC waits this long past the period open: the closing kline of the previous period and its last lower-TF candle
 // have arrived by then, so its ATR and volumes are final (it is cached for the whole period)
@@ -156,14 +156,7 @@ export class HtfLevelsFeed {
     const key = `${closed.length}|${closed.at(-1)?.t}|${closed.at(-1)?.c}`;
     if (this.zones?.key !== key) this.zones = { key, model: buildZones(closed, this.opts.htf, DEFAULTS.levels.atrPeriod) };
     const model = this.zones.model;
-    if (!model) return [];
-    const poc = lines.find((l) => l.kind === "POC");
-    const tick = this.opts.tickSize();
-    return selectZones(model, price, {
-      periodLevels: lines.filter((l) => l.kind !== "POC").map((l) => l.price),
-      nakedPoc: poc && !poc.touched ? poc.price : null,
-      fibZone: this.opts.fibZone?.() ?? null,
-    }).map((z) => (tick ? { ...z, lo: roundToTick(z.lo, tick), hi: roundToTick(z.hi, tick) } : z));
+    return model ? pickZones(scoreZones(model, chartConfluences(lines, this.opts.fibZone?.() ?? null), this.opts.tickSize()), model.atr, price) : [];
   }
 
   private loadPoc(key: string, levels: PeriodLevels): void {

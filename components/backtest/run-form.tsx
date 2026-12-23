@@ -11,7 +11,11 @@ import type { BacktestParams, Settings } from "@/lib/types";
 const CFG = DEFAULTS.backtest;
 const CONTROL = "h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm scheme-dark";
 const PRESETS = [7, 30, 90];
-const EVENT_OPTIONS = [["impulse5m", "Импульс ≥5% за 5 минут"], ["breakout15m", "Пробой 15m"]] as const;
+const EVENT_OPTIONS = [
+  ["impulse5m", "Импульс ≥5% за 5 минут", undefined], ["breakout15m", "Пробой 15m", undefined],
+  ["hint", "Подсказки", "Те, для которых хватает истории: без стакана, ликвидаций, спреда и funding"],
+  ["ratingTop", `Топ-${CFG.topN} рейтинга`, "Каждые 5 минут по сделке на первых монетах рейтинга, в сторону рейтинга"],
+] as const;
 const percent = (bps: number) => String(Number((bps / 100).toFixed(8)));
 type EventOption = (typeof EVENT_OPTIONS)[number][0];
 
@@ -42,8 +46,9 @@ export function RunForm({ settings, last, busy, onStart }: {
   const [events, setEvents] = useState<readonly EventOption[]>(() => EVENT_OPTIONS.map(([event]) => event).filter((event) => last?.events.includes(event) ?? true));
   const [numbers, setNumbers] = useState(() => ({
     kTp: String(last?.kTp ?? CFG.kTp), kSl: String(last?.kSl ?? CFG.kSl), horizonBars: String(last?.horizonBars ?? CFG.horizonBars),
-    fee: percent(last?.feeBps ?? settings.takerFeeBps), slippage: percent(last?.slippageBps ?? CFG.slippageBps.defaultBps),
+    fee: percent(last?.feeBps ?? settings.takerFeeBps), makerFee: percent(last?.makerFeeBps ?? CFG.feeBps.makerEntry.entry), slippage: percent(last?.slippageBps ?? CFG.slippageBps.defaultBps),
   }));
+  const [execution, setExecution] = useState<BacktestParams["execution"]>(last?.execution ?? "takerTaker");
   const [problem, setProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
@@ -57,7 +62,7 @@ export function RunForm({ settings, last, busy, onStart }: {
     const bps = (pct: string) => Number((Number(pct) * 100).toFixed(6));
     await onStart({
       symbols: symbols === "top50" ? symbols : symbols.symbols, ...period, events: [...events], kTp: Number(numbers.kTp), kSl: Number(numbers.kSl),
-      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), slippageBps: bps(numbers.slippage),
+      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), makerFeeBps: bps(numbers.makerFee), slippageBps: bps(numbers.slippage), execution,
     });
     setStarting(false);
   };
@@ -105,8 +110,8 @@ export function RunForm({ settings, last, busy, onStart }: {
 
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1 text-xs text-muted-foreground">События</legend>
-        {EVENT_OPTIONS.map(([event, label]) => (
-          <label key={event} className="flex items-center gap-2 text-sm">
+        {EVENT_OPTIONS.map(([event, label, title]) => (
+          <label key={event} className="flex items-center gap-2 text-sm" title={title}>
             <input
               type="checkbox" checked={events.includes(event)}
               onChange={(e) => setEvents(e.target.checked ? [...events, event] : events.filter((x) => x !== event))}
@@ -120,7 +125,14 @@ export function RunForm({ settings, last, busy, onStart }: {
         {number("kTp", "Тейк, × ATR₅", { min: 0.1, max: 10 })}
         {number("kSl", "Стоп, × ATR₅", { min: 0.1, max: 10 })}
         {number("horizonBars", "Выход, свечей 5m", { min: 1, max: CFG.limits.horizonBars, step: 1 }, "Если за это время не задет ни тейк, ни стоп, сделка закрывается по рынку")}
-        {number("fee", "Комиссия стороны, %", { min: 0, max: 1 }, "Берётся дважды: на входе и на выходе")}
+        <Labelled label="Вход" title={`Лимит ставится по цене открытия свечи и ждёт ${CFG.makerFillBars} минуты; цена не прошла через него, значит сделки нет`}>
+          <select className={CONTROL} value={execution} onChange={(e) => setExecution(e.target.value as BacktestParams["execution"])}>
+            <option value="takerTaker">По рынку</option>
+            <option value="makerEntry">Лимитом</option>
+          </select>
+        </Labelled>
+        {number("fee", "Комиссия стороны, %", { min: 0, max: 1 }, "По рынку. Берётся дважды: на входе и на выходе")}
+        {number("makerFee", "Комиссия лимита, %", { min: 0, max: 1 }, "За вход лимитом вместо комиссии по рынку. Нужна и при входе по рынку: сетка считает оба входа")}
         {number("slippage", "Проскальзывание, %", { min: 0, max: 1 }, "На всю сделку")}
       </div>
 

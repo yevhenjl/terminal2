@@ -1,6 +1,7 @@
 import type { BacktestMetrics, BacktestTrade } from "@/lib/types";
 import { breakEven, type Barriers } from "./barriers";
 import { byExit, byText } from "./order";
+import { costOf } from "./params";
 
 type Trade = Omit<BacktestTrade, "runId">;
 
@@ -23,12 +24,14 @@ export function metricsByEvent(trades: readonly Trade[], params: Barriers): Reco
  */
 export function metricsOf(trades: readonly Trade[], params: Barriers): BacktestMetrics {
   const n = trades.length;
-  let takes = 0, needed = 0, won = 0, lost = 0, minutes = 0;
+  let takes = 0, needed = 0, won = 0, lost = 0, minutes = 0, costs = 0;
+  const cost = costOf(params) / params.kSl;
   for (const trade of trades) {
     if (trade.outcome === 1) takes++;
     if (trade.r > 0) won += trade.r;
     else lost -= trade.r;
     needed += breakEven(trade, params);
+    costs += (cost * trade.entry) / trade.atr;
     minutes += (trade.exitTs - trade.entryTs) / 60_000;
   }
   let curve = 0, peak = 0, maxDdR = 0;
@@ -39,7 +42,7 @@ export function metricsOf(trades: readonly Trade[], params: Barriers): BacktestM
   }
   const avgR = (won - lost) / n;
   return {
-    n, hitRate: takes / n, breakEvenHitRate: needed / n, avgR, expectancy: avgR,
+    n, hitRate: takes / n, breakEvenHitRate: needed / n, avgR, expectancy: avgR, costR: costs / n,
     profitFactor: lost > 0 ? won / lost : null, maxDdR, avgMinutes: minutes / n,
   };
 }

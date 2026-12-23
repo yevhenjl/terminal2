@@ -17,17 +17,18 @@ const BOTH = { impulse: true, breakout: true, impulseMode: "move" } as const;
 const quiet = { info: vi.fn(), warn: vi.fn() };
 
 function historyOf(minutes: Candle[], over: Partial<SymbolHistory> = {}): SymbolHistory {
-  return { symbol: "AUSDT", from: minutes[0].t, minutes: packMinutes(minutes), daily: [], oi: [], ...over };
+  return { symbol: "AUSDT", from: minutes[0].t, minutes: packMinutes(minutes), daily: [], oi: [], hourly: [], ratios: [], ...over };
 }
 
-function replayed(history: SymbolHistory, opts: Partial<ReplayOptions> = {}): Replayed[] {
-  const out: Replayed[] = [];
-  replay(history, { ...BOTH, ...opts }, (event) => out.push(event));
+type Signal = Exclude<Replayed, { kind: "hint" }>;
+function replayed(history: SymbolHistory, opts: Partial<ReplayOptions> = {}): Signal[] {
+  const out: Signal[] = [];
+  replay(history, { ...BOTH, ...opts }, (event) => { if (event.kind !== "hint") out.push(event); });
   return out;
 }
 
 /** What the screener writes into its journal, without what the replay does not know (R₅, the restart memo, columns of the table). */
-const journaled = (events: Replayed[]) => events.map(({ kind, ts, event }) => ({
+const journaled = (events: Signal[]) => events.map(({ kind, ts, event }) => ({
   kind, ts, event: event.type === "raised" ? "raised" : "state", row: rowOf(event.row),
 }));
 function rowOf(row: object) {
@@ -135,7 +136,7 @@ test.each([
     return;
   }
   // the zones and the OI do take part in the strengths compared above
-  const strengths = (list: Replayed[]) => list.map(({ event }) => ("strength" in event.row ? event.row.strength : null));
+  const strengths = (list: Signal[]) => list.map(({ event }) => ("strength" in event.row ? event.row.strength : null));
   expect(strengths(replayed(historyOf(minutes, { oi: points }), { impulseMode }))).not.toEqual(strengths(events));
   expect(strengths(replayed(historyOf(minutes, { daily }), { impulseMode }))).not.toEqual(strengths(events));
   // the markets are chosen so that every state comes up

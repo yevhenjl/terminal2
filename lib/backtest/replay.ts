@@ -1,31 +1,53 @@
 import { DEFAULTS } from "@/config/defaults";
-import { oiPointsChangePct } from "@/lib/indicators/oi";
 import { HTF_MS } from "@/lib/levels/period";
 import { scoredZones, type ScoredZone } from "@/lib/levels/zones";
+import { pickSignals } from "@/lib/rating/rating-engine";
+import type { RatingSignal } from "@/lib/rating/score";
 import { BreakoutTracker, breakoutContext, breakoutInput, TF15_MS, type BreakoutContext, type BreakoutEvent } from "@/lib/screener/breakout";
 import { impulseCondition, ImpulseTracker, ImpulseWindow, type ImpulseEvent, type ImpulseMode } from "@/lib/screener/impulse";
 import { minutePath } from "@/lib/screener/minute-path";
 import { inUniverse } from "@/lib/screener/universe";
-import type { Candle, OIPoint } from "@/lib/types";
+import type { Candle } from "@/lib/types";
+import type { HintReplay, RaisedHint } from "./hint-replay";
 import type { Minutes, SymbolHistory } from "./history";
+import { OiHistory } from "./oi-history";
+import { BAR_MS } from "./params";
+import { CandleSeries } from "./series";
 
 const MIN_MS = 60_000;
-const OI_PERIOD_MS = 5 * MIN_MS;
 const DAY_MIN = 1440;
 const HISTORY_15M = DEFAULTS.warmup.limits["15m"];
+const HISTORY_5M = DEFAULTS.warmup.limits["5m"];
 const ZONES = DEFAULTS.levels.breakout;
 const IMPULSE_FLOOR = DEFAULTS.impulse.minQuoteVol24h;
 const OI_MIN = DEFAULTS.screener.breakout.oiChangeMin;
+const OI_AGE_MIN = DEFAULTS.candidates.oiFallback.staleMin;
 
 /** What a tracker reported, at the moment (UTC ms) it did. */
 export type Replayed =
   | { kind: "impulse5m"; ts: number; event: ImpulseEvent }
-  | { kind: "breakout15m"; ts: number; event: BreakoutEvent };
+  | { kind: "breakout15m"; ts: number; event: BreakoutEvent }
+  | { kind: "hint"; ts: number; event: RaisedHint };
+
+/** What the screener knows of a symbol at the open of a 5m candle, once what the open itself brought is taken in. */
+export interface BarMoment {
+  t: number;
+  inUniverse: boolean;
+  turnover: number;
+  /** Closed 5m candles; null while there are fewer than the warm-up loads. */
+  candles5m: readonly Candle[] | null;
+  /** The Signal the rating takes d and s_setup from. */
+  signal: RatingSignal | null;
+  oiChangePct: (minutes: number) => number | null;
+}
 
 export interface ReplayOptions {
   impulse: boolean;
   breakout: boolean;
   impulseMode: ImpulseMode;
+  /** Raises the rule Hints too; it needs the ΔOI of this very replay. */
+  hints?: (oi: OiHistory) => HintReplay;
+  onBar?: (bar: BarMoment) => void;
   /** Called at the start of every UTC day. */
   onDay?: (day: number) => void;
 }
@@ -35,6 +57,7 @@ export interface ReplayOptions {
  * looks at the market once a second; here the price goes through every minute as `minutePath` says, and the volume of the
  * minute comes in with it, so the forming 15m candle grows as it does live. The rest is what the screener does: the
  * turnover floors over the last 24 hours, 200 closed 15m candles, ΔOI, the daily zones a minute after the UTC day opens.
+ * The rule Hints are looked at in the same points of the path.
  *
  * A minute that is missing breaks the price window of the Impulse: the move over a hole is not one of five minutes.
  */
@@ -48,9 +71,12 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
   const listedAt = times[0] > history.from && !older ? times[0] : undefined;
   const impulses = new ImpulseTracker();
   const breakouts = new BreakoutTracker();
-  const candles = new Candles15m();
+  const candles = new CandleSeries(TF15_MS, HISTORY_15M);
+  const candles5m = new CandleSeries(BAR_MS, HISTORY_5M);
+  let breakoutCtx = null as { of: readonly Candle[]; ctx: BreakoutContext | null } | null;
   const zones = new DailyZones(history.daily);
-  const oi = new OiChange(history.oi);
+  const oi = new OiHistory(history.oi);
+  const hints = opts.hints?.(oi) ?? null;
 
   let window = new ImpulseWindow();
   let price: number | null = null;
@@ -77,9 +103,13 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
     const minute = candleAt(minutes, i);
     const path = minutePath(minute);
     candles.open(t);
+    candles5m.open(t);
+    hints?.open(i, candles5m.closed);
     const scanned = turnover >= IMPULSE_FLOOR;
-    const ctx = opts.breakout && candles.warm() && inUniverse(turnover, listedAt, t) ? candles.context() : null;
-    const oiChg3Pct = ctx && oi.at(t);
+    const member = candles.warm() && inUniverse(turnover, listedAt, t);
+    if (opts.breakout && member && breakoutCtx?.of !== candles.closed) breakoutCtx = { of: candles.closed, ctx: breakoutContext(candles.closed) };
+    const ctx = opts.breakout && member ? breakoutCtx!.ctx : null;
+    const oiChg3Pct = ctx && oi.changePct(t, OI_MIN, OI_AGE_MIN);
     const dailyZones = ctx && zones.at(t);
 
     let high = -Infinity;
@@ -89,10 +119,11 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
       high = Math.max(high, point.price);
       low = Math.min(low, point.price);
       const part = j / (path.length - 1);
-      const forming = candles.forming({
+      const passed: Candle = {
         t, o: minute.o, h: high, l: low, c: point.price, v: minute.v * part, qv: minute.qv * part,
         takerBuyQv: minute.takerBuyQv * part, trades: Math.round(minute.trades * part), closed: false,
-      });
+      };
+      const forming = candles.forming(passed);
       if (opts.impulse) {
         const ts = t + point.sec * 1000;
         // the seconds left out had the price before this one
@@ -104,69 +135,37 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
           emit({ kind: "impulse5m", ts, event });
         }
       }
-      const until = opts.breakout ? (path[j + 1]?.sec ?? 60) : 0;
+      const until = opts.breakout ? (path[j + 1]?.sec ?? 60) : point.sec + 1;
       for (let sec = point.sec; sec < until; sec++) {
-        if (breakoutHeld || (ctx && sec === point.sec)) {
+        if (opts.breakout && (breakoutHeld || (ctx && sec === point.sec))) {
           const ts = t + sec * 1000;
           const input = ctx && breakoutInput({ ctx, closed: candles.closed, forming, livePrice: point.price, oiChg3Pct, zones: dailyZones, nowMs: ts });
           for (const event of breakouts.step(symbol, input, ts)) emit({ kind: "breakout15m", ts, event });
           breakoutHeld = breakouts.symbols().length > 0;
         }
+        if (sec === 0 && opts.onBar && t % BAR_MS === 0) {
+          opts.onBar({
+            t, inUniverse: member, turnover, candles5m: candles5m.warm() ? candles5m.closed : null,
+            signal: pickSignals(impulses.rows(), breakouts.rows()).get(symbol) ?? null,
+            oiChangePct: (min) => oi.changePct(t, min, OI_AGE_MIN),
+          });
+        }
+      }
+      if (hints) {
+        const ts = t + point.sec * 1000;
+        const step = { ts, minute: i, point: j, part: passed, forming: candles5m.forming(passed), inUniverse: member };
+        for (const event of hints.step(step)) emit({ kind: "hint", ts, event });
       }
     }
     candles.add(minute);
+    candles5m.add(minute);
+    hints?.close(minute);
   }
 }
 
 const candleAt = (m: Minutes, i: number): Candle => ({
   t: m.t[i], o: m.o[i], h: m.h[i], l: m.l[i], c: m.c[i], v: m.v[i], qv: m.qv[i], takerBuyQv: m.takerBuyQv[i], trades: m.trades[i], closed: true,
 });
-
-/** `later` put onto `base`: one candle of both. */
-export const joined = (base: Candle | null, later: Candle, t: number, closed: boolean): Candle =>
-  base === null
-    ? { ...later, t, closed }
-    : {
-      t, o: base.o, h: Math.max(base.h, later.h), l: Math.min(base.l, later.l), c: later.c, v: base.v + later.v, qv: base.qv + later.qv,
-      takerBuyQv: base.takerBuyQv + later.takerBuyQv, trades: base.trades + later.trades, closed,
-    };
-
-/** The closed 15m candles the screener would hold, and the forming one, from the minutes. */
-class Candles15m {
-  closed: Candle[] = [];
-  private current: Candle | null = null;
-  private start = 0;
-  private ctx: BreakoutContext | null = null;
-
-  /** A minute opens: the candle before it closes when the minute belongs to the next one. */
-  open(minuteT: number): void {
-    const start = Math.floor(minuteT / TF15_MS) * TF15_MS;
-    if (start === this.start) return;
-    if (this.current) {
-      this.closed = [...this.closed.slice(1 - HISTORY_15M), { ...this.current, closed: true }];
-      this.ctx = null;
-    }
-    this.start = start;
-    this.current = null;
-  }
-
-  add(minute: Candle): void {
-    this.current = joined(this.current, minute, this.start, false);
-  }
-
-  /** The forming candle with the part of the minute that has passed. */
-  forming(part: Candle): Candle {
-    return joined(this.current, part, this.start, false);
-  }
-
-  warm(): boolean {
-    return this.closed.length >= HISTORY_15M;
-  }
-
-  context(): BreakoutContext | null {
-    return (this.ctx ??= breakoutContext(this.closed));
-  }
-}
 
 /**
  * The daily zones as the screener has them: built from the closed days and the open of the current one, `reloadDelaySec`
@@ -194,19 +193,5 @@ export class DailyZones {
       this.built = { day, zones: scoredZones([...closed, forming], "1d", day) };
     }
     return this.built!.zones;
-  }
-}
-
-/** ΔOI over the 45 minutes of the Breakout Strength, from the points that were out by then. */
-class OiChange {
-  private next = 0;
-
-  constructor(private readonly points: readonly OIPoint[]) {}
-
-  /** `t` must not go back. */
-  at(t: number): number | null {
-    while (this.next < this.points.length && this.points[this.next].t + OI_PERIOD_MS <= t) this.next++;
-    const known = this.points.slice(Math.max(0, this.next - OI_MIN / 5 - 1), this.next);
-    return oiPointsChangePct(known, OI_MIN, { periodMs: OI_PERIOD_MS, nowMs: t, maxAgeMin: DEFAULTS.candidates.oiFallback.staleMin });
   }
 }

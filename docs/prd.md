@@ -867,7 +867,7 @@ SR = \max\!\left(0,\; 20 s_{eff} + 15 s_{cost} + 15 s_{act} + 15 s_{setup} + 10 
 
 Событие `reversal` (10.7) оценивается не симметричными барьерами, а своим планом: вход, SL, TP1, временной стоп 6 свечей 5m; частичные выходы на TP2/TP3 — отдельным вариантом отчёта.
 
-**Варианты исполнения и сетка барьеров.** Каждый тип события прогоняется в двух режимах: «тейкер / тейкер» (по умолчанию) и «вход лимитом, выход по рынку» (комиссия 0,02% + 0,05%; сделка считается состоявшейся, только если цена вернулась к лимиту за 3 свечи 1m). Сетка: k\_tp ∈ {1; 1,5; 2}, k\_sl ∈ {0,75; 1}, T ∈ {6; 12; 24}. Базовая линия — случайная монета из вселенной в тот же момент с тем же d: сигнал или рейтинг полезен, только если обгоняет её по ожиданию.
+**Варианты исполнения и сетка барьеров.** Каждый тип события прогоняется в двух режимах: «тейкер / тейкер» (по умолчанию) и «вход лимитом, выход по рынку» (комиссия 0,02% + 0,05%; сделка считается состоявшейся, только если цена вернулась к лимиту за 3 свечи 1m). Сетка: k\_tp ∈ {1; 1,5; 2}, k\_sl ∈ {0,75; 1}, T ∈ {6; 12; 24}. Базовая линия — случайная монета из вселенной в тот же момент с тем же d (вместо одной случайной берётся среднее по всем остальным монетам прогона во вселенной): сигнал или рейтинг полезен, только если обгоняет её по ожиданию. Лимит ставится по цене входа тейкера; одного касания мало, цена ДОЛЖНА пройти через него.
 
 Безубыточная доля успехов для симметричных барьеров k·ATR₅ при издержках c (доля цены) — при c = 0,13% и ATR₅ = 0,3% она равна 72%, при ATR₅ = 0,5% — 63%:
 
@@ -877,15 +877,15 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 
 ### 12.4. Метрики и калибровка SR
 
-- По каждому типу события (все цифры — после издержек): число сделок, hit rate (доля +1) рядом с безубыточной долей p\*, средний R, expectancy = p·avgWin − (1−p)·avgLoss, profit factor, максимальная просадка по кривой R, среднее время в сделке, разница с базовой линией. Главная метрика — expectancy в R, а не hit rate: высокая доля успехов ниже p\* означает убыток.
+- По каждому типу события (все цифры — после издержек): число сделок, hit rate (доля +1) рядом с безубыточной долей p\*, средний R, expectancy = p·avgWin − (1−p)·avgLoss, profit factor, максимальная просадка по кривой R, среднее время в сделке, издержки в R, разница с базовой линией. У средних показана ошибка (±2 стандартные), сделки одного дня считаются зависимыми. Главная метрика — expectancy в R, а не hit rate: высокая доля успехов ниже p\* означает убыток.
 - Калибровка: делим все снимки рейтинга по децилям SR (и события `reversal` — по децилям E) и считаем в каждом долю +1 и ожидание в R после издержек. Ожидание: обе величины монотонно растут, а верхние децили дают ожидание > 0. Если нет, веса нужно перенастроить, а в интерфейсе остаётся метка «не откалиброван».
 - Подбор весов SR и E: координатный поиск по сетке (шаг 5 баллов, сумма 100) с целевой функцией = среднее ожидание в R после издержек у топ-5 (для E — у событий с E ≥ 60 и триггером). Вместе с весами выбирается режим направления d (`momentum` или `meanReversion`, 10.6). Схема walk-forward: обучение 30 дней, проверка следующих 7 дней, сдвиг на 7 дней; финальные веса только по out-of-sample результатам. Новые веса сохраняются в `settings` и применяются после подтверждения пользователем.
 - Защита от переобучения: минимум 200 событий на ячейку, отчёт показывает in-sample и out-of-sample рядом, разница > 30% помечается предупреждением.
 
 ### 12.5. Интерфейс и API
 
-- Страница `/backtest`: форма (символы или «топ-50 по объёму», период, тип событий, k\_tp, k\_sl, T, комиссия, проскальзывание; таймфрейм не выбирается: вход на 5m, путь цены по 1m), кнопка «Запустить», прогресс-бар с отменой, последние прогоны, таблица метрик, график кривой R (в порядке закрытия сделок), таблица калибровки по децилям (до калибровки SR — по силе Пробоя), список сделок с переходом на график к моменту сигнала (`/?symbol=…&t=…&side=…`).
-- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты (`?trades=1` — и список сделок); `GET /api/backtest/{runId}/stream` → SSE прогресс; `DELETE /api/backtest/{runId}` → отмена идущего прогона (409, если он уже закончен: результат не удаляется); `GET /api/backtest` → последние прогоны.
+- Страница `/backtest`: форма (символы или «топ-50 по объёму», период, тип событий, k\_tp, k\_sl, T, комиссия, проскальзывание, вход по рынку или лимитом; таймфрейм не выбирается: вход на 5m, путь цены по 1m), кнопка «Запустить», прогресс-бар с отменой, последние прогоны, таблица метрик, график кривой R (в порядке закрытия сделок), таблица калибровки по децилям (до калибровки SR — по силе Пробоя и по SR топа рейтинга), сетка барьеров выбранного события или лучшая ячейка каждого, список сделок с переходом на график к моменту сигнала (`/?symbol=…&t=…&side=…`).
+- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты (`?trades=1` — и список сделок, `event` и `limit` его сужают); `GET /api/backtest/{runId}/stream` → SSE прогресс; `DELETE /api/backtest/{runId}` → отмена идущего прогона (409, если он уже закончен: результат не удаляется); `GET /api/backtest` → последние прогоны.
 - Хранение: `backtest_runs` (параметры, метрики, статус), `backtest_trades` (событие, вход, выход, исход, R).
 - Приёмка: прогон 10 символов × 30 дней на 1m-свечах укладывается в 2 минуты на 4-ядерной машине; повторный запуск с теми же параметрами даёт идентичный результат.
 
@@ -1194,32 +1194,48 @@ export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Si
 
 export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
   events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
-  horizonBars: number; feeBps: number; // комиссия одной стороны сделки
-  slippageBps: number;                 // проскальзывание на всю сделку: издержки c = 2·feeBps + slippageBps
-  topN?: number; impulseMode: Settings['impulseMode'];
-  execution: 'takerTaker' | 'makerEntry'; baseline: boolean; }
-/** event: 'impulse5m' или 'breakout15m:<состояние>'. signalTs — момент сигнала, exitTs — закрытие 1m-свечи выхода,
+  horizonBars: number; feeBps: number; // комиссия тейкера за одну сторону сделки
+  makerFeeBps: number;                 // комиссия входа лимитом
+  slippageBps: number;                 // проскальзывание на всю сделку: издержки c = комиссия входа + feeBps + slippageBps
+  topN: number;                        // ratingTop: сколько первых монет по SR берётся каждые 5 минут
+  rating: { weights: Settings['srWeights']; thresholds: Settings['srThresholds']; directionMode: Settings['directionMode'] };
+  impulseMode: Settings['impulseMode'];
+  execution: 'takerTaker' | 'makerEntry'; // исполнение сделок отчёта; в сетке всегда оба
+  baseline: boolean; }
+/** event: 'impulse5m', 'breakout15m:<состояние>', 'hint:<правило>' или 'ratingTop'. signalTs — момент события, exitTs — закрытие 1m-свечи выхода,
  *  r — после издержек, в долях риска k_sl·ATR₅. */
 export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
   entryTs: number; entry: number; exitTs: number; exit: number; atr: number; outcome: 1 | 0 | -1; r: number;
-  strength: number | null; } // сила пробоя в момент сигнала, null у импульса
+  strength: number | null; } // сила пробоя в момент сигнала, у ratingTop — SR, у остальных null
+/** Базовая линия (12.3): те же входы, но на случайной монете вселенной в тот же момент с тем же d. */
+export interface BacktestBaseline { n: number; // сделок, для которых в тот момент была другая монета вселенной
+  avgR: number;                 // средний R случайной монеты
+  edgeR: number;                // средний R этих сделок минус avgR
+  edgeSeR: number | null; }     // стандартная ошибка edgeR
 export interface BacktestMetrics { n: number; hitRate: number;
   breakEvenHitRate: number;     // p*: доля +1, при которой издержки окупаются (12.3)
   avgR: number; expectancy: number;
+  costR?: number;               // издержки в среднем на сделку, в R; уже вычтены из avgR
+  seR?: number | null;          // стандартная ошибка avgR, сделки одного дня считаются зависимыми; null — мало дней
+  baseline?: BacktestBaseline | null; // нет у прогонов до задачи 43
   profitFactor: number | null;  // null — убыточных сделок не было
   maxDdR: number; avgMinutes: number; }
+/** Ячейка сетки (12.3): все события типа с этими барьерами и исполнением. */
+export interface BacktestGridCell extends Pick<BacktestParams, 'execution' | 'kTp' | 'kSl' | 'horizonBars'> {
+  event: string; n: number; hitRate: number; avgR: number; seR: number | null; baseline: BacktestBaseline | null; }
 /** Дни подряд (UTC, включительно) без данных или с неполными данными. */
-export interface BacktestGap { symbol: string; series: '1m' | '1d' | 'metrics'; from: string; to: string;
+export interface BacktestGap { symbol: string; series: '1m' | '1h' | '1d' | 'metrics'; from: string; to: string;
   reason: 'absent' | 'rejected' | 'partial'; }
 export interface BacktestReport { runId: string; params: BacktestParams;
   symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
   status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
   metrics: Record<string, BacktestMetrics>;
+  grid: BacktestGridCell[];     // пусто у прогонов до задачи 43
   calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
   disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
   gaps: BacktestGap[];
-  skipped: { unfinished: number; hole: number; noAtr: number }; // сигналы без сделки: история кончилась раньше;
-                                // нет части минут; монета слишком новая для ATR₅
+  skipped: { unfinished: number; hole: number; noAtr: number; unfilled: number }; // события без сделки: история кончилась
+                                // раньше; нет части минут; монета слишком новая для ATR₅; лимит не исполнился
   warnings: string[]; }
 /** Строка списка прогонов: `n` — сделок всего. */
 export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
@@ -1311,6 +1327,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | backtest.walkForward | обучение 30 д, проверка 7 д | 12 |
 | backtest.limits | до 100 символов, 400 дней, 288 свечей в сделке | 12.5 |
 | backtest.leadDays | 3 дня истории до начала периода: прогрев и возраст листинга | 12.2 |
+| backtest.topN | 5 первых монет по SR каждые 5 минут (`ratingTop`), не больше 10 | 12.3 |
+| backtest.makerFillBars | 3 свечи 1m ждёт лимит на вход | 12.3 |
+| backtest.minEvents / minErrorDays | 200 событий на ячейку / ошибка среднего от 5 дней | 12.4 |
 | notify.browser.minSr | 70 | 13 |
 | notify.browser.volume | 0.6 (громкость звука сигналов 0..1; вкл/выкл — `notify.sound`, клавиша M) | 13 |
 | notify.telegram.minSr | 75, только critical | 13 |
