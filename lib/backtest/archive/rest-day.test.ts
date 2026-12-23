@@ -32,8 +32,23 @@ test("a limit is waited out as Binance says, a refusal and a ban are not asked a
 });
 
 test("a delisted symbol has no candles", async () => {
-  const request = async () => refusal(502, { status: 400, code: -1121 });
-  expect(await new RestDays({ request }).load("GONEUSDT", "1m", DAY)).toEqual([]);
+  for (const code of [-1121, -1122]) {
+    const request = async () => refusal(502, { status: 400, code });
+    expect(await new RestDays({ request }).load("GONEUSDT", "1m", DAY)).toEqual([]);
+  }
+});
+
+test("candles of another day are left out; closed is judged by the time the request left", async () => {
+  const request = async (): Promise<BinanceResult> => ({
+    ok: true, response: Response.json([row(DAY - 60_000), row(DAY), row(DAY + 60_000)]), sentAt: DAY + 90_000, fetchedAt: DAY + 600_000,
+  });
+  expect((await new RestDays({ request }).load("BTCUSDT", "1m", DAY)).map((c) => c.t)).toEqual([DAY]);
+});
+
+test("a failing Binance is asked four times, then it is an error", async () => {
+  const request = vi.fn(async () => refusal(502));
+  await expect(new RestDays({ request, sleep: async () => {} }).load("BTCUSDT", "1m", DAY)).rejects.toThrow("answered 502");
+  expect(request).toHaveBeenCalledTimes(4);
 });
 
 test("stays within its share of the weight limit, and a failed day does not hold up the next", async () => {

@@ -51,3 +51,7 @@ export function archivePath(symbol: string, series: ArchiveSeries, period: strin
 /** `data/archive/{symbol}/{interval}/{date}.csv` (PRD §12.1); the metrics are in the folder `metrics`. */
 export const cachePath = (root: string, symbol: string, series: ArchiveSeries, date: string): string =>
   join(root, symbol, series, `${date}.csv`);
+
+/** The mark that a monthly file was cut into the days of the cache: its SHA-256, next to them. */
+export const monthMarkPath = (root: string, symbol: string, series: ArchiveSeries, month: string): string =>
+  join(root, symbol, series, `${month}.sha256`);

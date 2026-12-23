@@ -23,14 +23,15 @@ function flag(name: string): string | undefined {
 }
 
 const gapsText = (gaps: HistoryGap[]) =>
-  gaps.length === 0 ? "" : `, no data for ${gaps.map((g) => `${g.date} (${g.detail ?? g.reason})`).join(", ")}`;
+  gaps.length === 0 ? "" : `, days without all data: ${gaps.map((g) => `${g.date} (${g.detail ?? g.reason})`).join(", ")}`;
 
 /** `YYYY-MM-DD` of a flag as the start of that UTC day. */
 function dayFlag(name: string): number | undefined {
   const value = flag(name);
   if (value === undefined) return undefined;
   const day = /^\d{4}-\d\d-\d\d$/.test(value) ? Date.parse(value) : NaN;
-  return Number.isNaN(day) ? fail(`--${name} must be a date, YYYY-MM-DD`) : day;
+  // some engines read 2026-02-30 as March 2
+  return Number.isNaN(day) || dayName(day) !== value ? fail(`--${name} must be a date, YYYY-MM-DD`) : day;
 }
 
 /** The last `days` UTC days up to and including `last`. */
@@ -72,6 +73,8 @@ async function check(symbol: string, date: string) {
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(0)} KB`;
 
+const unknown = process.argv.slice(2).find((arg) => arg.startsWith("--") && !["symbols", "days", "until", "interval", "check", "date"].includes(arg.slice(2)));
+if (unknown) fail(`unknown flag ${unknown}`);
 const today = dayStart(Date.now());
 const checked = flag("check");
 let run: Promise<void>;

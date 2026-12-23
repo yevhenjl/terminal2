@@ -6,7 +6,7 @@ import { INTERVAL_MS, type ArchiveInterval } from "./files";
 /**
  * One 5-minute row of `metrics`. `t` is the END of its period, as in `openInterestHist`: the open interest is that of the
  * moment `t`, the taker ratio is of the 5 minutes before it. So a row may be used from `t` on without looking ahead.
- * A value Binance left out is null.
+ * A value Binance does not have is null: the files leave it blank, and write 0 for a missing open interest.
  */
 export interface ArchiveMetrics {
   t: number;
@@ -51,9 +51,10 @@ export const METRICS_FORMAT: ArchiveFormat<ArchiveMetrics> = {
   header: "create_time,symbol,sum_open_interest,sum_open_interest_value,count_toptrader_long_short_ratio,"
     + "sum_toptrader_long_short_ratio,count_long_short_ratio,sum_taker_long_short_vol_ratio",
   parse(cells) {
+    // blanks are quoted in the files of 2022
     const [oi, oiUsdt, topAccountsRatio, topPositionsRatio, longShortRatio, takerRatio] = cells.slice(2)
-      .map((cell) => (cell === "" ? null : number(cell)));
-    return { t: utc(cells[0]), oi, oiUsdt, topAccountsRatio, topPositionsRatio, longShortRatio, takerRatio };
+      .map((cell) => (cell === "" || cell === '""' ? null : number(cell)));
+    return { t: utc(cells[0]), oi: oi || null, oiUsdt: oiUsdt || null, topAccountsRatio, topPositionsRatio, longShortRatio, takerRatio };
   },
 };
 

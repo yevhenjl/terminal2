@@ -34,7 +34,8 @@ const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 export async function downloadArchive(
   symbol: string, series: ArchiveSeries, period: string, options: DownloadOptions = {},
 ): Promise<ArchiveFile | null> {
-  const url = `${options.baseUrl ?? BINANCE_ARCHIVE}/${archivePath(symbol, series, period)}`;
+  // a slash too many would make every file a 404
+  const url = `${(options.baseUrl ?? BINANCE_ARCHIVE).replace(/\/+$/, "")}/${archivePath(symbol, series, period)}`;
   const name = `${archiveName(symbol, series, period)}.zip`;
   for (let attempt = 1; ; attempt++) {
     const [zip, checksum] = await Promise.all([get(url, options), get(`${url}.CHECKSUM`, options)]);

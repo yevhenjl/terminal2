@@ -29,11 +29,14 @@ test.each([
   expect(() => parseArchive(bad, klineFormat("1m"))).toThrow(message);
 });
 
-test("metrics: a blank value is null, not 0", () => {
-  // WIFUSDT, 2024-06-21, as the archive has it
-  const csv = `${METRICS_FORMAT.header}\n2024-06-21 08:10:00,WIFUSDT,59153985.0000000000000000,108538714.2219237000000000,2.37518157,,2.91947098,0.69578500\n`;
-  expect(parseArchive(csv, METRICS_FORMAT)[0].row).toEqual({
-    t: Date.UTC(2024, 5, 21, 8, 10), oi: 59153985, oiUsdt: 108538714.2219237, topAccountsRatio: 2.37518157,
-    topPositionsRatio: null, longShortRatio: 2.91947098, takerRatio: 0.695785,
-  });
+test.each([
+  ["a blank", "2024-06-21 08:10:00,WIFUSDT,59153985.0000000000000000,108538714.2219237000000000,2.37518157,,2.91947098,0.69578500",
+    { oi: 59153985, oiUsdt: 108538714.2219237, topAccountsRatio: 2.37518157, topPositionsRatio: null, longShortRatio: 2.91947098, takerRatio: 0.695785 }],
+  ["a zero open interest, as in July 2025", "2025-07-21 16:25:00,BTCUSDT,0E-16,0E-16,,,,1.33937400",
+    { oi: null, oiUsdt: null, topAccountsRatio: null, takerRatio: 1.339374 }],
+  ["a zero in USDT alone, as in April 2023", "2023-04-10 08:25:00,BTCUSDT,106675.40600000,0E-8,0.8709917495959854,1.1329095706,0.8796825262980374,1.0547486618", { oi: 106675.406, oiUsdt: null }],
+  ["a quoted blank, as in 2022", `2022-05-04 00:00:00,BTCUSDT,91902.85500000,3466058084.32541130,"","",3.5360192877476324,""`,
+    { oi: 91902.855, topAccountsRatio: null, topPositionsRatio: null, longShortRatio: 3.5360192877476324, takerRatio: null }],
+])("metrics: %s is null, not 0 and not an error", (_name, row, expected) => {
+  expect(parseArchive(`${METRICS_FORMAT.header}\n${row}\n`, METRICS_FORMAT)[0].row).toMatchObject(expected);
 });

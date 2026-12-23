@@ -47,6 +47,11 @@ const hourly = (...dates: string[]) => dates.flatMap((date) => Array.from({ leng
   return `${t},10,12,9,11,5,${t + 3_599_999},55,3,2,22,0`;
 })).join("\n");
 
+const candlesOf = (date: string): Candle[] => hourly(date).split("\n").map((line) => klineFormat("1h").parse(line.split(",")));
+
+/** For loaders that must not reach the real Binance. */
+const noRest = { load: async () => [] };
+
 /** The site: the files by name without `.zip`, a real or made up one each. Counts what is asked for. */
 class Site {
   files = new Map<string, { zip: Buffer; checksum: string }>();
@@ -164,7 +169,7 @@ test("many missing days of a finished month come from the monthly file, cut into
   expect(rows).toHaveLength(20 * 24);
   expect(gaps).toEqual([]);
   expect(site.asked.sort()).toEqual(["BTCUSDT-1h-2026-11.zip", "BTCUSDT-1h-2026-11.zip.CHECKSUM"]);
-  expect(cached("BTCUSDT", "1h")).toHaveLength(30);
+  expect(cached("BTCUSDT", "1h").filter((f) => f.endsWith(".csv"))).toHaveLength(30);
   // the days of the month outside the range are kept as well
   site.asked = [];
   expect((await loader.klines({ ...range, from: at("2026-11-01") })).rows).toHaveLength(24 * 24);
@@ -186,29 +191,69 @@ test("a rejected or missing monthly file leaves the daily ones; a few days do no
   expect(all.gaps).toEqual([]);
 });
 
-test("days before a coin's listing are asked for once, though still told as gaps", async () => {
-  const { site, loader } = setup();
-  const listed = Array.from({ length: 5 }, (_, i) => dayName(at("2026-11-26") + i * DAY_MS));
-  site.add("NEWUSDT-1h-2026-11", hourly(...listed));
-  const range = { symbol: "NEWUSDT", interval: "1h", from: at("2026-10-01"), to: at("2026-12-01") } as const;
+test("a coin listed in mid-month: its month is downloaded once, the days before are asked for again and stay gaps", async () => {
+  const { site, rest, loader } = setup();
+  const listed = Array.from({ length: 10 }, (_, i) => dayName(at("2026-10-22") + i * DAY_MS));
+  site.add("NEWUSDT-1h-2026-10", hourly(...listed));
+  const range = { symbol: "NEWUSDT", interval: "1h", from: at("2026-10-01"), to: at("2026-11-01") } as const;
   const first = await loader.klines(range);
-  expect(first.rows).toHaveLength(5 * 24);
-  expect(first.gaps).toHaveLength(31 + 25);
+  expect(first.rows).toHaveLength(10 * 24);
+  expect(first.gaps).toHaveLength(21);
   expect(first.gaps[0]).toEqual({ date: "2026-10-01", reason: "absent" });
+  expect(rest).not.toHaveBeenCalled(); // too old
   site.asked = [];
   expect(await loader.klines(range)).toEqual(first);
-  expect(site.asked).toEqual([]); // November is settled by its monthly file, October by its age
-  // a young day may still get its file
-  const young = { symbol: "NEWUSDT", interval: "1h", from: at("2026-12-10"), to: at("2026-12-11") } as const;
-  for (let i = 0; i < 2; i++) expect((await loader.klines(young)).gaps).toHaveLength(1);
-  expect(site.asked.filter((f) => f === "NEWUSDT-1h-2026-12-10.zip")).toHaveLength(2);
+  expect(site.asked).not.toContain("NEWUSDT-1h-2026-10.zip");
+
+  // nothing says a day without a file will never get one
+  site.add("NEWUSDT-1h-2026-10-05", hourly("2026-10-05"));
+  expect((await loader.klines(range)).rows).toHaveLength(11 * 24);
+});
+
+test("a file weeks late: its day comes over REST, the days before the listing are not all asked for", async () => {
+  const { site, rest, loader } = setup({ rest: async (_s, _i, day) => (day >= at("2026-12-05") ? candlesOf(dayName(day)) : []) });
+  for (const day of ["2026-12-06", "2026-12-08"]) site.add(`NEWUSDT-1h-${day}`, hourly(day));
+  const { rows, gaps } = await loader.klines({ symbol: "NEWUSDT", interval: "1h", from: at("2026-12-01"), to: at("2026-12-09") });
+  expect(rows).toHaveLength(4 * 24);
+  expect(rows.every((c, i) => i === 0 || c.t > rows[i - 1].t)).toBe(true);
+  expect(gaps.map((g) => g.date)).toEqual(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
+  expect(rest.mock.calls.map(([, , day]) => dayName(day))).toEqual(["2026-12-07", "2026-12-05", "2026-12-04"]);
+});
+
+test("a coin delisted today still gets its late day over REST", async () => {
+  const { rest, loader } = setup({ rest: async (_s, _i, day) => (day === at("2026-12-20") ? candlesOf("2026-12-20") : []) });
+  const { rows } = await loader.klines({ symbol: "OLDUSDT", interval: "1h", from: at("2026-12-20"), to: NOW });
+  expect(rows).toHaveLength(24);
+  expect(rest).toHaveBeenCalledTimes(4);
+});
+
+test("a rejected young day is taken over REST and not cached", async () => {
+  const { site, loader } = setup({ rest: async (_s, _i, day) => candlesOf(dayName(day)) });
+  site.add("BTCUSDT-1h-2026-12-20", "damaged");
+  const { rows, gaps } = await loader.klines({ symbol: "BTCUSDT", interval: "1h", from: at("2026-12-20"), to: at("2026-12-21") });
+  expect(rows).toHaveLength(24);
+  expect(gaps).toEqual([]);
+  expect(cached("BTCUSDT", "1h")).toEqual([]);
+});
+
+test("a day with missing rows is told, and gives those it has", async () => {
+  const { site, loader } = setup();
+  site.add("BTCUSDT-1h-2026-12-10", hourly("2026-12-10").split("\n").slice(9).join("\n"));
+  const { rows, gaps } = await loader.klines({ symbol: "BTCUSDT", interval: "1h", from: at("2026-12-10"), to: at("2026-12-11") });
+  expect(rows).toHaveLength(15);
+  expect(gaps).toEqual([{ date: "2026-12-10", reason: "partial", detail: "15 of 24 rows" }]);
+});
+
+test("the month still running has no monthly file to ask for", async () => {
+  const { site, loader } = setup();
+  await loader.klines({ symbol: "BTCUSDT", interval: "1h", from: at("2026-12-01"), to: at("2026-12-21") });
+  expect(site.asked).not.toContain("BTCUSDT-1h-2026-12.zip");
+  expect(site.asked).toContain("BTCUSDT-1h-2026-12-01.zip");
 });
 
 test("today comes over REST and is not cached; yesterday too while its file is not out", async () => {
-  const format = klineFormat("1h");
-  const candles = (day: number) => hourly(dayName(day)).split("\n").map((line) => format.parse(line.split(",")));
   const { site, rest, loader } = setup({
-    rest: async (_symbol, _interval, day) => candles(day).filter((c) => c.t + 3_600_000 <= NOW),
+    rest: async (_symbol, _interval, day) => candlesOf(dayName(day)).filter((c) => c.t + 3_600_000 <= NOW),
   });
   site.add("BTCUSDT-1h-2026-12-21", hourly("2026-12-21"));
   const range = { symbol: "BTCUSDT", interval: "1h", from: at("2026-12-21"), to: NOW + DAY_MS } as const;
@@ -269,7 +314,7 @@ test("a site that does not answer is an error, not a gap", async () => {
   const range = { symbol: "BTCUSDT", interval: "1h", from: at("2026-12-10"), to: at("2026-12-11") } as const;
   const failing = (answer: () => Promise<Response>) => {
     const fetch = vi.fn(answer);
-    return { fetch, loader: new ArchiveLoader({ cacheDir, fetch: fetch as typeof globalThis.fetch, sleep: async () => {}, now: () => NOW }) };
+    return { fetch, loader: new ArchiveLoader({ cacheDir, fetch: fetch as typeof globalThis.fetch, sleep: async () => {}, restDays: noRest, now: () => NOW }) };
   };
   const down = failing(async () => { throw new TypeError("fetch failed"); });
   await expect(down.loader.klines(range)).rejects.toThrow("fetch failed");
@@ -282,9 +327,9 @@ test("a site that does not answer is an error, not a gap", async () => {
 test("a passing failure is retried", async () => {
   const { site } = setup();
   site.add("BTCUSDT-1h-2026-12-10", hourly("2026-12-10"));
-  let failures = 3;
-  const fetch = (async (url: string) => (failures-- > 0 ? new Response("", { status: 503 }) : site.fetch(url))) as typeof globalThis.fetch;
-  const loader = new ArchiveLoader({ cacheDir, fetch, sleep: async () => {}, now: () => NOW });
+  const failures = [503, 429, 500];
+  const fetch = (async (url: string) => (failures.length > 0 ? new Response("", { status: failures.pop() }) : site.fetch(url))) as typeof globalThis.fetch;
+  const loader = new ArchiveLoader({ cacheDir, fetch, sleep: async () => {}, restDays: noRest, now: () => NOW });
   expect((await loader.klines({ symbol: "BTCUSDT", interval: "1h", from: at("2026-12-10"), to: at("2026-12-11") })).rows).toHaveLength(24);
 });
 
@@ -297,12 +342,13 @@ test("a damaged cached file is downloaded again", async () => {
   expect(log.warn).toHaveBeenCalledOnce();
 });
 
-test("coins with other letters have encoded addresses; a symbol that is a path is refused", async () => {
+test("coins with other letters have encoded addresses, a slash after the site's address does no harm; a symbol that is a path is refused", async () => {
   const { loader } = setup();
   const urls: string[] = [];
   const fetch = (async (url: string) => { urls.push(url); return new Response("", { status: 404 }); }) as typeof globalThis.fetch;
   const range = { interval: "1h", from: at("2026-12-10"), to: at("2026-12-11") } as const;
-  await new ArchiveLoader({ cacheDir, baseUrl: "https://archive.test", fetch, now: () => NOW }).klines({ ...range, symbol: "龙虾USDT" });
+  await new ArchiveLoader({ cacheDir, baseUrl: "https://archive.test/", fetch, restDays: noRest, now: () => NOW })
+    .klines({ ...range, symbol: "龙虾USDT" });
   const name = encodeURIComponent("龙虾USDT");
   expect(urls[0]).toBe(`https://archive.test/data/futures/um/daily/klines/${name}/1h/${name}-1h-2026-12-10.zip`);
   await expect(loader.klines({ ...range, symbol: "../../etc" })).rejects.toThrow();

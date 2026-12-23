@@ -1,24 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { DEFAULTS } from "@/config/defaults";
 import { symbolSchema } from "@/lib/exchange/symbol";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { Candle } from "@/lib/types";
 import { ArchiveRejectedError, downloadArchive, type DownloadOptions } from "./download";
-import { cachePath, DAY_MS, dayName, daysOf, dayStart, monthEnd, monthName, type ArchiveInterval, type ArchiveSeries } from "./files";
+import { cachePath, DAY_MS, dayName, daysOf, dayStart, INTERVAL_MS, monthEnd, monthMarkPath, monthName, type ArchiveInterval, type ArchiveSeries } from "./files";
 import { klineFormat, METRICS_FORMAT, parseArchive, type ArchiveFormat, type ArchiveMetrics, type ArchiveRow } from "./parse";
 import { RestDays } from "./rest-day";
 
 const CFG = DEFAULTS.backtest.archive;
 
 /**
- * A UTC day without data. `absent`: Binance has none (not listed yet, or the file is not out yet); `rejected`: the file is
- * there but failed its checksum or its format. A backtest names these days in its report.
+ * A UTC day without all of its data. `absent`: no file (the coin was not listed, or the file is not out yet); `rejected`:
+ * the file is there but failed its checksum or its format; `partial`: some rows are missing, the others are in the result.
+ * Today is never `partial`. A backtest names these days in its report.
  */
 export interface HistoryGap {
   date: string;
-  reason: "absent" | "rejected";
+  reason: "absent" | "rejected" | "partial";
   detail?: string;
 }
 
@@ -30,7 +32,7 @@ export interface History<T> {
 
 export interface HistoryRange {
   symbol: string;
-  /** UTC ms, half-open `[from, to)`. */
+  /** UTC ms, half-open `[from, to)`, by the open time: with a `to` off the grid the last candle closes after it. */
   from: number;
   to: number;
 }
@@ -42,13 +44,20 @@ export interface ArchiveLoaderOptions extends DownloadOptions {
   log?: Logger;
 }
 
-type Day<T> = { rows: T[] } | { gap: HistoryGap };
+interface Day<T> {
+  day: number;
+  rows: T[];
+  /** Why there are no rows. */
+  gap?: HistoryGap;
+}
 
 /** What one load works on: a series of one symbol and how its files read. */
 interface Series<T extends { t: number }> {
   symbol: string;
   name: ArchiveSeries;
   format: ArchiveFormat<T>;
+  /** Rows of a whole day. */
+  perDay: number;
   /** Metrics have daily files only. */
   monthly: boolean;
   /** For a young day without a file. */
@@ -58,7 +67,8 @@ interface Series<T extends { t: number }> {
 /**
  * History for the backtest from data.binance.vision (PRD §12.1): downloads a day once, checks its SHA-256 and its format,
  * and keeps it as `data/archive/{symbol}/{interval}/{date}.csv`. The network being down is an error, not a gap: a backtest
- * must not quietly run on less data than it was asked for.
+ * must not quietly run on less data than it was asked for. A day without a file is asked for again by every load: nothing
+ * tells a day before the listing from a file that is late, and Binance has been weeks late.
  *
  * Use it on the main thread: a worker thread has a REST limiter of its own, which knows nothing of the screener's.
  */
@@ -78,14 +88,14 @@ export class ArchiveLoader {
   /** Closed candles. The youngest days, today included, come over REST while the archive does not have them. */
   klines({ interval, ...range }: HistoryRange & { interval: ArchiveInterval }): Promise<History<Candle>> {
     return this.load(range, {
-      symbol: range.symbol, name: interval, format: klineFormat(interval), monthly: true,
+      symbol: range.symbol, name: interval, format: klineFormat(interval), perDay: DAY_MS / INTERVAL_MS[interval], monthly: true,
       rest: (day) => this.restDays.load(range.symbol, interval, day),
     });
   }
 
   /** Open interest, long / short and taker ratios every 5 minutes. Today and a day whose file is not out yet are gaps. */
   metrics(range: HistoryRange): Promise<History<ArchiveMetrics>> {
-    return this.load(range, { symbol: range.symbol, name: "metrics", format: METRICS_FORMAT, monthly: false });
+    return this.load(range, { symbol: range.symbol, name: "metrics", format: METRICS_FORMAT, perDay: 288, monthly: false });
   }
 
   private async load<T extends { t: number }>({ from, to }: HistoryRange, series: Series<T>): Promise<History<T>> {
@@ -93,34 +103,53 @@ export class ArchiveLoader {
     const days = daysOf(from, Math.min(to, this.now()));
     if (series.monthly) await this.cacheMonths(series, days);
     const loaded = await mapLimit(days, CFG.concurrency, (day) => this.day(series, day));
+    await this.fillOverRest(series, loaded);
+    const today = dayStart(this.now());
     const history: History<T> = { rows: [], gaps: [] };
-    for (const day of loaded) {
-      if ("gap" in day) history.gaps.push(day.gap);
-      else for (const row of day.rows) if (row.t >= from && row.t < to) history.rows.push(row);
+    for (const { day, rows, gap } of loaded) {
+      if (gap) history.gaps.push(gap);
+      else if (rows.length < series.perDay && day < today) {
+        history.gaps.push({ date: dayName(day), reason: "partial", detail: `${rows.length} of ${series.perDay} rows` });
+      }
+      for (const row of rows) if (row.t >= from && row.t < to) history.rows.push(row);
     }
     return history;
   }
 
+  /** One day from the cache or the archive. */
   private async day<T extends { t: number }>(series: Series<T>, day: number): Promise<Day<T>> {
+    await setImmediate(); // the screener lives on this thread too: reading a cached day takes a few ms
     const cached = this.readCache(series, day);
-    if (cached) return cached.length > 0 ? { rows: cached } : this.absent(day);
+    if (cached) return { day, rows: cached };
+    const gap: HistoryGap = { date: dayName(day), reason: "absent" };
+    if (day >= dayStart(this.now())) return { day, rows: [], gap }; // today's file cannot exist yet
+    const file = await this.fetch(series, dayName(day));
+    if (file.rejected !== undefined) return { day, rows: [], gap: { ...gap, reason: "rejected", detail: file.rejected } };
+    if (file.rows.length === 0) return { day, rows: [], gap };
+    this.writeCache(series, day, file.rows);
+    return { day, rows: file.rows.map((r) => r.row) };
+  }
 
-    const age = (dayStart(this.now()) - day) / DAY_MS; // 0 is today, whose file cannot exist yet
-    let gap = this.absent(day);
-    if (age > 0) {
-      const file = await this.fetch(series, dayName(day));
-      if (file.rows && file.rows.length > 0) {
-        this.writeCache(series, day, file.rows);
-        return { rows: file.rows.map((r) => r.row) };
+  /**
+   * Young days the archive could not give, newest first. A day without candles before a day with some is before the
+   * coin's listing, and so are all the days before it: they are not asked for.
+   */
+  private async fillOverRest<T extends { t: number }>(series: Series<T>, loaded: Day<T>[]): Promise<void> {
+    if (!series.rest) return;
+    const oldest = dayStart(this.now()) - CFG.restDays * DAY_MS;
+    let traded = false;
+    for (const entry of loaded.toReversed()) {
+      if (entry.day < oldest) return;
+      if (entry.gap) {
+        const rows = await series.rest(entry.day);
+        if (rows.length === 0 && traded) return;
+        if (rows.length > 0) {
+          entry.rows = rows;
+          entry.gap = undefined;
+        }
       }
-      if (file.rejected) gap = { gap: { date: dayName(day), reason: "rejected", detail: file.rejected } };
-      else if (age > CFG.settledDays) this.writeCache(series, day, []);
+      traded ||= entry.rows.length > 0;
     }
-    if (series.rest && age <= CFG.restDays) {
-      const rows = await series.rest(day);
-      if (rows.length > 0) return { rows };
-    }
-    return gap;
   }
 
   /** Fills the cache from monthly files where they save requests: two instead of up to 62. */
@@ -129,6 +158,7 @@ export class ArchiveLoader {
     for (const day of days) {
       if (monthEnd(monthName(day)) > this.now() || existsSync(this.path(series, day))) continue;
       const month = monthName(day);
+      if (existsSync(monthMarkPath(this.root, series.symbol, series.name, month))) continue; // what it had is cached
       missing.set(month, [...(missing.get(month) ?? []), day]);
     }
     const months = [...missing].filter(([, absent]) => absent.length >= CFG.monthlyMinDays);
@@ -143,24 +173,18 @@ export class ArchiveLoader {
         else byDay.set(day, [row]);
       }
       for (const [day, rows] of byDay) if (!existsSync(this.path(series, day))) this.writeCache(series, day, rows);
-      // a day before the listing has no candles in the month and no file of its own: without a mark for it the next
-      // load would find the same days missing and take the whole month again
-      for (const day of daysOf(Date.parse(`${month}-01`), monthEnd(month))) {
-        if (byDay.has(day) || existsSync(this.path(series, day))) continue;
-        const daily = await this.fetch(series, dayName(day));
-        if (daily.rows) this.writeCache(series, day, daily.rows);
-      }
+      writeFileSync(monthMarkPath(this.root, series.symbol, series.name, month), `${file.sha256}\n`);
     });
   }
 
   /** The verified rows of one file; no rows when there is no such file, `rejected` when it must not be used. */
   private async fetch<T extends { t: number }>(
     series: Series<T>, period: string,
-  ): Promise<{ rows: ArchiveRow<T>[]; rejected?: undefined } | { rows?: undefined; rejected: string }> {
+  ): Promise<{ rows: ArchiveRow<T>[]; sha256?: string; rejected?: undefined } | { rows?: undefined; rejected: string }> {
     try {
       const file = await downloadArchive(series.symbol, series.name, period, this.opts);
       if (!file) return { rows: [] };
-      return { rows: readPeriod(file.csv.toString("utf8"), series.format, period) };
+      return { rows: readPeriod(file.csv.toString("utf8"), series.format, period), sha256: file.sha256 };
     } catch (error) {
       if (!(error instanceof ArchiveRejectedError)) throw error;
       this.log.warn("archive: file rejected", { symbol: series.symbol, series: series.name, period, error: error.message });
@@ -168,20 +192,18 @@ export class ArchiveLoader {
     }
   }
 
-  private absent(day: number): { gap: HistoryGap } {
-    return { gap: { date: dayName(day), reason: "absent" } };
-  }
-
   private path(series: { symbol: string; name: ArchiveSeries }, day: number): string {
     return cachePath(this.root, series.symbol, series.name, dayName(day));
   }
 
-  /** Rows of a cached day; empty for a day known to have none, null when it is not cached or no longer reads. */
+  /** Rows of a cached day; null when it is not cached or no longer reads. */
   private readCache<T extends { t: number }>(series: Series<T>, day: number): T[] | null {
     const path = this.path(series, day);
     if (!existsSync(path)) return null;
     try {
-      return readPeriod(readFileSync(path, "utf8"), series.format, dayName(day)).map((r) => r.row);
+      const rows = readPeriod(readFileSync(path, "utf8"), series.format, dayName(day)).map((r) => r.row);
+      if (rows.length === 0) throw new Error("the file is empty");
+      return rows;
     } catch (error) {
       this.log.warn("archive: cached file is damaged, downloading it again", { path, error: String(error) });
       rmSync(path);

@@ -711,10 +711,9 @@ export const DEFAULTS = {
       checksumAttempts: 2,
       // This many days of one finished month missing from the cache are taken from the monthly file instead
       monthlyMinDays: 15,
-      // A day's file appears 6–11 hours after its end. Days this young that are not there yet come over REST, today included
-      restDays: 3,
-      // A day this old without a file will not get one: the coin was not listed then
-      settledDays: 45,
+      // A day's file appears 6–11 hours after its end, sometimes two weeks later (2026-10-28). Days this young that are
+      // not there yet come over REST, today included
+      restDays: 30,
       // Share of Binance's weight limit the REST days may spend per minute: the screener runs next to a backtest
       restPaceFrac: 0.2,
       // The forming candle is told from a closed one by our clock, which may be off by this much
