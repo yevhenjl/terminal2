@@ -88,7 +88,7 @@ export const HINT_CATALOG = {
   H23: { severity: "warning", scope: "server", title: "Истощение движения", sound: true },
   // raised as info until the backtest has shown an expectation above 0 (PRD §11.3); it sounds all the same, H23 told to wait for it
   H24: { severity: "critical", scope: "server", title: "Триггер разворота (звук у окупаемых планов)", sound: true },
-  H25: { severity: "warning", scope: "server", title: "План разворота отменён", sound: true },
+  H25: { severity: "warning", scope: "server", title: "План разворота отменён (звук у окупаемых планов)", sound: true },
   H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
   // the alert itself has a sound
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },

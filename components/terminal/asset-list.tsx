@@ -14,6 +14,8 @@ const ROW_HEIGHT = DEFAULTS.assets.rowHeightPx;
 const USDT_PER_MILLION = 1e6;
 // The ticker column also holds the ★ (PRD §9 row: ★ · ticker · price · 5m % · 24h % · turnover)
 const COLUMNS = "grid grid-cols-[76px_minmax(0,1fr)_52px_54px_40px] items-center gap-1 px-3";
+/** The right column without its border: a scrollbar that takes room lies over the right padding of the rows, not on the prices. */
+const LIST_WIDTH = "w-[calc(20rem-1px)]";
 /** A price with more characters (1000PEPE: 0.0123456) gets a smaller font, or it would run into the 5m column. */
 const PRICE_CHARS = 7;
 const DRAG_TYPE = "application/x-scalp-symbol";
@@ -375,8 +377,8 @@ export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange
         )}
       </div>
 
-      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto" data-testid="asset-scroll">
-        <div style={{ height: virtualizer.getTotalSize() }} className="relative w-full">
+      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]" data-testid="asset-scroll">
+        <div style={{ height: virtualizer.getTotalSize() }} className={`relative ${LIST_WIDTH}`}>
           {virtualizer.getVirtualItems().map((item) => {
             const row = bySymbol.get(symbols[item.index]);
             return row ? (

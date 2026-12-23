@@ -125,6 +125,21 @@ test("OI that grows with the price and the CVD keeps the trend alive whatever E 
   expect(starved.row()!.state).toBe("exhaustion");
 });
 
+test("a top in the first seconds of a 5m candle, before its minute is in, does not turn «Истощение» back for those seconds", () => {
+  type Minute = [number, number, number, number, number, number];
+  const still = Object.fromEntries([20, 21, 22, 23, 24].map((i) => [i, [105.5, 105.55, 105.45, 105.5, 40, 0.4] as Minute]));
+  // at 25:00 the price is above 106 at once; the 1m candle of that minute comes 4 seconds later, as on Binance
+  const shape: Shape = { replace: { ...still, 25: [106.1, 106.2, 106, 106.1, 40, 0.4] } };
+  const run = new Run(shape, (now) => (now >= 25 && now < 25 + 4 / 60 ? { candles1m: candlesAt(PUMP_AT + 25 * MIN, 1, 650, shape) } : {})).to(25);
+  const before = run.row()!;
+  expect(before.state).toBe("exhaustion");
+  run.to(25.05);
+  expect(run.row()).toMatchObject({ state: "exhaustion", b: { t: PUMP_AT + 25 * MIN } });
+  expect(Object.keys(run.row()!.components)).toEqual(Object.keys(before.components));
+  expect(run.row()!.components.flow).toBe(before.components.flow);
+  expect(run.to(25.2).story()).toEqual(["5.02 trendAlive", "20.00 exhaustion"]);
+});
+
 test("a new high after the Trigger by more than 0.2·ATR₅ cancels the plan at the very trade; less does not", () => {
   const run = new Run().to(24.5);
   expect(run.row()!.state).toBe("trigger");

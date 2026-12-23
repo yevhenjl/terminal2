@@ -215,11 +215,12 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     const left = Math.max(0, candle);
     const labelRight = Math.min(left - GAP_PX, right - this.labelInset);
     // the plan's card stands over the left of the chart: a label there could not be read
-    const covered = this.frame?.manual || this.frame?.entry ? Math.max(0, Math.min(STYLE.cardPx, right - this.labelInset - LABEL_ROOM_PX)) : 0;
+    const lastLeft = Math.max(0, right - this.labelInset - LABEL_ROOM_PX);
+    const covered = this.frame?.cancelled ? 0 : Math.min(STYLE.cardPx, lastLeft);
     // the lines reach their labels
     return labelRight >= covered + LABEL_ROOM_PX
       ? { left, right, lineLeft: labelRight, labelLeft: null }
-      : { left, right, lineLeft: left, labelLeft: Math.max(left, covered) + GAP_PX };
+      : { left, right, lineLeft: left, labelLeft: Math.min(Math.max(left, covered) + GAP_PX, lastLeft) };
   }
 
   /** `fromT` is the open time of a candle, which `candleOf` takes for the end of the one before. */

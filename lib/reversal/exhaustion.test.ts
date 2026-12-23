@@ -116,7 +116,13 @@ describe("flow", () => {
     expect(value("flow", { ...over, candles1m: minutes(0.9) })).toBe(1); // −300, then +80
     expect(value("flow", { ...over, candles1m: minutes(0.9).map((c) => ({ ...c, takerBuyQv: 0.7 * c.qv })) })).toBe(0);
     // a higher top in a 5m candle that has no minute yet: what the minutes said a second ago still holds
-    expect(value("flow", { ...over, b: { t: T0 + 15 * MIN, price: 112 }, candles1m: minutes(0.9) })).toBe(1);
+    const higher = { ...over, b: { t: T0 + 15 * MIN, price: 112 } };
+    expect(value("flow", { ...higher, candles1m: minutes(0.9) })).toBe(1);
+    // also when the last top was some minutes ago
+    const faded = [12, 13, 14].map((i) => k(T0 + i * MIN, 109, 109.5, 108, 109, 100, 0.5));
+    expect(value("flow", { ...higher, candles1m: [...minutes(0.9), ...faded] })).toBe(1);
+    // the CVD at its own high goes with the price
+    expect(value("flow", { ...higher, candles1m: minutes(0.9).map((c) => ({ ...c, takerBuyQv: 0.7 * c.qv })) })).toBe(0);
   });
 });
 

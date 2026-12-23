@@ -110,7 +110,7 @@ test("the manual calculator: the entry alone until the stop is there; a plan of 
   expect(primitive.autoscaleInfo(5, 100)).not.toBeNull();
 });
 
-test("the labels of a manual plan on an old candle begin right of its card, those of a Setup stay at their rectangle", () => {
+test("the labels of a plan on an old candle begin right of its card, and end clear of the other labels", () => {
   const primitive = attached();
   const context = {
     save: () => {}, restore: () => {}, setLineDash: () => {}, beginPath: () => {}, moveTo: () => {}, lineTo: () => {}, stroke: () => {},
@@ -129,9 +129,13 @@ test("the labels of a manual plan on an old candle begin right of its card, thos
   primitive.setFrame({ ...frame, plan: { ...plan, entryT: 46 * M5 }, manual: true });
   expect(labelLeft()).toBe(456);
   primitive.setFrame(frame);
-  expect(labelLeft()).toBe(46);
+  expect(labelLeft()).toBe(366);
+  // clear of the column of other labels on the right: they end 300 px before the edge
+  primitive.setLabelInset(300);
+  primitive.setFrame({ ...frame, plan: { ...plan, entryT: 55 * M5 } });
+  expect(labelLeft()).toBe(500);
   // a narrow chart: the labels keep their room before the right edge
   primitive.setLabelInset(600);
   primitive.setFrame({ ...frame, manual: true });
-  expect(labelLeft()).toBe(206);
+  expect(labelLeft()).toBe(200);
 });
