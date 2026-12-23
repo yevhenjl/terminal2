@@ -42,7 +42,7 @@ function setup(over: Partial<ReversalEngineOptions> = {}) {
   });
   // the server has run for a while: right after a start the state waits for the late components
   const at = Date.now();
-  vi.setSystemTime(at - DEFAULTS.reversal.settleMin * MIN);
+  vi.setSystemTime(at - 60 * MIN);
   engine.start();
   vi.setSystemTime(at);
   const steps: ReversalStep[] = [];

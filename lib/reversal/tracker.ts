@@ -6,7 +6,7 @@ import type { Candle, ReversalComponents, ReversalPlan, Side } from "@/lib/types
 import { PLAN_OUTCOMES, reversalRow, type EndedPlan, type OneMinuteState, type ReversalRow } from "./events";
 import {
   exhaustionBounds, exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type LiquidationPeak,
-  type ReversalWeights,
+  type ReversalComponentKey, type ReversalWeights,
 } from "./exhaustion";
 import { atr5, beyond, findMove, M5_MS, type ImpulseAt, type Move, type Point } from "./leg";
 import { breakEven, minuteLevels, paysOff, tradePlan } from "./plan";
@@ -87,6 +87,8 @@ interface Setup extends ReversalMemo {
   judged5m: number;
   /** When it was last evaluated. */
   seenAt: number;
+  /** The structure broke while E was not sure to be 60: a later close is not that break any more. */
+  missed: boolean;
 }
 
 /** A leg that had its Setup: another one may start only from a new extreme or a new leg. */
@@ -142,7 +144,7 @@ export class ReversalTracker {
         continue;
       }
       this.done.delete(row.symbol);
-      this.setups.set(row.symbol, { ...memo, row, up, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs });
+      this.setups.set(row.symbol, { ...memo, row, up, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs, missed: false });
     }
   }
 
@@ -198,7 +200,7 @@ export class ReversalTracker {
     };
     const setup: Setup = {
       row, up: move.up, bAt: Math.min(nowMs, move.b.t + M5_MS), prev: move.prev, exhaustedSince: null, oiLegPct: null, atr: null,
-      announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs,
+      announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs, missed: false,
     };
     this.setups.set(symbol, setup);
     this.score(setup, input, atr, nowMs);
@@ -212,6 +214,7 @@ export class ReversalTracker {
       s.row = { ...s.row, b: { t, price: extreme } };
       s.bAt = Math.min(nowMs, t + M5_MS);
       s.oiLegPct = null; // the OI of the longer leg
+      s.missed = false;
     };
     // after a restart B can be many candles old
     const from = s.row.b.t;
@@ -263,8 +266,10 @@ export class ReversalTracker {
     }
     const x = this.score(s, input, atr, nowMs);
     const fed = isTrendFed(x);
-    const e = this.sureE(s, input, nowMs);
-    if (s.row.state === "trendAlive" && e.min >= CFG.exhaustionMin && !fed) {
+    const e = this.sureE(s, x, input, nowMs);
+    // an OI that is late may have grown: then the trend is alive as long as its CVD is at its high
+    const mayBeFed = fed || (e.late.includes("oiFunding") && isTrendFed({ ...x, oiLegPct: Infinity }));
+    if (s.row.state === "trendAlive" && e.min >= CFG.exhaustionMin && !mayBeFed) {
       s.exhaustedSince = nowMs;
       this.change(s, "exhaustion", nowMs, out);
     } else if (s.row.state === "exhaustion" && (e.max < CFG.trendAliveBelow || fed)) {
@@ -276,7 +281,13 @@ export class ReversalTracker {
         s.announced = true;
         out.push({ type: "announce", row: s.row, memo: memoOf(s) });
       }
-      const entry = e.min >= CFG.exhaustionMin ? this.triggerClose(s, input, atr, nowMs) : null;
+      const { level } = s.row;
+      if (s.missed && level !== null && beyond(s.up, input.price, level)) s.missed = false; // back above it: it can break anew
+      let entry = this.triggerClose(s, input, atr, nowMs);
+      if (entry && (s.missed || e.min < CFG.exhaustionMin)) {
+        s.missed = true;
+        entry = null;
+      }
       const plan = entry === null ? null : planOf(s, input, entry, atr, nowMs);
       if (plan) {
         s.atr = atr;
@@ -289,15 +300,19 @@ export class ReversalTracker {
   }
 
   /**
-   * E as far as it is sure. Right after a start the levels, the OI and BTC's 15 minutes are not in yet, and the liquidations
-   * at an older B were not watched. E without them is not the E of before the start (47 became 67), so they decide nothing:
-   * a state changes only when it would with any value of theirs. Later a component without data has none, and leaves E.
+   * Between what E lies while components are late: right after a start the levels and BTC's 15 minutes are not in yet, the
+   * liquidations at a B from before it were not watched, and the OI of a leg that began before it is not known. E without
+   * them is not the E of before the start (47 became 67), so a state changes only when it would with any value of theirs.
    */
-  private sureE({ row, liqFrom }: Setup, input: ReversalInput, nowMs: number): { min: number; max: number } {
-    const settled = nowMs - this.startedAt >= CFG.settleMin * MIN_MS;
-    // what is known only while B is made stays unknown for a Setup taken back, however long ago the start was
-    const pending = row.noData.filter((key) => !settled || ((key === "liq" || key === "oiFunding") && liqFrom === this.startedAt));
-    return pending.length === 0 ? { min: row.e, max: row.e } : exhaustionBounds(row.components, input.weights ?? CFG.weights, pending);
+  private sureE({ row, bAt }: Setup, { oiLegPct }: ExhaustionInput, input: ReversalInput, nowMs: number): { min: number; max: number; late: ReversalComponentKey[] } {
+    const settling = nowMs - this.startedAt < CFG.settleMin * MIN_MS;
+    const late = row.noData.filter((key) => {
+      if (key === "liq") return input.liquidations !== null && bAt < this.startedAt;
+      if (key === "oiFunding") return oiLegPct === null && row.a.t < this.startedAt;
+      return settling && (key === "level" || (key === "btc" && row.symbol !== DEFAULTS.rating.benchmark));
+    });
+    if (late.length === 0) return { min: row.e, max: row.e, late };
+    return { ...exhaustionBounds(row.components, input.weights ?? CFG.weights, late), late };
   }
 
   /** The state machine without its states: a break is told whatever E is; E is worked out only for those. */

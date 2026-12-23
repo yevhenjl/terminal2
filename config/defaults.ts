@@ -514,7 +514,7 @@ export const DEFAULTS = {
     // one. The row stays showMin, and so does a plan that ended in another way; the same leg may start a new Setup
     // reraiseSec after it, once it has gone past B again
     cancel: { newExtremeAtr: 0.2, noTriggerMin: 30, showMin: 5, reraiseSec: 60 },
-    // So long after a start of the server a component of E without data is only late (levels, OI, BTC's 15 minutes)
+    // So long after a start of the server the levels and BTC's 15 minutes are only late, not without data
     settleMin: 15,
     // A symbol that is no longer in Focus or a Candidate, or has no candles, keeps its Setup this long
     keepMin: 5,

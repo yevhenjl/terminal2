@@ -391,3 +391,58 @@ test("components that are late after a restart do not make an «Истощени
   expect(weak.row()!.e).toBeLessThan(40);
   expect(weak.row()!.state).toBe("exhaustion");
 });
+
+test("a trend that the late OI may feed is not exhausted after a restart either", () => {
+  const { closed } = candlesAt(PUMP_AT + 15 * MIN, 1, 650);
+  const sold = closed.map((k) => (k.t === PUMP_AT + 13 * MIN ? { ...k, qv: 1_000_000, takerBuyQv: 0 } : k));
+  // as in the test of the fed trend above: E is over 60, the 5m CVD at its high
+  const over = (oi: number | null) => (now: number): Partial<ReversalInput> => ({
+    oiChangeSince: () => oi, levels: { zones: [], ph: 106.1, pl: null }, liquidations: { long: 0, short: now >= 14.5 && now < 15.5 ? 300_000 : 10_000 },
+    ...(now >= 15 && { candles1m: { closed: sold, forming: null } }),
+  });
+  const last = new Run({}, over(2)).to(14).lines.findLast((l) => l.type === "state")!;
+  const after = new Run({}, over(null));
+  after.now = 14;
+  after.tracker.restore([{ row: last.row, memo: { ...last.memo, oiLegPct: null } }], PUMP_AT + 14 * MIN);
+  after.to(19.9);
+  expect(after.row()!.e).toBeGreaterThanOrEqual(DEFAULTS.reversal.exhaustionMin);
+  expect(after.story()).toEqual([]);
+});
+
+test("what is unknown of a top from before the start stays late after the 15 minutes, for a Setup that was not taken back too", () => {
+  // the price stands still under the top
+  const still = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [i + 11, [105.5, 105.55, 105.45, 105.5, 40, 0.6] as [number, number, number, number, number, number]]));
+  const at = (oi: number | null) => (): Partial<ReversalInput> => ({ levels: { zones: [], ph: 200, pl: null }, btcChg15mPct: 3, oiChangeSince: () => oi });
+  const steady = new Run({ replace: still }, at(0)).to(40);
+  expect(steady.story()).not.toContain("exhaustion");
+  // the journal could not be read
+  const lost = new Run({ replace: still }, at(null));
+  lost.now = 17;
+  lost.tracker.restore([], PUMP_AT + 17 * MIN);
+  lost.to(36);
+  expect(lost.row()).toMatchObject({ state: "trendAlive", noData: expect.arrayContaining(["oiFunding", "liq"]) });
+  expect(lost.story()).toEqual(["17.00 trendAlive"]);
+  // the OI alone: B comes after the start, and nobody knows what the OI did since A
+  const later = new Run({ replace: { ...still, 18: [105.5, 106.2, 105.5, 106.1, 40, 0.6] } }, () => ({ ...at(null)(), weights: { ...DEFAULTS.reversal.weights, oiFunding: 60, level: 0, btc: 0 } }));
+  later.now = 17;
+  later.tracker.restore([], PUMP_AT + 17 * MIN);
+  later.to(36);
+  expect(later.row()).toMatchObject({ state: "trendAlive", noData: ["oiFunding"] });
+  expect(later.row()!.e).toBeGreaterThanOrEqual(60);
+});
+
+test("a break while E is not sure is no Trigger, and neither is a later close below the level; a new break is", () => {
+  const line = new Run().to(21).lines.findLast((l) => l.type === "state")!;
+  const restarted = (shape: Shape) => {
+    // BTC's change comes three and a half minutes after the start
+    const run = new Run(shape, (now) => ({ btcChg15mPct: now < 24.5 ? null : 0, weights: { ...DEFAULTS.reversal.weights, btc: 45 } }));
+    run.now = 21;
+    run.tracker.restore([{ row: line.row, memo: line.memo }], PUMP_AT + 21 * MIN);
+    return run;
+  };
+  const late = restarted({}).to(26.9);
+  expect(late.row()).toMatchObject({ state: "exhaustion", level: 105.05 });
+  // back above the level in minute 25, below it at the close of minute 26
+  const back = restarted({ replace: { 25: [104.8, 105.3, 104.8, 105.2, 40, 0.4], 26: [105.2, 105.2, 104.5, 104.6, 40, 0.4] } }).to(27.1);
+  expect(back.story()).toEqual(["27.00 trigger"]);
+});
