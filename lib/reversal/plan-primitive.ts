@@ -25,6 +25,10 @@ export interface PlanFrame {
   cancelled: boolean;
   /** «Истощение»: what a 1m close has to break, drawn from the candle of B on. */
   trigger: { price: number; fromT: number } | null;
+  /** The manual calculator waits for the stop: only the entry is known. */
+  entry?: { price: number; t: number } | null;
+  /** A plan of the manual calculator, which may stand on an old candle. */
+  manual?: boolean;
   /** Length of the chart's candles, ms. */
   candleMs: number;
 }
@@ -151,11 +155,15 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     return PLAN_LINES.map((line) => ({ key: `plan|${line}`, label: `${NAME[line]} плана`, price: linePrice(plan, line), fromX, textBox: this.boxes.get(line) }));
   }
 
-  /** The whole plan fits on the screen, but not when the trader looks at older candles. */
-  autoscaleInfo(_from: number, to: number): AutoscaleInfo | null {
+  /**
+   * The whole plan fits on the screen, but not when the trader looks at older candles; a manual plan of long ago does not
+   * squeeze the newest ones either.
+   */
+  autoscaleInfo(from: number, to: number): AutoscaleInfo | null {
     const plan = this.live();
     const priceRange = this.heldRange ?? this.range();
-    if (!plan || !priceRange || (this.indexOf(plan.entryT) ?? Infinity) > to) return null;
+    const index = plan && this.indexOf(plan.entryT);
+    if (!priceRange || index === null || index > to || (this.frame?.manual && index < from)) return null;
     return { priceRange };
   }
 
@@ -216,13 +224,14 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
 
   private update(): void {
     // a new array tells lightweight-charts that the axis labels changed
-    const { trigger } = this.frame ?? {};
+    const { trigger, entry } = this.frame ?? {};
     const plan = this.live();
     const label = (price: number, color: string, textColor = "#ffffff"): ISeriesPrimitiveAxisView => ({
       coordinate: () => this.y(price) ?? -100, text: () => this.format(price), textColor: () => textColor, backColor: () => color,
       visible: () => this.y(price) !== null,
     });
     this.axisViews = trigger ? [label(trigger.price, STYLE.trigger, "#1b1b1f")]
+      : entry ? [label(entry.price, STYLE.entry, "#1b1b1f")]
       : plan ? PLAN_LINES.map((line) => label(linePrice(plan, line), lineColor(plan, line, false))) : [];
     this.params?.requestUpdate();
   }
@@ -248,14 +257,15 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private drawLines(target: Target): void {
-    const { plan, trigger, cancelled = false } = this.frame ?? {};
+    const { plan, trigger, entry, cancelled = false } = this.frame ?? {};
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
       ctx.font = FONT;
       ctx.textBaseline = "middle";
       ctx.lineWidth = 1;
       this.boxes.clear();
-      if (trigger) this.drawTrigger(ctx, trigger);
+      if (trigger) this.drawDashed(ctx, "trigger", `Слом структуры ${this.format(trigger.price)}`, STYLE.trigger, trigger.price, this.triggerSpan(trigger));
+      if (entry) this.drawDashed(ctx, "entry", `${NAME.entry} ${this.format(entry.price)}`, STYLE.entry, entry.price, this.span(entry.t));
       const span = plan && this.span(plan.entryT);
       if (plan && span) {
         ctx.globalAlpha = cancelled ? STYLE.cancelledAlpha : 1;
@@ -281,14 +291,13 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     return [line("entry", plan.entry, entryY, entryY - LABEL_PX / 2), ...PLAN_LINES.map((key, i) => line(key, linePrice(plan, key), ys[i], tops[i]))];
   }
 
-  private drawTrigger(ctx: CanvasRenderingContext2D, { price, fromT }: { price: number; fromT: number }): void {
-    const span = this.triggerSpan({ fromT });
+  private drawDashed(ctx: CanvasRenderingContext2D, key: string, text: string, color: string, price: number, span: Span | null): void {
     const y = this.y(price);
     if (!span || y === null) return;
-    ctx.strokeStyle = STYLE.trigger;
+    ctx.strokeStyle = color;
     ctx.setLineDash([6, 4]);
     stroke(ctx, y, span);
-    this.drawLabel(ctx, "trigger", `Слом структуры ${this.format(price)}`, STYLE.trigger, span, y - LABEL_PX / 2);
+    this.drawLabel(ctx, key, text, color, span, y - LABEL_PX / 2);
   }
 
   /** Left of the rectangle, over the candles before it; inside when there is no room. */

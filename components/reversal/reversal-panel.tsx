@@ -31,6 +31,8 @@ export interface ReversalPanelProps {
   row: ReversalRow | null;
   /** The plan and its card are shown (key `X`). */
   show: boolean;
+  /** The manual calculator's plan stands on the chart in place of this one: no card, the verdict stays. */
+  replaced?: boolean;
   onToggle: () => void;
   edits: PlanEdits;
   /** Setting `depositUsdt`; 0 = not set. */
@@ -43,7 +45,7 @@ export interface ReversalPanelProps {
  * The verdict on a strong move (PRD §4 «Плашка разворота», §10.7), above the hint cards: the state and E as the server sent
  * them (ADR-0002), and under it the card of the plan. Only the badge and the buttons take the pointer.
  */
-export function ReversalPanel({ row, show, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
+export function ReversalPanel({ row, show, replaced = false, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
   const offline = useOffline();
   if (!row) return null;
   const { title, what } = verdict(row, plainPrice);
@@ -64,7 +66,7 @@ export function ReversalPanel({ row, show, onToggle, edits, depositUsdt, clockOf
           Нет связи с сервером: состояние могло измениться
         </p>
       )}
-      {show && (row.state === "exhaustion" || row.state === "trigger") && (
+      {show && !replaced && (row.state === "exhaustion" || row.state === "trigger") && (
         <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs} />
       )}
     </>
@@ -93,7 +95,8 @@ function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanel
   );
 }
 
-function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset }: {
+/** The numbers of a plan as it is drawn: of a Trigger, or of the manual calculator. */
+export function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset }: {
   plan: ReversalPlan; symbol: string; level: number | null; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
 }) {
   const now = useNow() + clockOffsetMs;

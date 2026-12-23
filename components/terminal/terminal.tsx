@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CandleChart } from "@/components/chart/candle-chart";
+import type { ChartCalculator } from "@/components/chart/use-calculator-clicks";
 import { StaleFrame } from "@/components/chart/stale-frame";
 import { HintHistory } from "@/components/hints/hint-history";
 import { HintToasts } from "@/components/hints/hint-toasts";
 import { RecommendedButton } from "@/components/recommended/recommended-button";
 import { RecommendedPanel } from "@/components/recommended/recommended-panel";
+import { CalculatorCard } from "@/components/reversal/calculator-card";
 import { ReversalPanel } from "@/components/reversal/reversal-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
@@ -26,6 +28,7 @@ import { useLiveTicker } from "@/lib/chart/use-live-ticker";
 import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { setBookWalls } from "@/lib/reversal/book-walls";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
+import { useCalculator } from "@/lib/reversal/use-calculator";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
 import type { SoundKind } from "@/lib/notify/filter";
 import type { BookFrame } from "@/lib/book/order-book";
@@ -248,7 +251,12 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   };
   const reversalRow = reversals.find((r) => r.symbol === symbol) ?? null;
   const [planEdits] = useState(() => new PlanEdits());
-  const reversal = useMemo(() => ({ row: reversalRow, show: settings.reversalPlan, edits: planEdits }), [reversalRow, settings.reversalPlan, planEdits]);
+  // The manual position calculator (PRD §10.7, `Shift+click`): its plan stands in the place of the Setup's until Esc
+  const { calculator, view: manual } = useCalculator({ symbol, edits: planEdits, riskUsdt: settings.riskUsdt, takerFeeBps: settings.takerFeeBps });
+  const reversal = useMemo(() => {
+    if (!manual) return { row: reversalRow, show: settings.reversalPlan, edits: planEdits };
+    return { row: manual.row, entry: manual.row ? null : manual.state.entry, show: true, edits: planEdits };
+  }, [manual, reversalRow, settings.reversalPlan, planEdits]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -301,6 +309,16 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     filledBetween: (side, from, to, sinceMs, untilMs) => tape.tape.filledBetween(side, from, to, sinceMs, untilMs),
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
   });
+  const { spreadBps } = hints;
+  const manualArmed = manual?.state.sl === null;
+  // the spread of the server's own plans while the rating has the symbol, else the page's
+  const chartCalculator = useMemo((): ChartCalculator => ({
+    armed: manualArmed,
+    onEntry: (entry) => calculator.start({
+      ...entry, spreadBps: rating?.rows.find((r) => r.symbol === entry.symbol)?.features.spreadBps ?? spreadBps(entry.symbol),
+    }),
+    onStop: (price) => calculator.setStop(price),
+  }), [manualArmed, calculator, rating, spreadBps]);
   const { candleClosed, toggleHidden: toggleHintsHidden, bookFrame: hintsBookFrame } = hints;
   const onBookFrame = useCallback((frame: BookFrame | null) => { hintsBookFrame(frame); setBookWalls(frame?.status === "live" ? frame : null); }, [hintsBookFrame]);
   // Price Alerts (PRD §13.4): drawn and edited on the chart; one that fires is told whatever its symbol
@@ -376,14 +394,20 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels} tape={tape} alerts={alerts} reversal={reversal}
+            htfLevels={settings.htfLevels} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
             hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={hints.tickSize}
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel
-              row={reversalRow} show={settings.reversalPlan} onToggle={togglePlan} edits={planEdits}
+              row={reversalRow} show={settings.reversalPlan} replaced={manual !== null} onToggle={togglePlan} edits={planEdits}
               depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
             />
+            {manual && (
+              <CalculatorCard
+                view={manual} edits={planEdits} depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
+                onRetry={() => calculator.retry()} onClose={() => calculator.cancel()}
+              />
+            )}
             <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />
           </div>
           <StaleFrame stale={stale} />

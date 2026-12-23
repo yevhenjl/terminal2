@@ -4,7 +4,7 @@ import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-s
 import { klinesWeight } from "@/lib/exchange/binance/klines";
 import { consoleLogger, type Logger } from "@/lib/log";
 import { periodLevels, periodStart } from "@/lib/levels/period";
-import { buildZones, countConfluences, zoneStrength, type ScoredZone } from "@/lib/levels/zones";
+import { scoredZones } from "@/lib/levels/zones";
 import type { HtfLevels } from "@/lib/reversal/exhaustion";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
@@ -392,16 +392,4 @@ export class BreakoutScreener {
 function htfLevels(candles: readonly Candle[], htf: HtfTF, nowMs: number): HtfLevels {
   const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
   return { zones: scoredZones(candles, htf, nowMs), ph: p?.ph ?? null, pl: p?.pl ?? null };
-}
-
-/**
- * Every live HTF Zone with its Zone Strength (PRD §5 Layer 2) as the screener knows it: the confluences are the
- * period levels of the same candles and round numbers (the naked POC and the Fib zone belong to a chart).
- */
-export function scoredZones(candles: readonly Candle[], htf: HtfTF, nowMs: number): ScoredZone[] {
-  const model = buildZones(candles.filter((k) => k.closed), htf, DEFAULTS.levels.atrPeriod);
-  if (!model) return [];
-  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
-  const prices = p ? [p.ph, p.pl, p.o, p.pm] : [];
-  return model.zones.map((z) => ({ lo: z.lo, hi: z.hi, role: z.role, strength: zoneStrength(z, countConfluences(z, { periodLevels: prices })) }));
 }

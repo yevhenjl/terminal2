@@ -513,6 +513,9 @@ export const DEFAULTS = {
       stop: "#ef5350", take: "#26a69a", entry: "#d1d4dc", grey: "#8b9098", trigger: "#ffb300",
       band: { stop: 0.16, take: [0.2, 0.13, 0.07] as readonly [number, number, number], grey: 0.07 }, cancelledAlpha: 0.45, grabPx: 5,
     },
+    // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
+    // after costs when there is no leg to take them from
+    manual: { bars: { m5: 300, m1: 1500 }, takesR: [1, 2, 3] as readonly [number, number, number] },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],
     timeStopBars: 6,

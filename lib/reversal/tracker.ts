@@ -1,14 +1,12 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
-import { utcDayStart, vwapFrom } from "@/lib/indicators/vwap";
-import { approximatePoc } from "@/lib/levels/period";
 import type { Candle, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
 import { reversalRow, type OneMinuteState, type ReversalRow } from "./events";
 import {
   exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type HtfLevels, type LiquidationPeak,
 } from "./exhaustion";
 import { atr5, beyond, findMove, M5_MS, type ImpulseAt, type Move, type Point } from "./leg";
-import { breakEven, paysOff, tradePlan } from "./plan";
+import { breakEven, minuteLevels, paysOff, tradePlan } from "./plan";
 import { breaksStructure, structureLevel, sweepsAtTop } from "./trigger";
 
 const CFG = DEFAULTS.reversal;
@@ -381,11 +379,10 @@ function mayFollow(move: Move, done: Done, nowMs: number): boolean {
 function planOf(s: Setup, input: ReversalInput, entry: { price: number; t: number }, atr: number, nowMs: number): ReversalPlan | null {
   const { closed, forming } = input.candles1m!;
   const minutes = forming ? [...closed, forming] : closed;
-  const vwap = (from: number) => (minutes.length > 0 && minutes[0].t <= from ? (vwapFrom(minutes, from, DEFAULTS.vwap.bands).at(-1)?.vwap ?? null) : null);
   const { a, b, side } = s.row;
   return tradePlan({
     side, entry: entry.price, entryT: entry.t, a, b, atr, tickSize: input.tickSize, spreadBps: input.spreadBps, takerFeeBps: input.takerFeeBps, riskUsdt: input.riskUsdt, zones: input.levels?.zones ?? [],
-    anchoredVwap: vwap(a.t), sessionVwap: vwap(utcDayStart(nowMs)), poc: approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr),
+    ...minuteLevels(minutes, { a, b, atr, entryT: nowMs }),
   });
 }
 

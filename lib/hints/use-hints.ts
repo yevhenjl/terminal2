@@ -50,6 +50,8 @@ export interface UseHints extends HintView {
   chartReader: (read: ChartReader | null) => void;
   /** The tickSize of the chart's symbol is known. */
   tickSize: (symbol: string, tickSize: string) => void;
+  /** Median spread of the chart's symbol, bps; null while unknown, or with H19 off. */
+  spreadBps: (symbol: string) => number | null;
 }
 
 /**
@@ -166,5 +168,6 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
   const bookFrame = useCallback((frame: BookFrame | null) => feed.update(frame, Date.now()), [feed]);
   const chartReader = useCallback((read: ChartReader | null) => { readChart.current = read; }, []);
   const tickSize = useCallback((of: string, size: string) => { tickSizes.current.set(of, Number(size)); }, []);
-  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader, tickSize };
+  const spreadBps = useCallback((of: string) => spread.typical(of, Date.now()), [spread]);
+  return { ...view, dismiss, toggleHidden, candleClosed, bookStatus, bookFrame, chartReader, tickSize, spreadBps };
 }

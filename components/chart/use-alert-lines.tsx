@@ -20,7 +20,7 @@ export interface AlertLinesOptions {
   alerts: UseAlerts | undefined;
   /** Rounds a price to the symbol's tick. */
   round: (price: number) => number;
-  /** Something that is dragged itself lies over the alerts here: a line of the Trade Plan. */
+  /** A press here is not for the alerts: it drags a line of the Trade Plan, or sets the stop of the manual calculator. */
   covered: (x: number, y: number) => boolean;
 }
 
@@ -93,17 +93,21 @@ export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, sym
         if (price === null) setOverlay({ kind: "edit", symbol, id: alert.id, y: from.y });
         else if (price !== alert.price) latest.current.alerts?.change(alert.id, { price });
       };
-      const onEscape = (key: KeyboardEvent) => { if (key.key === "Escape") endDrag?.(); };
+      const onEscape = (key: KeyboardEvent) => {
+        if (key.key !== "Escape") return;
+        key.stopPropagation();
+        endDrag?.();
+      };
       endDrag = () => {
         endDrag = null;
         window.removeEventListener("mousemove", onDrag);
         window.removeEventListener("mouseup", onUp);
-        window.removeEventListener("keydown", onEscape);
+        window.removeEventListener("keydown", onEscape, true);
         linesRef.current?.setDragged(null);
       };
       window.addEventListener("mousemove", onDrag);
       window.addEventListener("mouseup", onUp);
-      window.addEventListener("keydown", onEscape);
+      window.addEventListener("keydown", onEscape, true);
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -142,12 +146,17 @@ export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, sym
   // Esc or a press anywhere else closes what is open
   useEffect(() => {
     if (!overlay) return;
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setOverlay(null); };
+    // first, and alone: the calculator and an open panel stay
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOverlay(null);
+    };
     const onDown = (e: MouseEvent) => { if (!overlayRef.current?.contains(e.target as Node)) setOverlay(null); };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("mousedown", onDown, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mousedown", onDown, true);
     };
   }, [overlay]);

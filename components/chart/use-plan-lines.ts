@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { tfMs } from "@/lib/chart/countdown";
-import type { ReversalRow } from "@/lib/reversal/events";
-import { dragLine, linePrice, sameLevels, takeToDrag, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
+import { dragLine, linePrice, sameLevels, takeToDrag, type ChartPlan, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
 import { isGrey, type PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import type { TF } from "@/lib/types";
 
 /** The pointer has to move this far before a press on a line is a drag. */
 const DRAG_PX = 3;
 
-/** The Reversal Setup of the chart's symbol, as the server sent it. */
+/** The Reversal Setup of the chart's symbol, as the server sent it, or what stands in its place while the manual calculator is on. */
 export interface ChartReversal {
-  row: ReversalRow | null;
+  row: ChartPlan | null;
+  /** The entry of the manual calculator while it waits for the stop. */
+  entry?: { symbol: string; price: number; t: number } | null;
   /** The plan is drawn (key `X`). */
   show: boolean;
   edits: PlanEdits;
@@ -35,22 +36,24 @@ export interface PlanLinesOptions {
 export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbol, tf, reversal, tickSizeOf }: PlanLinesOptions): (x: number, y: number) => boolean {
   const row = reversal?.show && reversal.row?.symbol === symbol ? reversal.row : null;
   const edits = reversal?.edits;
+  const entry = reversal?.entry?.symbol === symbol ? reversal.entry : null;
 
   useEffect(() => {
     const draw = () => {
       const plan = row && edits && (row.state === "trigger" || row.state === "cancelled") ? edits.apply(row) : null;
       const trigger = row?.state === "exhaustion" && row.level !== null ? { price: row.level, fromT: row.b.t } : null;
       const cancelled = row?.state === "cancelled";
-      planRef.current?.setFrame(plan || trigger ? { plan, cancelled, trigger, candleMs: tfMs(tf) } : null);
+      planRef.current?.setFrame(plan || trigger || entry ? { plan, cancelled, trigger, entry, manual: row?.manual, candleMs: tfMs(tf) } : null);
       // Read by the e2e tests: the plan itself is drawn on the canvas
       if (!containerRef.current) return;
       containerRef.current.dataset.plan = plan
         ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
       containerRef.current.dataset.planTrigger = trigger ? String(trigger.price) : "";
+      containerRef.current.dataset.planEntry = entry ? String(entry.price) : "";
     };
     draw();
     return edits?.subscribe(draw);
-  }, [row, edits, tf, planRef, containerRef]);
+  }, [row, edits, entry, tf, planRef, containerRef]);
 
   const latest = useRef({ row, edits, tickSizeOf });
   useEffect(() => { latest.current = { row, edits, tickSizeOf }; });
@@ -98,6 +101,8 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
       };
       const onEscape = (key: KeyboardEvent) => {
         if (key.key !== "Escape") return;
+        // only the drag ends: not the calculator, nor an open panel
+        key.stopPropagation();
         endDrag?.();
         store.set(id, before);
       };
@@ -106,12 +111,12 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
         endDrag = null;
         window.removeEventListener("mousemove", onDrag);
         window.removeEventListener("mouseup", onUp);
-        window.removeEventListener("keydown", onEscape);
+        window.removeEventListener("keydown", onEscape, true);
         planRef.current?.holdScale(false);
       };
       window.addEventListener("mousemove", onDrag);
       window.addEventListener("mouseup", onUp);
-      window.addEventListener("keydown", onEscape);
+      window.addEventListener("keydown", onEscape, true);
     };
     el.addEventListener("mousedown", onDown, true);
     return () => {

@@ -6,11 +6,15 @@ import { DEFAULTS } from "@/config/defaults";
 import type { Wall } from "@/lib/book/walls";
 import { roundToTick } from "@/lib/fib/levels";
 import type { ReversalPlan, Side } from "@/lib/types";
+import type { ReversalRow } from "./events";
 import type { Point } from "./leg";
 import { replan } from "./plan";
 
 const CFG = DEFAULTS.reversal;
 const MIN_MS = 60_000;
+
+/** What the chart needs of a plan: a Reversal Setup of the server, or a plan of the manual calculator. */
+export type ChartPlan = Pick<ReversalRow, "id" | "symbol" | "state" | "plan" | "level" | "b"> & { manual?: boolean };
 
 /** A line of the plan that can be dragged. */
 export const PLAN_LINES = ["sl", "tp1", "tp2", "tp3"] as const;

@@ -108,6 +108,17 @@ describe("SpreadWatch", () => {
     expect(read(watch, "X", 302_000 + 3_600_000)).toBeNull();
   });
 
+  test("the typical spread for the calculator: the median of the hour, else the quote of now", () => {
+    const watch = new SpreadWatch();
+    expect(watch.typical("X", 0)).toBeNull();
+    quote(watch, "X", 4);
+    expect(watch.typical("X", 0)).toBeCloseTo(4, 9);
+    expect(watch.typical("Y", 0)).toBeNull();
+    warm(watch);
+    quote(watch, "X", 9);
+    expect(watch.typical("X", 300_000)).toBe(1);
+  });
+
   describe("wideSec", () => {
     /** Five minutes at 1 bp, then a wide quote; `second` closes the next second, with a new quote or without. */
     const widened = () => {

@@ -91,6 +91,11 @@ export class SpreadWatch {
     return { ...reading, wideSec: this.wideSec };
   }
 
+  /** The median of the last hour, or the spread of this moment while there is no history; null when neither is known. */
+  typical(symbol: string, now: number): number | null {
+    return this.history.median(symbol, now) ?? (symbol === this.symbol ? (this.last?.bps ?? null) : null);
+  }
+
   /** Forgets what has left the hour, of every symbol. */
   prune(now: number): void {
     this.history.pruneAll(now);

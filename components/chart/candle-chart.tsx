@@ -59,6 +59,7 @@ import { HintHoverStore } from "@/lib/hints/marker-hover";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
 import { usePlanLines, type ChartReversal } from "@/components/chart/use-plan-lines";
+import { useCalculatorClicks, type ChartCalculator } from "@/components/chart/use-calculator-clicks";
 import { PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import { useLevelAlert } from "@/components/chart/use-level-alert";
 import { AlertButton } from "@/components/alerts/alert-button";
@@ -115,6 +116,8 @@ export interface CandleChartProps {
   alerts?: UseAlerts;
   /** The Reversal Setup of the symbol and its Trade Plan (PRD §10.7, key `X`); nothing is drawn when absent. */
   reversal?: ChartReversal;
+  /** The manual position calculator (PRD §10.7, `Shift+click`); the clicks do nothing when absent. */
+  calculator?: ChartCalculator;
   /** Scroll the chart to the candle of this moment (ms) of this symbol; a new object scrolls again. */
   scrollTo?: { symbol: string; t: number } | null;
   /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
@@ -172,7 +175,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts, reversal,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts, reversal, calculator,
   hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1279,9 +1282,13 @@ export function CandleChart({
   }, [symbol, tf, cache]);
 
   const onPlanLine = usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbol, tf, reversal, tickSizeOf });
+  const calculatorArmed = useCalculatorClicks({
+    containerRef, chartRef, seriesRef, symbol, tf, calculator, tickSizeOf, now: () => Date.now() + clockOffsetRef.current,
+    candles: () => (containerRef.current?.dataset.key === `${symbol}|${tf}` ? shownRef.current : []),
+  });
   const alertOverlay = useAlertLines({
     containerRef, chartRef, seriesRef, linesRef: alertLinesRef, symbol, tf, alerts,
-    round: (price) => roundToTick(price, tickSizeOf(symbol)), covered: onPlanLine,
+    round: (price) => roundToTick(price, tickSizeOf(symbol)), covered: (x, y) => calculatorArmed() || onPlanLine(x, y),
   });
   const levelButton = useLevelAlert({
     containerRef, chartRef, seriesRef, symbol, tf, alerts, reservedPx: bookShow ? DEFAULTS.book.strip.widthPx : 0,
