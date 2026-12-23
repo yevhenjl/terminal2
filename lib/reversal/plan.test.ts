@@ -84,6 +84,14 @@ test("a session VWAP past the start of the leg is no TP2: there would be nothing
   expect(prices({ side: "long", entry: 97.1, a: { t: 0, price: 100.1 }, b: { t: 1, price: 94 }, sessionVwap: 100.5 })).toEqual([97.77, 98.79, 100.1]);
 });
 
+test("a VWAP that leaves no room for the takes after it is passed over", () => {
+  const prices = (over: Partial<PlanInput>) => tradePlan(input(over))?.tp.map((p) => Number(p.toFixed(6)));
+  // Fib 0.382 is passed; after the VWAP from A at 101 no retracement is left before A
+  expect(prices({ entry: 103.5, anchoredVwap: 101 })).toEqual([102.95, 102.23, 99.9]);
+  expect(prices({ entry: 103.5, anchoredVwap: 101, sessionVwap: 99.5 })).toEqual([102.95, 102.23, 99.9]);
+  expect(prices({ entry: 103.5, anchoredVwap: 102.5 })).toEqual([102.5, 102.23, 99.9]);
+});
+
 test("a take behind a strong HTF Zone goes 2 ticks before it; a weak zone and one behind the takes change nothing", () => {
   const zone = { lo: 102.5, hi: 103, role: "S" as const, strength: 6 };
   expect(tradePlan(input({ zones: [zone] }))!.tp).toEqual([103.67, 103.02, 103.02]);

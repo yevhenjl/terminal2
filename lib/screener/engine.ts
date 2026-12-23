@@ -396,7 +396,7 @@ export class ScreenerEngine {
     // a price that stopped coming is no longer the price
     if (!state || state.last === null || !candles || tickSize === undefined || ts - this.frameAt > PRICE_GAP_MS) return null;
     return {
-      closed5m: candles.closed, forming5m: candles.forming, price: state.last, tickSize, btcChg15mPct,
+      closed5m: candles.closed, forming5m: candles.forming, price: state.last, tickAt: state.tickAt, tickSize, btcChg15mPct,
       impulse: impulse && { side: impulse.side, since: impulse.since },
       levels: this.opts.breakout!.htfLevels(symbol),
       liquidations: this.lastMinute(symbol), cascadeUsdt: this.cascadeUsdt(symbol, state),

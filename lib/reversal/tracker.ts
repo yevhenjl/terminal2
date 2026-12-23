@@ -22,6 +22,8 @@ export interface ReversalInput {
   known?: { atr: number | null; zigzag: ZigZag };
   forming5m: Candle | null;
   price: number;
+  /** When `price` was surely the market's; without it, now. */
+  priceAt?: number;
   impulse: ImpulseAt | null;
   oneMinute: OneMinuteState;
   /** Closed 1m candles and the forming one; null unless `oneMinute` is «ok». */
@@ -175,10 +177,10 @@ export class ReversalTracker {
   }
 
   /** A trade: the plan of a Trigger is judged at once, a new extreme cancels it without waiting for the next second. */
-  onPrice(symbol: string, price: number, nowMs: number): ReversalChange[] {
+  onPrice(symbol: string, price: number, nowMs: number, priceAt = nowMs): ReversalChange[] {
     const setup = this.setups.get(symbol);
     const out: ReversalChange[] = [];
-    if (setup?.row.state === "trigger") this.judgePlan(setup, price, { lo: price, hi: price }, nowMs, out);
+    if (setup?.row.state === "trigger") this.judgePlan(setup, { price, at: priceAt }, { lo: price, hi: price }, nowMs, out);
     return out;
   }
 
@@ -361,7 +363,7 @@ export class ReversalTracker {
     return null;
   }
 
-  private followPlan(s: Setup, { closed5m, forming5m, candles1m, price }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
+  private followPlan(s: Setup, { closed5m, forming5m, candles1m, price, priceAt }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
     // candles that opened after the Trigger: what the trades' stream missed (a lost connection, a restart). The minute after
     // the trigger candle opened a few seconds before it
     const minutes = candles1m ? [...candles1m.closed.slice(-CFG.maxPlanBars * 5), ...(candles1m.forming ? [candles1m.forming] : [])] : [];
@@ -374,11 +376,11 @@ export class ReversalTracker {
       lo = Math.min(lo, k.l);
       hi = Math.max(hi, k.h);
     }
-    this.judgePlan(s, price, { lo, hi }, nowMs, out);
+    this.judgePlan(s, { price, at: priceAt ?? nowMs }, { lo, hi }, nowMs, out);
   }
 
-  /** `seen`: the range the price has gone through, `price`: where it is now. */
-  private judgePlan(s: Setup, price: number, { lo, hi }: { lo: number; hi: number }, nowMs: number, out: ReversalChange[]): void {
+  /** `seen`: the range the price has gone through, `now`: where it is, and since when that is known. */
+  private judgePlan(s: Setup, now: { price: number; at: number }, { lo, hi }: { lo: number; hi: number }, nowMs: number, out: ReversalChange[]): void {
     const plan = s.row.plan!;
     const [worst, best] = s.up ? [hi, lo] : [lo, hi];
     // «цена обновила вершину B + 0,2·ATR₅»
@@ -397,8 +399,8 @@ export class ReversalTracker {
       s.row = { ...s.row, tp1At: nowMs };
       out.push({ type: "tp1", row: s.row, memo: memoOf(s) });
     }
-    // after TP1 the stop stands at break-even; a range may be from before TP1, the price now is not
-    else if (tp1At !== null && !beyond(!s.up, price, even)) return this.end(s, "breakEven", nowMs, out);
+    // after TP1 the stop stands at break-even; a range, or a price that came late, may be from before TP1
+    else if (tp1At !== null && now.at >= tp1At && !beyond(!s.up, now.price, even)) return this.end(s, "breakEven", nowMs, out);
     const bars = (nowMs - s.row.ts) / M5_MS;
     if (s.row.tp1At === null && bars >= CFG.timeStopBars) this.end(s, "timeStop", nowMs, out);
     else if (bars >= CFG.maxPlanBars) this.end(s, "expired", nowMs, out);
