@@ -146,6 +146,14 @@ test("a pump at a 4h level (H28) shows on any symbol's chart; with «тольк�
   expect(toasts()).toEqual([other, starred]);
 });
 
+test("pumps of other coins leave a critical card of the chart where it is", () => {
+  const { center, toasts } = setup();
+  const pump = () => hint({ ruleId: "H28", symbol: "ETHUSDT", tf: "5m", payload: { symbol: "ETHUSDT", level: "PH", tf: "4h", from: 1, to: 1, beyond: 0 } });
+  const [critical, first, second, third] = [hint({ ruleId: "H05" }), pump(), pump(), pump()];
+  for (const h of [critical, first, second, third]) center.add(h);
+  expect(toasts()).toEqual([third, second, critical]);
+});
+
 test("a repeating Price Alert has one card, its last firing; other alerts keep theirs", () => {
   const { center, toasts } = setup();
   const fired = (eventId: string) => hint({ ruleId: "H27", tf: undefined, eventId, payload: { symbol: "BTCUSDT", side: "long", price: 1, last: 1 } });

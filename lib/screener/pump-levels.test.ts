@@ -90,6 +90,20 @@ test("the same level is quiet for an hour, also in a new pump and after a restar
   expect((await at([45_300, 45_400])).map((h) => h.payload.level)).toEqual(["PH"]);
 });
 
+test("the hour runs from the Hint, not from the silent touches after it", async () => {
+  const { at, skip } = setup();
+  expect(await at([45_300, 45_300, 45_400])).toHaveLength(1);
+  skip(50 * 60_000);
+  expect(await at([45_300, 45_400])).toEqual([]);
+  skip(10 * 60_000);
+  expect(await at([45_300, 45_400])).toHaveLength(1);
+});
+
+test("a pump taken back after a restart: its own move tells where it began, the price window does not reach back yet", async () => {
+  const { at } = setup();
+  expect((await at([45_420, 45_420], [row({ since: START - 120_000 })], 45_420)).map((h) => h.payload.level)).toEqual(["PH"]);
+});
+
 test("a new 4h period: no level until its closing candle is final, then the new High", async () => {
   let load = candles(T0);
   const { at, skip, loadKlines } = setup(async () => load);

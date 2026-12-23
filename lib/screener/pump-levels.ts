@@ -90,7 +90,7 @@ export class PumpLevelWatch {
       const now = market(symbol);
       if (!now) continue;
       let pump = this.pumps.get(symbol);
-      if (!pump) this.pumps.set(symbol, (pump = { price: now.low, levels: null, loading: false, retryAt: 0 }));
+      if (!pump) this.pumps.set(symbol, (pump = { price: startOf(row, now, ts), levels: null, loading: false, retryAt: 0 }));
       // the closing kline of the last period is final a little after the new one opens; until then no level is certain
       const periodT = periodStart(HTF, ts);
       if (pump.levels?.periodT !== periodT) {
@@ -99,8 +99,10 @@ export class PumpLevelWatch {
       }
       const level = reached(pump, now.price);
       pump.price = now.price;
-      if (level && !this.isQuiet(symbol, level)) hints.push(hintOf(symbol, level, now.price, row.m5Pct, ts));
-      if (level) this.remember(symbol, level, ts);
+      // counted from the Hint, not from a silent touch: a level the price keeps coming back to is told once an hour
+      if (!level || this.isQuiet(symbol, level)) continue;
+      hints.push(hintOf(symbol, level, now.price, row.m5Pct, ts));
+      this.remember(symbol, level, ts);
     }
     return hints;
   }
@@ -111,8 +113,9 @@ export class PumpLevelWatch {
     void this.opts.loadKlines(symbol, HTF, CFG.historyBars)
       .then((candles) => { pump.levels = { periodT, list: levelsOf(htfLevels(candles, HTF, periodT), tickSize) }; })
       .catch((error: unknown) => {
+        const again = pump.retryAt > 0;
         pump.retryAt = this.opts.now() + CFG.retrySec * 1000;
-        this.log.warn("pump levels: 4h candles not loaded, trying again", { symbol, error: String(error) });
+        this.log[again ? "info" : "warn"]("pump levels: 4h candles not loaded, trying again", { symbol, error: String(error) });
       })
       .finally(() => { pump.loading = false; });
   }
@@ -135,9 +138,21 @@ export class PumpLevelWatch {
   }
 }
 
+/**
+ * Where the pump began: the low of its window. A row taken back from the journal after a restart meets a window that begins with
+ * the restart, so its own move says how far below the price that was.
+ */
+function startOf({ state, since, m5Pct }: ImpulseRow, { price, low }: PumpMarket, ts: number): number {
+  const restored = state === "active" && ts - since > CFG.restoredSec * 1000;
+  return restored ? Math.min(low, price / (1 + m5Pct / 100)) : low;
+}
+
 const beyond = ({ to }: PumpLevel, price: number) => Math.max(0, price - to);
 
-/** The level the price has come to since the last look; of several, the one nearest to the price, a zone before a line in it. */
+/**
+ * The level the price has come to since the last look; of several, the one nearest to the price, a zone before a line in it. If that
+ * one is quiet, the farther ones are not told in its place: they are older news than what was already said.
+ */
 function reached({ price: before, levels }: Pump, price: number): PumpLevel | null {
   const passed = levels!.list.filter((l) => before < l.from && price >= l.from);
   return passed.sort((a, b) => beyond(a, price) - beyond(b, price) || (b.strength ?? 0) - (a.strength ?? 0))[0] ?? null;

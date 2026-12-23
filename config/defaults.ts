@@ -314,6 +314,8 @@ export const DEFAULTS = {
       // the 4h candles are asked for this long after the period opens (its closing kline is final by then), again after a failure
       reloadDelaySec: 5,
       retrySec: 15,
+      // an Impulse first seen this long after it was raised was taken back from the journal
+      restoredSec: 5,
       // the price this far above a level, %, has «gone past» it rather than «come to» it (words only)
       pastPct: 1,
       // the same level (or one that overlaps it) is not told again for so long

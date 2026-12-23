@@ -140,6 +140,14 @@ export class HintCenter {
     return symbol === this.symbol || ruleId === "H27" || (ruleId === "H28" && this.watches(symbol));
   }
 
+  /** The newest Hints; pumps of other coins do not push out a critical card that would be there without them. */
+  private cards(open: readonly Hint[]): Hint[] {
+    const own = open.filter((h) => h.ruleId !== "H28" || h.symbol === this.symbol);
+    const kept = own.slice(0, CFG.maxVisible).filter((h) => h.severity === "critical");
+    const rest = open.filter((h) => !kept.includes(h)).slice(0, CFG.maxVisible - kept.length);
+    return open.filter((h) => kept.includes(h) || rest.includes(h));
+  }
+
   private loudEnough(hint: Hint): boolean {
     return severityRank(hint.severity) >= severityRank(hintRuleSettings(this.settings, hint.ruleId).minSeverity);
   }
@@ -149,7 +157,7 @@ export class HintCenter {
     const known = this.history.filter((e) => hintRuleSettings(this.settings, e.hint.ruleId).enabled).reverse();
     const open = known.filter((e) => !e.closed && this.isHere(e.hint) && expiresAt(e) > now && this.loudEnough(e.hint));
     this.view = {
-      toasts: this.hidden ? [] : open.slice(0, CFG.maxVisible).map((e) => e.hint),
+      toasts: this.hidden ? [] : this.cards(open.map((e) => e.hint)),
       history: known.map((e) => e.hint),
       hidden: this.hidden,
     };
