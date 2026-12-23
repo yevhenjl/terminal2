@@ -71,12 +71,12 @@ test("the header shows funding normalised to 8 h with a timer to the next charge
   await expect.poll(() => backend.messages.some((m) => m.params.includes("btcusdt@markPrice@1s"))).toBe(true);
 
   backend.push({
-    e: "markPriceUpdate", E: Date.now(), s: "BTCUSDT", p: "45008.00000000", i: "45019.10", P: "45232.40",
+    e: "markPriceUpdate", E: Date.now(), s: "BTCUSDT", p: "45008.09402174", i: "45019.10", P: "45232.40",
     r: "0.00010000", T: Date.now() + 2 * 3_600_000,
   });
   backend.push({ e: "24hrTicker", E: Date.now(), s: "BTCUSDT", p: "-120.5", P: "-1.234", c: "45010.20" });
 
-  await expect(page.getByTestId("mark-price")).toHaveText("45008");
+  await expect(page.getByTestId("mark-price")).toHaveText("45008.1"); // rounded to the tick, 0.10
   // 0.01% per 4 h is 0.02% per 8 h
   await expect(page.getByTestId("funding")).toHaveText("+0.0200%");
   await expect(page.getByTestId("funding-timer")).toHaveText(/^0(1:5\d|2:00):\d\d$/);

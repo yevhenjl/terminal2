@@ -514,6 +514,8 @@ export const DEFAULTS = {
     // one. The row stays showMin, and so does a plan that ended in another way; the same leg may start a new Setup
     // reraiseSec after it, once it has gone past B again
     cancel: { newExtremeAtr: 0.2, noTriggerMin: 30, showMin: 5, reraiseSec: 60 },
+    // So long after a start of the server the levels and BTC's 15 minutes are only late, not without data
+    settleMin: 15,
     // A symbol that is no longer in Focus or a Candidate, or has no candles, keeps its Setup this long
     keepMin: 5,
     // SL buffer = max(atr × ATR5, ticks × tickSize, spread)
@@ -534,6 +536,8 @@ export const DEFAULTS = {
     style: {
       stop: "#ef5350", take: "#26a69a", entry: "#d1d4dc", grey: "#8b9098", trigger: "#ffb300",
       band: { stop: 0.16, take: [0.2, 0.13, 0.07] as readonly [number, number, number], grey: 0.07 }, cancelledAlpha: 0.45, grabPx: 5,
+      // the card of a plan or of the manual calculator covers so many px at the left of the chart (`left-2 w-88` in terminal.tsx)
+      cardPx: 360,
     },
     // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
     // after costs when there is no leg to take them from
@@ -545,8 +549,9 @@ export const DEFAULTS = {
     maxPlanBars: 24,
     // On-demand 1m and aggTrade streams: Focus first, then by E; a symbol that has them keeps them until another one's E is
     // keepSlotE points higher, and for keepSec after it left «Истощение» while there is room. Candles that stopped coming
-    // for staleSec after the last one's end are loaded over REST. The 1m history is asked for again after retrySec, then twice as long each time
-    onDemand: { keepSlotE: 5, keepSec: 60, staleSec: 60, retrySec: 10, retryMaxSec: 300 },
+    // for staleSec after the last one's end are loaded over REST. The 1m history is asked for again after retrySec, then twice as long each time.
+    // A price of the all-market ticker may be this much older than its arrival (tickerLagSec): a trade from after that is newer
+    onDemand: { keepSlotE: 5, keepSec: 60, staleSec: 60, retrySec: 10, retryMaxSec: 300, tickerLagSec: 2 },
     // H23 waits this long for the level of the Trigger (the 1m candles are only just being loaded)
     hintLevelWaitSec: 10,
     // After a restart the Setups of the last hours are taken back from the journal
@@ -645,6 +650,8 @@ export const DEFAULTS = {
     autoHideSec: { info: 15, warning: 30 } satisfies Partial<Record<Severity, number>>,
     // Hysteresis (§11.2, 10–20%): a condition that holds is let go only this far below its threshold
     hysteresisFrac: 0.15,
+    // H24 and H25 of a plan marked «не окупает издержки» are shown without a sound; true: they sound like the others
+    soundUnpaidPlans: false,
     // H16: a book that lost its sync gets this long to come back (a normal resync takes well under a second)
     bookDesyncSec: 2,
     // Server rules (§11.3). H09 / H10: price and OI over the same `bybit.oiChangeMin` minutes, both magnitudes in %

@@ -78,6 +78,14 @@ export function exhaustionScore(components: Partial<ReversalComponents>, weights
   return total > 0 ? (sum / total) * 100 : 0;
 }
 
+/** Between what E may lie when some components are not in yet: with them at nothing and at their full weight. */
+export function exhaustionBounds(
+  components: Partial<ReversalComponents>, weights: ReversalWeights, pending: readonly ReversalComponentKey[],
+): { min: number; max: number } {
+  const all = (value: number) => exhaustionScore({ ...components, ...Object.fromEntries(pending.map((key) => [key, value])) }, weights);
+  return { min: all(0), max: all(1) };
+}
+
 /**
  * «Тренд жив» whatever E says (PRD §10.7, the table of states): the price is still making its extreme, the OI has grown
  * since A, and the CVD of the leg is at its own extreme. Closed candles only: the delta of a forming one changes its sign
@@ -94,7 +102,11 @@ export function isTrendFed({ up, a, b, closed5m, oiLegPct }: ExhaustionInput): b
 
 const withForming = (closed: readonly Candle[], forming: Candle | null): readonly Candle[] => (forming ? [...closed, forming] : closed);
 
-/** The candles up to the one of B; on 1m, up to the minute of B's 5m candle that made the extreme. */
+/**
+ * The candles up to the one of B; on 1m, up to the minute of B's 5m candle that made the extreme. A top made in the first
+ * seconds of a 5m candle comes before its minute does: then every candle before it, or the components that stand on the 1m
+ * candles would fall out for those seconds and «Истощение» with them.
+ */
 export function upToTop(candles: readonly Candle[], { up, b }: Pick<Move, "up" | "b">): Candle[] {
   let top = -1;
   for (let i = 0; i < candles.length; i++) {
@@ -102,7 +114,7 @@ export function upToTop(candles: readonly Candle[], { up, b }: Pick<Move, "up" |
     if (k.t < b.t || k.t >= b.t + M5_MS) continue;
     if (top < 0 || (up ? k.h > candles[top].h : k.l < candles[top].l)) top = i;
   }
-  return candles.slice(0, top + 1);
+  return top < 0 ? candles.filter((k) => k.t < b.t) : candles.slice(0, top + 1);
 }
 
 /** (B − session VWAP) / σ as the line stood at B: from 1m candles like the chart's, from 5m ones until those are loaded. */
@@ -149,8 +161,17 @@ function volumeClimax({ a, b, closed5m }: ExhaustionInput): ComponentValue | nul
  * The price made its extreme without the CVD of the leg (1m), or the last 5m candle, at the top or after it, closed with
  * the takers on the other side. A candle from before the top says nothing about the aggression at the top.
  */
+/** The CVD of the leg did not go to a new extreme with the price at B. While the minute of B is not in, the CVD so far is asked. */
+function cvdBehind(minutes: readonly Candle[], { up, b }: Pick<Move, "up" | "b">): boolean {
+  const last = minutes.at(-1);
+  if (!last || last.t >= b.t) return cvdDivergence(minutes) === (up ? "high" : "low");
+  const flow = cvd(minutes, { from: 0 }) as number[];
+  const now = flow.pop()!;
+  return !flow.every((v) => beyond(up, now, v));
+}
+
 function aggressionSpent({ up, a, b, candles1m, closed5m }: ExhaustionInput): ComponentValue | null {
-  if (candles1m && cvdDivergence(upToTop(candles1m, { up, b }).filter((k) => k.t >= a.t)) === (up ? "high" : "low")) {
+  if (candles1m && cvdBehind(upToTop(candles1m, { up, b }).filter((k) => k.t >= a.t), { up, b })) {
     return { value: 1, reason: `CVD не подтвердил ${up ? "вершину" : "дно"}` };
   }
   const last = closed5m.at(-1);

@@ -39,8 +39,11 @@ function history(tf: TF | HtfTF, limit: number): Candle[] {
   return forming ? [...closed.slice(1), forming] : closed;
 }
 
-const kline = (tf: keyof typeof TF_MIN, k: Candle) => ({
-  e: "kline", E: Date.now(), s: SYMBOL,
+/** BTC stands still. */
+const still = (k: Candle): Candle => ({ ...k, o: 100_000, h: 100_050, l: 99_950, c: 100_000 });
+
+const kline = (tf: keyof typeof TF_MIN, k: Candle, symbol = SYMBOL) => ({
+  e: "kline", E: Date.now(), s: symbol,
   k: { t: k.t, i: tf, x: k.closed, n: k.trades, o: `${k.o}`, h: `${k.h}`, l: `${k.l}`, c: `${k.c}`, v: `${k.v}`, q: `${k.qv}`, Q: `${k.takerBuyQv}` },
 });
 
@@ -49,13 +52,13 @@ async function atTrigger() {
   vi.setSystemTime(PUMP_AT - 2 * MIN + 200);
   const [market, klines, onDemand] = [new FakeWsServer(), new FakeWsServer(), new FakeWsServer()];
   const baseUrl = "wss://fake.test";
-  const loadKlines = async (_: string, tf: TF | HtfTF, limit: number) => history(tf, limit);
+  const loadKlines = async (symbol: string, tf: TF | HtfTF, limit: number) => (symbol === "BTCUSDT" ? history(tf, limit).map(still) : history(tf, limit));
   const journal = new ReversalJournal(openDb(":memory:"));
   const stored: Hint[] = [];
   const engine = new ScreenerEngine({
     ws: new WsManager({ baseUrl, createSocket: market.createSocket, log }), now: () => Date.now(), log,
     loadListed: async () => [SYMBOL, "BTCUSDT"].map((symbol) => ({ symbol, baseAsset: symbol, tickSize: "0.01", pricePrecision: 2, onboardDate: 0 })),
-    loadTickers: async () => [{ symbol: SYMBOL, last: 100, change24hPct: 0, high24h: 100, low24h: 100, quoteVolume24h: 5e6 }],
+    loadTickers: async () => [{ symbol: SYMBOL, last: 100, change24hPct: 0, high24h: 100, low24h: 100, quoteVolume24h: 5e6 }, { symbol: "BTCUSDT", last: 100_000, change24hPct: 0, high24h: 100_000, low24h: 100_000, quoteVolume24h: 5e9 }],
     hintJournal: (hints) => stored.push(...hints),
     focus: () => [SYMBOL, "GONEUSDT"],
     breakout: new BreakoutScreener({
@@ -77,13 +80,16 @@ async function atTrigger() {
     const price = `${priceAt(now)}`;
     market.push("market", [
       { e: "24hrMiniTicker", E: now, s: SYMBOL, c: price, o: "100", h: "106", l: "99", v: "1", q: "5000000" },
-      { e: "24hrMiniTicker", E: now, s: "BTCUSDT", c: "100000", o: "100000", h: "100000", l: "100000", v: "1", q: "5000000" },
+      { e: "24hrMiniTicker", E: now, s: "BTCUSDT", c: "100000", o: "100000", h: "100000", l: "100000", v: "1", q: "5000000000" },
     ]);
     for (const [server, tfs] of [[klines, ["5m", "15m"]], [onDemand, ["1m"]]] as const) {
       for (const tf of tfs) {
         const { closed, forming } = candlesAt(now, TF_MIN[tf], 1);
-        if (now - closed[0].t - TF_MIN[tf] * MIN < 1000) server.push("market", kline(tf, closed[0]));
-        if (forming) server.push("market", kline(tf, forming));
+        const news = [...(now - closed[0].t - TF_MIN[tf] * MIN < 1000 ? closed : []), ...(forming ? [forming] : [])];
+        for (const k of news) {
+          server.push("market", kline(tf, k));
+          server.push("market", kline(tf, still(k), "BTCUSDT"));
+        }
       }
     }
     await vi.advanceTimersByTimeAsync(1000);
@@ -114,6 +120,8 @@ test("acceptance: the states come at the right minutes with the plan, and a new 
     expect(minuteOf(firstOf(state).at), state).toBeGreaterThanOrEqual(minute);
     expect(minuteOf(firstOf(state).at), state).toBeLessThan(minute + 0.1);
   }
+  // 7 minutes after the start BTC's change over 15 minutes comes from its candles
+  expect(firstOf("trendAlive").row.noData).not.toContain("btc");
   const { row } = firstOf("trigger");
   const atr = atr5(candlesAt(PUMP_AT + 24 * MIN, 5, 300).closed)!;
   expect(row).toMatchObject({ symbol: SYMBOL, side: "short", level: 105.05, noData: ["oiFunding"], plan: { entry: 104.8, riskUsdt: 10 } });

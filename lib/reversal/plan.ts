@@ -98,10 +98,16 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
 
 /**
  * TP1: the nearer of Fib 0.382 and the VWAP from A; TP2: of Fib 0.5 and the session VWAP; TP3: of Fib 0.618, the POC of the
- * leg and the price it started from (A). Each has to lie beyond the take before it. When the price is already past all
- * levels of a take, the next Fib retracement stands in.
+ * leg and the price it started from (A). Each has to lie beyond the take before it, and the first two before A, or nothing is
+ * left for the third (a session VWAP can lie past A). When the price is already past all
+ * levels of a take, the next Fib retracement stands in. A VWAP or a POC so near A that the takes after it have no room is
+ * passed over: then the retracements alone make the plan.
  */
 function takes(x: PlanInput, entry: number, at: (price: number) => number): [number, number, number] | null {
+  return takesFrom(x, entry, at) ?? takesFrom({ ...x, anchoredVwap: null, sessionVwap: null, poc: null }, entry, at);
+}
+
+function takesFrom(x: PlanInput, entry: number, at: (price: number) => number): [number, number, number] | null {
   const d = x.side === "long" ? 1 : -1;
   const tick = Number(x.tickSize);
   const fib = (k: number) => x.b.price - k * (x.b.price - x.a.price);
@@ -112,10 +118,11 @@ function takes(x: PlanInput, entry: number, at: (price: number) => number): [num
   ];
   const out: number[] = [];
   let last = entry;
-  for (const levels of own) {
+  for (const [i, levels] of own.entries()) {
+    const beforeA = (p: number) => i === own.length - 1 || d * (x.a.price - p) > tick / 2;
     // half a tick of slack: both prices are on the tick grid, but not exactly in floats
     const nearest = (prices: readonly (number | null)[]) => prices.filter((p) => p !== null).map(at)
-      .filter((p) => d * (p - last) > tick / 2).sort((p, q) => d * (p - q)).at(0);
+      .filter((p) => d * (p - last) > tick / 2 && beforeA(p)).sort((p, q) => d * (p - q)).at(0);
     const next = nearest(levels) ?? nearest(CFG.tpFallback.map(fib));
     if (next === undefined) return null;
     out.push(next);

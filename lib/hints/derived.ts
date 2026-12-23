@@ -3,6 +3,7 @@ import { tfMs } from "@/lib/chart/countdown";
 import type { BreakoutEvent } from "@/lib/screener/breakout";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { ImpulseEvent } from "@/lib/screener/impulse";
+import { paysOff } from "@/lib/reversal/plan";
 import type { ReversalRow } from "@/lib/reversal/events";
 import type { ReversalChange } from "@/lib/reversal/tracker";
 import type { Hint, TF } from "@/lib/types";
@@ -59,15 +60,16 @@ export function reversalHint(change: ReversalChange, ts: number): Hint | null {
     });
   }
   if (change.type !== "state" || !plan) return null;
+  const unpaid: Hint["payload"] = paysOff(plan) ? {} : { unpaid: 1 };
   if (row.state === "trigger") {
     return makeHint({
       // the candle that triggered is the one that just closed
       ...base, ruleId: "H24", tf: "1m", candleTime: candleOf(ts, "1m") - tfMs("1m"), severity: row.calibrated ? "critical" : "info",
-      payload: { side, entry: plan.entry, sl: plan.sl, tp1: plan.tp[0], rr: plan.rrNet[0], e: row.e },
+      payload: { side, entry: plan.entry, sl: plan.sl, tp1: plan.tp[0], rr: plan.rrNet[0], e: row.e, ...unpaid },
     });
   }
   if (row.state !== "cancelled") return null;
-  return makeHint({ ...base, ruleId: "H25", tf: "1m", candleTime: candleOf(ts, "1m"), payload: { side, price: row.b.price } });
+  return makeHint({ ...base, ruleId: "H25", tf: "1m", candleTime: candleOf(ts, "1m"), payload: { side, price: row.b.price, ...unpaid } });
 }
 
 /** Made by the server and, for a crossing the page saw first, by the page: the same Hint, by its id. */

@@ -54,6 +54,11 @@ describe("vwap", () => {
   ];
   const at = (top: number) => value("vwap", { candles1m: session(top), b: { t: T0 + 10 * MIN, price: top } });
 
+  test("the minute of the top is not in yet: the VWAP of the minutes before it, not «нет данных»", () => {
+    const before = session(102.5).slice(0, -1);
+    expect(value("vwap", { candles1m: before, b: { t: T0 + 10 * MIN, price: 102.5 } })).toBeCloseTo(1, 6);
+  });
+
   test("0 up to 1.5σ, full from 2.5σ, in between in proportion", () => {
     expect(at(101.4)).toBe(0);
     expect(at(102)).toBeCloseTo(0.5, 6);
@@ -110,6 +115,14 @@ describe("flow", () => {
     const over = { b: { t: T0 + 10 * MIN, price: 111 }, closed5m: leg() };
     expect(value("flow", { ...over, candles1m: minutes(0.9) })).toBe(1); // −300, then +80
     expect(value("flow", { ...over, candles1m: minutes(0.9).map((c) => ({ ...c, takerBuyQv: 0.7 * c.qv })) })).toBe(0);
+    // a higher top in a 5m candle that has no minute yet: what the minutes said a second ago still holds
+    const higher = { ...over, b: { t: T0 + 15 * MIN, price: 112 } };
+    expect(value("flow", { ...higher, candles1m: minutes(0.9) })).toBe(1);
+    // also when the last top was some minutes ago
+    const faded = [12, 13, 14].map((i) => k(T0 + i * MIN, 109, 109.5, 108, 109, 100, 0.5));
+    expect(value("flow", { ...higher, candles1m: [...minutes(0.9), ...faded] })).toBe(1);
+    // the CVD at its own high goes with the price
+    expect(value("flow", { ...higher, candles1m: minutes(0.9).map((c) => ({ ...c, takerBuyQv: 0.7 * c.qv })) })).toBe(0);
   });
 });
 

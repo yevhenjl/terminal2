@@ -5,8 +5,8 @@ import type { HtfLevels } from "@/lib/levels/zones";
 import type { Candle, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
 import { PLAN_OUTCOMES, reversalRow, type EndedPlan, type OneMinuteState, type ReversalRow } from "./events";
 import {
-  exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type LiquidationPeak,
-  type ReversalWeights,
+  exhaustionBounds, exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type LiquidationPeak,
+  type ReversalComponentKey, type ReversalWeights,
 } from "./exhaustion";
 import { atr5, beyond, findMove, M5_MS, type ImpulseAt, type Move, type Point } from "./leg";
 import { breakEven, minuteLevels, paysOff, tradePlan } from "./plan";
@@ -22,6 +22,8 @@ export interface ReversalInput {
   known?: { atr: number | null; zigzag: ZigZag };
   forming5m: Candle | null;
   price: number;
+  /** When `price` was surely the market's; without it, now. */
+  priceAt?: number;
   impulse: ImpulseAt | null;
   oneMinute: OneMinuteState;
   /** Closed 1m candles and the forming one; null unless `oneMinute` is «ok». */
@@ -87,6 +89,8 @@ interface Setup extends ReversalMemo {
   judged5m: number;
   /** When it was last evaluated. */
   seenAt: number;
+  /** The structure broke while E was not sure to be 60: a later close is not that break any more. */
+  missed: boolean;
 }
 
 /** A leg that had its Setup: another one may start only from a new extreme or a new leg. */
@@ -101,6 +105,8 @@ export class ReversalTracker {
   private readonly setups = new Map<string, Setup>();
   private readonly done = new Map<string, Done>();
   private readonly ended = new Map<string, EndedPlan>();
+  /** When the server started; the backtest never restores. */
+  private startedAt = -Infinity;
 
   /**
    * With `onBreak` it only looks: every break that would be a Trigger at some E is handed over, and the Setup goes on as if
@@ -127,6 +133,7 @@ export class ReversalTracker {
    * last journal line of each, oldest first; `outcome` set when it had ended.
    */
   restore(lines: readonly { row: ReversalRow; memo: ReversalMemo; outcome?: ReversalOutcome }[], nowMs: number): void {
+    this.startedAt = nowMs;
     for (const { row, memo, outcome } of lines) {
       const up = row.side === "short";
       if (outcome === "dropped") {
@@ -139,7 +146,7 @@ export class ReversalTracker {
         continue;
       }
       this.done.delete(row.symbol);
-      this.setups.set(row.symbol, { ...memo, row, up, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs });
+      this.setups.set(row.symbol, { ...memo, row, up, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs, missed: false });
     }
   }
 
@@ -170,10 +177,10 @@ export class ReversalTracker {
   }
 
   /** A trade: the plan of a Trigger is judged at once, a new extreme cancels it without waiting for the next second. */
-  onPrice(symbol: string, price: number, nowMs: number): ReversalChange[] {
+  onPrice(symbol: string, price: number, nowMs: number, priceAt = nowMs): ReversalChange[] {
     const setup = this.setups.get(symbol);
     const out: ReversalChange[] = [];
-    if (setup?.row.state === "trigger") this.judgePlan(setup, price, { lo: price, hi: price }, nowMs, out);
+    if (setup?.row.state === "trigger") this.judgePlan(setup, { price, at: priceAt }, { lo: price, hi: price }, nowMs, out);
     return out;
   }
 
@@ -195,7 +202,7 @@ export class ReversalTracker {
     };
     const setup: Setup = {
       row, up: move.up, bAt: Math.min(nowMs, move.b.t + M5_MS), prev: move.prev, exhaustedSince: null, oiLegPct: null, atr: null,
-      announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs,
+      announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs, missed: false,
     };
     this.setups.set(symbol, setup);
     this.score(setup, input, atr, nowMs);
@@ -209,6 +216,7 @@ export class ReversalTracker {
       s.row = { ...s.row, b: { t, price: extreme } };
       s.bAt = Math.min(nowMs, t + M5_MS);
       s.oiLegPct = null; // the OI of the longer leg
+      s.missed = false;
     };
     // after a restart B can be many candles old
     const from = s.row.b.t;
@@ -260,10 +268,13 @@ export class ReversalTracker {
     }
     const x = this.score(s, input, atr, nowMs);
     const fed = isTrendFed(x);
-    if (s.row.state === "trendAlive" && s.row.e >= CFG.exhaustionMin && !fed) {
+    const e = this.sureE(s, x, input, nowMs);
+    // an OI that is late may have grown: then the trend is alive as long as its CVD is at its high
+    const mayBeFed = fed || (e.late.includes("oiFunding") && isTrendFed({ ...x, oiLegPct: Infinity }));
+    if (s.row.state === "trendAlive" && e.min >= CFG.exhaustionMin && !mayBeFed) {
       s.exhaustedSince = nowMs;
       this.change(s, "exhaustion", nowMs, out);
-    } else if (s.row.state === "exhaustion" && (s.row.e < CFG.trendAliveBelow || fed)) {
+    } else if (s.row.state === "exhaustion" && (e.max < CFG.trendAliveBelow || fed)) {
       s.exhaustedSince = null;
       this.change(s, "trendAlive", nowMs, out);
     }
@@ -272,7 +283,13 @@ export class ReversalTracker {
         s.announced = true;
         out.push({ type: "announce", row: s.row, memo: memoOf(s) });
       }
-      const entry = this.triggerClose(s, input, atr, nowMs);
+      const { level } = s.row;
+      if (s.missed && level !== null && beyond(s.up, input.price, level)) s.missed = false; // back above it: it can break anew
+      let entry = this.triggerClose(s, input, atr, nowMs);
+      if (entry && (s.missed || e.min < CFG.exhaustionMin)) {
+        s.missed = true;
+        entry = null;
+      }
       const plan = entry === null ? null : planOf(s, input, entry, atr, nowMs);
       if (plan) {
         s.atr = atr;
@@ -282,6 +299,22 @@ export class ReversalTracker {
       }
     }
     if (nowMs - Math.max(s.bAt, s.exhaustedSince ?? -Infinity) >= CFG.cancel.noTriggerMin * MIN_MS) this.cancel(s, s.row.b, atr, nowMs, out);
+  }
+
+  /**
+   * Between what E lies while components are late: right after a start the levels and BTC's 15 minutes are not in yet, the
+   * liquidations at a B from before it were not watched, and the OI of a leg that began before it is not known. E without
+   * them is not the E of before the start (47 became 67), so a state changes only when it would with any value of theirs.
+   */
+  private sureE({ row, bAt }: Setup, { oiLegPct }: ExhaustionInput, input: ReversalInput, nowMs: number): { min: number; max: number; late: ReversalComponentKey[] } {
+    const settling = nowMs - this.startedAt < CFG.settleMin * MIN_MS;
+    const late = row.noData.filter((key) => {
+      if (key === "liq") return input.liquidations !== null && bAt < this.startedAt;
+      if (key === "oiFunding") return oiLegPct === null && row.a.t < this.startedAt;
+      return settling && (key === "level" || (key === "btc" && row.symbol !== DEFAULTS.rating.benchmark));
+    });
+    if (late.length === 0) return { min: row.e, max: row.e, late };
+    return { ...exhaustionBounds(row.components, input.weights ?? CFG.weights, late), late };
   }
 
   /** The state machine without its states: a break is told whatever E is; E is worked out only for those. */
@@ -330,7 +363,7 @@ export class ReversalTracker {
     return null;
   }
 
-  private followPlan(s: Setup, { closed5m, forming5m, candles1m, price }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
+  private followPlan(s: Setup, { closed5m, forming5m, candles1m, price, priceAt }: ReversalInput, nowMs: number, out: ReversalChange[]): void {
     // candles that opened after the Trigger: what the trades' stream missed (a lost connection, a restart). The minute after
     // the trigger candle opened a few seconds before it
     const minutes = candles1m ? [...candles1m.closed.slice(-CFG.maxPlanBars * 5), ...(candles1m.forming ? [candles1m.forming] : [])] : [];
@@ -343,11 +376,11 @@ export class ReversalTracker {
       lo = Math.min(lo, k.l);
       hi = Math.max(hi, k.h);
     }
-    this.judgePlan(s, price, { lo, hi }, nowMs, out);
+    this.judgePlan(s, { price, at: priceAt ?? nowMs }, { lo, hi }, nowMs, out);
   }
 
-  /** `seen`: the range the price has gone through, `price`: where it is now. */
-  private judgePlan(s: Setup, price: number, { lo, hi }: { lo: number; hi: number }, nowMs: number, out: ReversalChange[]): void {
+  /** `seen`: the range the price has gone through, `now`: where it is, and since when that is known. */
+  private judgePlan(s: Setup, now: { price: number; at: number }, { lo, hi }: { lo: number; hi: number }, nowMs: number, out: ReversalChange[]): void {
     const plan = s.row.plan!;
     const [worst, best] = s.up ? [hi, lo] : [lo, hi];
     // «цена обновила вершину B + 0,2·ATR₅»
@@ -366,8 +399,8 @@ export class ReversalTracker {
       s.row = { ...s.row, tp1At: nowMs };
       out.push({ type: "tp1", row: s.row, memo: memoOf(s) });
     }
-    // after TP1 the stop stands at break-even; a range may be from before TP1, the price now is not
-    else if (tp1At !== null && !beyond(!s.up, price, even)) return this.end(s, "breakEven", nowMs, out);
+    // after TP1 the stop stands at break-even; a range, or a price that came late, may be from before TP1
+    else if (tp1At !== null && now.at >= tp1At && !beyond(!s.up, now.price, even)) return this.end(s, "breakEven", nowMs, out);
     const bars = (nowMs - s.row.ts) / M5_MS;
     if (s.row.tp1At === null && bars >= CFG.timeStopBars) this.end(s, "timeStop", nowMs, out);
     else if (bars >= CFG.maxPlanBars) this.end(s, "expired", nowMs, out);

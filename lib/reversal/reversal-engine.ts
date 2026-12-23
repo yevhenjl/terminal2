@@ -36,7 +36,10 @@ export interface ReversalEngineOptions extends Pick<OneMinuteFeedOptions, "ws" |
 /** What the screener hands over about one symbol; the engine adds the 1m candles, OI, funding, spread and risk. */
 export type ReversalMarket = Pick<
   ReversalInput, "closed5m" | "forming5m" | "price" | "impulse" | "levels" | "liquidations" | "cascadeUsdt" | "btcChg15mPct" | "tickSize"
->;
+> & {
+  /** When `price` came with the all-market ticker; null = it did not come from there yet. */
+  tickAt: number | null;
+};
 
 export interface ReversalContext {
   ts: number;
@@ -65,6 +68,8 @@ export class ReversalEngine {
   private sentEnded = "";
   /** When each symbol last needed the streams. */
   private readonly neededAt = new Map<string, number>();
+  /** The last trade of each symbol that had the streams, by its arrival. */
+  private readonly trades = new Map<string, { price: number; at: number }>();
   private listener: ((step: ReversalStep) => void) | null = null;
   private readonly failing = new Set<string>();
   private started = false;
@@ -72,7 +77,7 @@ export class ReversalEngine {
 
   constructor(private readonly opts: ReversalEngineOptions) {
     this.log = opts.log ?? consoleLogger;
-    this.feed = new OneMinuteFeed({ ws: opts.ws, loadKlines: opts.loadKlines, log: this.log, onPrice: (symbol, price) => this.onPrice(symbol, price) });
+    this.feed = new OneMinuteFeed({ ws: opts.ws, loadKlines: opts.loadKlines, log: this.log, onPrice: (symbol, price) => this.onTrade(symbol, price) });
   }
 
   /** What a trade changed between two seconds: a plan cancelled by a new extreme does not wait. */
@@ -94,6 +99,7 @@ export class ReversalEngine {
         return [{ row, memo, ...(outcome !== undefined && { outcome }) }];
       }), now);
     } catch (error) {
+      this.tracker.restore([], this.opts.now());
       this.log.warn("reversal: journal unreadable, open Setups not taken back", { error: String(error) });
     }
   }
@@ -155,11 +161,30 @@ export class ReversalEngine {
     this.feed.follow(picked);
   }
 
-  /** A price between two seconds, from the trades' stream or the `!miniTicker@arr` frame. */
+  /** A price of the `!miniTicker@arr` frame. */
   onPrice(symbol: string, price: number): void {
+    const newest = this.newest(symbol, price, this.opts.now());
+    this.judge(symbol, newest.price, newest.at);
+  }
+
+  private onTrade(symbol: string, price: number): void {
+    const at = this.opts.now();
+    this.trades.set(symbol, { price, at });
+    this.judge(symbol, price, at);
+  }
+
+  /** The newer of the last trade and a ticker price that came at `tickAt`, with the time it is surely from. */
+  private newest(symbol: string, price: number, tickAt: number): { price: number; at: number } {
+    const ticker = { price, at: tickAt - CFG.onDemand.tickerLagSec * 1000 };
+    const trade = this.trades.get(symbol);
+    return trade && trade.at >= ticker.at ? trade : ticker;
+  }
+
+  /** A price between two seconds. */
+  private judge(symbol: string, price: number, at: number): void {
     if (this.side(symbol) === null) return;
     const ts = this.opts.now();
-    const changes = this.tracker.onPrice(symbol, price, ts);
+    const changes = this.tracker.onPrice(symbol, price, ts, at);
     if (changes.length === 0) return; // hundreds of trades a second
     const step = this.publish(changes, ts);
     if (step) this.listener?.(step);
@@ -168,8 +193,10 @@ export class ReversalEngine {
   private input(symbol: string, ts: number, market: ReversalContext["market"]): ReversalInput | null {
     const m = market(symbol);
     if (!m) return null;
+    const { price, at } = this.newest(symbol, m.price, m.tickAt ?? 0);
     return {
       ...m,
+      price, priceAt: at,
       oneMinute: this.feed.state(symbol),
       candles1m: this.feed.candles(symbol),
       funding8hPct: this.opts.funding8hPct(symbol),

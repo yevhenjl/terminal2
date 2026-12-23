@@ -371,7 +371,7 @@ export class ScreenerEngine {
     const { reversal } = this.opts;
     if (!reversal || !this.opts.breakout) return [];
     try {
-      const btcChg15mPct = this.minutesChange(BTC, BTC_MIN, ts);
+      const btcChg15mPct = this.minutesChange(BTC, BTC_MIN, ts) ?? this.candlesChange(BTC, BTC_MIN, ts);
       const impulses = new Map(this.impulses.rows().map((r) => [r.symbol, r]));
       const step = reversal.tick({
         ts, focus, candidates: this.candidates(),
@@ -396,7 +396,7 @@ export class ScreenerEngine {
     // a price that stopped coming is no longer the price
     if (!state || state.last === null || !candles || tickSize === undefined || ts - this.frameAt > PRICE_GAP_MS) return null;
     return {
-      closed5m: candles.closed, forming5m: candles.forming, price: state.last, tickSize, btcChg15mPct,
+      closed5m: candles.closed, forming5m: candles.forming, price: state.last, tickAt: state.tickAt, tickSize, btcChg15mPct,
       impulse: impulse && { side: impulse.side, since: impulse.since },
       levels: this.opts.breakout!.htfLevels(symbol),
       liquidations: this.lastMinute(symbol), cascadeUsdt: this.cascadeUsdt(symbol, state),
@@ -481,6 +481,15 @@ export class ScreenerEngine {
     if (!state || state.last === null || !this.pricesLive(ts, minutes * MIN_MS)) return null;
     const before = state.minutes.priceAt(Math.floor(ts / MIN_MS) - minutes);
     return before === null || before === 0 ? null : (state.last / before - 1) * 100;
+  }
+
+  /** The same from the 5m candles, against the open of the candle back then: for the first minutes after a start. */
+  private candlesChange(symbol: string, minutes: number, ts: number): number | null {
+    const last = this.states.get(symbol)?.last ?? null;
+    const back = ts - minutes * MIN_MS;
+    const before = this.opts.breakout?.candles5m(symbol)?.closed.findLast((k) => k.t <= back);
+    if (last === null || ts - this.frameAt > PRICE_GAP_MS || !before || back - before.t >= 5 * MIN_MS) return null;
+    return (last / before.o - 1) * 100;
   }
 
   private lastMinute(symbol: string): Readonly<Record<Side, number>> {

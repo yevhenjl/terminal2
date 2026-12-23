@@ -22,7 +22,7 @@ afterEach(() => vi.useRealTimers());
 const market = (over: Partial<ReversalMarket> = {}): ReversalMarket => {
   const { closed, forming } = candlesAt(Date.now(), 5, 130);
   return {
-    closed5m: closed, forming5m: forming, price: priceAt(Date.now()), impulse: null, levels: null, liquidations: { long: 0, short: 0 },
+    closed5m: closed, forming5m: forming, price: priceAt(Date.now()), tickAt: Date.now(), impulse: null, levels: null, liquidations: { long: 0, short: 0 },
     cascadeUsdt: null, btcChg15mPct: 0, tickSize: "0.01", ...over,
   };
 };
@@ -40,7 +40,11 @@ function setup(over: Partial<ReversalEngineOptions> = {}) {
     oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, weights: () => DEFAULTS.reversal.weights, planHistory: () => null, now: () => Date.now(), log,
     journal: (entries) => journal.record(entries), loadLatest: (since) => journal.latest(since), ...over,
   });
+  // the server has run for a while: right after a start the state waits for the late components
+  const at = Date.now();
+  vi.setSystemTime(at - 60 * MIN);
   engine.start();
+  vi.setSystemTime(at);
   const steps: ReversalStep[] = [];
   /** Once a second up to a minute of the pump. */
   const run = async (minute: number, focus: string[], candidates: string[], of: (symbol: string) => ReversalMarket | null = () => market()) => {
@@ -162,14 +166,13 @@ test("E is made with the weights of the settings", async () => {
 });
 
 test("TP1 and the end of a plan are told at the very trade", async () => {
-  const { engine, run } = setup();
-  await run(24.5, ["XUSDT"], []);
+  const { engine, trade } = await withPlan();
   const heard: ReversalStep[] = [];
   engine.listen((step) => heard.push(step));
-  engine.onPrice("XUSDT", 103.6);
-  engine.onPrice("XUSDT", 103.6);
+  trade(103.6);
+  trade(103.6);
   expect(heard).toEqual([{ event: { ts: Date.now(), rows: [expect.objectContaining({ state: "trigger", tp1At: Date.now() })], removed: [] }, hints: [] }]);
-  engine.onPrice("XUSDT", 104.7);
+  trade(104.7);
   expect(heard).toHaveLength(2);
   expect(heard[1].event).toMatchObject({ rows: [], removed: ["XUSDT"], endedPlans: [{ symbol: "XUSDT", outcome: "breakEven" }] });
 });
@@ -234,4 +237,57 @@ test("a trade that changes nothing does not look at the rows", async () => {
   for (let i = 0; i < 100; i++) engine.onPrice("XUSDT", 104.5);
   expect(stringify).not.toHaveBeenCalled();
   stringify.mockRestore();
+});
+
+/** The plan of the pump: TP1 103.67, break-even 104.653. */
+async function withPlan() {
+  const { server, engine, steps, run } = setup();
+  engine.listen((step) => steps.push(step));
+  await run(24.5, ["XUSDT"], []);
+  const lagMs = DEFAULTS.reversal.onDemand.tickerLagSec * 1000;
+  return {
+    engine, lagMs,
+    trade: (price: number) => server.push("market", { e: "aggTrade", E: Date.now(), s: "XUSDT", a: 1, p: `${price}`, q: "1", f: 1, l: 1, T: Date.now(), m: false }),
+    tick: (over: Partial<ReversalMarket>, focus = ["XUSDT"]) => engine.tick({ ts: Date.now(), focus: new Set(focus), candidates: [], market: () => market(over) }),
+  };
+}
+
+test("a ticker price from before TP1 is not a way back to break-even, however long it stands", async () => {
+  const { engine, lagMs, trade, tick } = await withPlan();
+  const tickAt = Date.now();
+  trade(103.66);
+  expect(engine.rows()[0].tp1At).toBe(tickAt);
+  // the ticker is behind: both ways it comes in
+  engine.onPrice("XUSDT", 104.7);
+  tick({ price: 104.7 });
+  expect(engine.rows()[0]).toMatchObject({ state: "trigger" });
+  // both feeds stand still: the ticker price does not get newer
+  await vi.advanceTimersByTimeAsync(lagMs * 3);
+  tick({ price: 104.7, tickAt });
+  expect(engine.rows()[0]).toMatchObject({ state: "trigger" });
+  // nor is it newer than a trade that has just come
+  trade(104);
+  engine.onPrice("XUSDT", 104.7);
+  tick({ price: 104.7 });
+  expect(engine.rows()[0]).toMatchObject({ state: "trigger" });
+  // it comes anew, and no trade does
+  await vi.advanceTimersByTimeAsync(lagMs + 1);
+  tick({ price: 104.7 });
+  expect(engine.endedPlans()).toMatchObject([{ outcome: "breakEven" }]);
+});
+
+test("a trade from before TP1 is not a way back either, when the candles showed TP1", async () => {
+  const { engine, trade, tick } = await withPlan();
+  trade(104.7);
+  await vi.advanceTimersByTimeAsync(1000);
+  const { closed5m, forming5m } = market();
+  const dipped = { closed5m, forming5m: { ...forming5m!, t: Date.now(), l: 103.6 } };
+  tick({ ...dipped, price: 103.62 });
+  expect(engine.rows()[0].tp1At).toBe(Date.now());
+  await vi.advanceTimersByTimeAsync(500);
+  tick({ ...dipped, price: 103.62 });
+  expect(engine.rows()[0]).toMatchObject({ state: "trigger" });
+  // the next trade is
+  trade(104.7);
+  expect(engine.endedPlans()).toMatchObject([{ outcome: "breakEven" }]);
 });
