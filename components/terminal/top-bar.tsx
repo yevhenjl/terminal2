@@ -25,6 +25,8 @@ export interface TopBarProps {
   ticker: LiveTicker;
   /** Close of the newest kline, shown until the first trade arrives. */
   lastPrice: number | null;
+  /** Decimal places of the symbol's tickSize, for the mark price; undefined until it is known. */
+  pricePrecision?: number;
   status: FeedStatus;
   /** Exchange clock minus ours in ms, for the funding timer. */
   clockOffsetMs?: number;
@@ -68,7 +70,7 @@ export function AppTitle() {
   return <h1 className="text-sm font-semibold tracking-tight whitespace-nowrap max-[1760px]:sr-only">Scalp Terminal</h1>;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, pricePrecision, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 1 s at home, ≤ 300 ms on a VPS from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -83,7 +85,7 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         <AppTitle />
         <span className="text-sm font-medium" data-testid="symbol">{symbol}</span>
         <TfSwitcher tf={tf} onChange={onTfChange} />
-        <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} clockOffsetMs={clockOffsetMs} />
+        <HeaderMarket ticker={ticker} fallbackPrice={lastPrice} precision={pricePrecision} clockOffsetMs={clockOffsetMs} />
         <div className="flex items-center gap-1">
           {onToggleFib && (
             <button

@@ -20,6 +20,7 @@ import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import { momentFromSearch, type ChartMoment } from "@/lib/chart/moment";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
+import { precisionFromTickSize } from "@/lib/chart/price-format";
 import { isStale } from "@/lib/chart/stale";
 import { useFocusReport } from "@/lib/focus/use-focus-report";
 import { hintMoment } from "@/lib/hints/markers";
@@ -326,7 +327,12 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
   });
   const { spreadBps, tickSize: hintsTickSize } = hints;
-  const onTickSize = useCallback((of: string, tickSize: string) => { hintsTickSize(of, tickSize); calculator.setTickSize(of, tickSize); }, [hintsTickSize, calculator]);
+  const [priceStep, setPriceStep] = useState<{ symbol: string; precision: number } | null>(null);
+  const onTickSize = useCallback((of: string, tickSize: string) => {
+    hintsTickSize(of, tickSize);
+    calculator.setTickSize(of, tickSize);
+    setPriceStep({ symbol: of, precision: precisionFromTickSize(tickSize) });
+  }, [hintsTickSize, calculator]);
   const manualArmed = manual?.state.sl === null;
   // the spread of the server's own plans while the rating has the symbol, else the page's
   const chartCalculator = useMemo((): ChartCalculator => ({
@@ -392,6 +398,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     <div className="flex h-screen min-h-0 w-full flex-col overflow-hidden">
       <TopBar
         symbol={symbol} tf={tf} onTfChange={setTf} onOpenSettings={openPanel} ticker={ticker} lastPrice={lastCandle?.c ?? null}
+        pricePrecision={priceStep?.symbol === symbol ? priceStep.precision : undefined}
         status={status} clockOffsetMs={browserClock?.offsetMs ?? 0} clockWarningMs={clockOffset}
         soundOn={settings.notify.sound} onToggleSound={toggleSound} fibOn={settings.fibShow} onToggleFib={toggleFib}
         fibLegOn={settings.fibAnchor === "swingLeg"} onToggleFibAnchor={toggleFibAnchor}

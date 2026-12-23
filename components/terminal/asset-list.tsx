@@ -13,7 +13,9 @@ import { readAssetTab, writeAssetTab, type AssetTab } from "@/lib/view-state";
 const ROW_HEIGHT = DEFAULTS.assets.rowHeightPx;
 const USDT_PER_MILLION = 1e6;
 // The ticker column also holds the ★ (PRD §9 row: ★ · ticker · price · 5m % · 24h % · turnover)
-const COLUMNS = "grid grid-cols-[76px_minmax(0,1fr)_54px_54px_44px] items-center gap-1 px-3";
+const COLUMNS = "grid grid-cols-[76px_minmax(0,1fr)_52px_54px_40px] items-center gap-1 px-3";
+/** A price with more characters (1000PEPE: 0.0123456) gets a smaller font, or it would run into the 5m column. */
+const PRICE_CHARS = 7;
 const DRAG_TYPE = "application/x-scalp-symbol";
 
 // One entry per grid column; the price column has no sort (PRD §9 lists ticker, 5m %, 24h % and turnover)
@@ -65,6 +67,7 @@ const AssetRow = memo(function AssetRow({
   const [seen, setSeen] = useState({ last: row.last, n: 0, dir: 0 });
   if (seen.last !== row.last) setSeen({ last: row.last, n: seen.n + 1, dir: row.last > seen.last ? 1 : -1 });
 
+  const price = precision === undefined ? String(row.last) : row.last.toFixed(precision);
   const style: CSSProperties = { height: ROW_HEIGHT, transform: `translateY(${top}px)` };
   return (
     <div
@@ -110,11 +113,11 @@ const AssetRow = memo(function AssetRow({
       </span>
       <span
         key={seen.n}
-        className={`rounded-sm px-1 text-right font-mono tabular-nums ${seen.dir > 0 ? "flash-up" : seen.dir < 0 ? "flash-down" : ""}`}
+        className={`rounded-sm px-0.5 text-right font-mono tabular-nums ${price.length > PRICE_CHARS ? "text-[10px] leading-4" : ""} ${seen.dir > 0 ? "flash-up" : seen.dir < 0 ? "flash-down" : ""}`}
         style={{ animationDuration: `${DEFAULTS.assets.flashMs}ms` }}
         data-testid="asset-price"
       >
-        {precision === undefined ? row.last : row.last.toFixed(precision)}
+        {price}
       </span>
       <span className={`text-right font-mono tabular-nums ${pctColor(row.change5mPct)}`}>{formatPct(row.change5mPct)}</span>
       <span className={`text-right font-mono tabular-nums ${pctColor(row.change24hPct)}`}>{formatPct(row.change24hPct)}</span>

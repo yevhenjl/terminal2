@@ -179,3 +179,19 @@ test("a dead stream is said out loud once the list has numbers", async ({ page }
   await expect(page.getByTestId("asset-offline")).toBeVisible();
   await expect(page.locator('[data-symbol="BTCUSDT"]')).toBeVisible(); // start-up numbers still show
 });
+
+test("a price of nine characters stays in its column", async ({ page }) => {
+  const symbols = [
+    { symbol: "1000PEPEUSDT", tickSize: "0.0000001", pricePrecision: 7, last: 0.0123456 },
+    { symbol: "BTCUSDT", tickSize: "0.10", pricePrecision: 2, last: 104567.8 },
+    { symbol: "SOLUSDT", tickSize: "0.0100", pricePrecision: 4, last: 1180.12 },
+  ];
+  await mockBackend(page, {
+    symbols: { symbols, tickers: [] },
+    streamRows: symbols.map((s, i) => ({ symbol: s.symbol, last: s.last, change5mPct: -12.34, change24hPct: 153.3, quoteVolume24h: 411e6 - i })),
+  });
+  await page.goto("/");
+  const prices = page.getByTestId("asset-price");
+  await expect(prices).toHaveText(["0.0123456", "104567.8", "1180.12"]);
+  expect(await prices.evaluateAll((all) => all.map((el) => el.scrollWidth <= el.clientWidth))).toEqual([true, true, true]);
+});

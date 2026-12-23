@@ -109,3 +109,29 @@ test("the manual calculator: the entry alone until the stop is there; a plan of 
   primitive.setFrame({ plan, cancelled: false, trigger: null, candleMs: M5 });
   expect(primitive.autoscaleInfo(5, 100)).not.toBeNull();
 });
+
+test("the labels of a manual plan on an old candle begin right of its card, those of a Setup stay at their rectangle", () => {
+  const primitive = attached();
+  const context = {
+    save: () => {}, restore: () => {}, setLineDash: () => {}, beginPath: () => {}, moveTo: () => {}, lineTo: () => {}, stroke: () => {},
+    fillRect: () => {}, fillText: () => {}, measureText: () => ({ width: 100 }),
+  };
+  const target = { useMediaCoordinateSpace: (draw: (scope: { context: typeof context }) => void) => draw({ context }) };
+  const labelLeft = (): number | undefined => {
+    for (const view of primitive.paneViews()) view.renderer()?.draw(target as never);
+    return primitive.levels()[0].textBox?.left;
+  };
+  const frame = { plan, cancelled: false, trigger: null, candleMs: M5 };
+  // the candle is at 40 px
+  primitive.setFrame({ ...frame, manual: true });
+  expect(labelLeft()).toBe(366);
+  // at 450 px there is room left of it, but under the card
+  primitive.setFrame({ ...frame, plan: { ...plan, entryT: 46 * M5 }, manual: true });
+  expect(labelLeft()).toBe(456);
+  primitive.setFrame(frame);
+  expect(labelLeft()).toBe(46);
+  // a narrow chart: the labels keep their room before the right edge
+  primitive.setLabelInset(600);
+  primitive.setFrame({ ...frame, manual: true });
+  expect(labelLeft()).toBe(206);
+});

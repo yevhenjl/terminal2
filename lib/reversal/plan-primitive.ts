@@ -46,7 +46,13 @@ interface DrawnLine {
 }
 
 /** Where the rectangle and its lines stand, px. */
-interface Span { left: number; right: number; lineLeft: number; labelsInside: boolean }
+interface Span {
+  left: number;
+  right: number;
+  lineLeft: number;
+  /** Where the labels begin when they stand inside the rectangle; null when they end at `lineLeft`. */
+  labelLeft: number | null;
+}
 
 const NAME: Record<DrawnLine["key"], string> = { entry: "Вход", sl: "SL", tp1: "TP1", tp2: "TP2", tp3: "TP3" };
 
@@ -208,8 +214,12 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     if (candle === null || candle > right) return null;
     const left = Math.max(0, candle);
     const labelRight = Math.min(left - GAP_PX, right - this.labelInset);
+    // the plan's card stands over the left of the chart: a label there could not be read
+    const covered = this.frame?.manual || this.frame?.entry ? Math.max(0, Math.min(STYLE.cardPx, right - this.labelInset - LABEL_ROOM_PX)) : 0;
     // the lines reach their labels
-    return labelRight >= LABEL_ROOM_PX ? { left, right, lineLeft: labelRight, labelsInside: false } : { left, right, lineLeft: left, labelsInside: true };
+    return labelRight >= covered + LABEL_ROOM_PX
+      ? { left, right, lineLeft: labelRight, labelLeft: null }
+      : { left, right, lineLeft: left, labelLeft: Math.max(left, covered) + GAP_PX };
   }
 
   /** `fromT` is the open time of a candle, which `candleOf` takes for the end of the one before. */
@@ -302,9 +312,9 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
   }
 
   /** Left of the rectangle, over the candles before it; inside when there is no room. */
-  private drawLabel(ctx: CanvasRenderingContext2D, key: string, text: string, color: string, { lineLeft, labelsInside }: Span, top: number): void {
+  private drawLabel(ctx: CanvasRenderingContext2D, key: string, text: string, color: string, { lineLeft, labelLeft }: Span, top: number): void {
     const width = ctx.measureText(text).width + 8;
-    const left = labelsInside ? lineLeft + GAP_PX : lineLeft - width;
+    const left = labelLeft ?? lineLeft - width;
     const alpha = ctx.globalAlpha;
     ctx.globalAlpha = alpha * 0.85;
     ctx.fillStyle = "#101216";

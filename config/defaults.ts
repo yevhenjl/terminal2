@@ -534,6 +534,8 @@ export const DEFAULTS = {
     style: {
       stop: "#ef5350", take: "#26a69a", entry: "#d1d4dc", grey: "#8b9098", trigger: "#ffb300",
       band: { stop: 0.16, take: [0.2, 0.13, 0.07] as readonly [number, number, number], grey: 0.07 }, cancelledAlpha: 0.45, grabPx: 5,
+      // the card of the manual calculator covers so many px at the left of the chart (`left-2 w-88` in terminal.tsx)
+      cardPx: 360,
     },
     // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
     // after costs when there is no leg to take them from
