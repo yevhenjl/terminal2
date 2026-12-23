@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { BacktestParams, BacktestReport } from "@/lib/types";
-import { BAR_MS } from "./params";
+import { finishedPeriod } from "./params";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
 
@@ -33,6 +33,8 @@ interface Current {
 /** The backtests of the server: at most one at a time (PRD §3), each kept in SQLite. */
 export class BacktestRunner {
   private current: Current | null = null;
+  /** How the last run ended: the database may not know it, when it was the database that failed. */
+  private ended: BacktestProgress | null = null;
   private opened: BacktestStore | null = null;
   private readonly listeners = new Set<(progress: BacktestProgress) => void>();
   private readonly now: () => number;
@@ -46,9 +48,8 @@ export class BacktestRunner {
   /** Starts a run and returns its id at once. Throws {@link BusyError} while another one is going. */
   start(request: BacktestParams): string {
     if (this.current) throw new BusyError(this.current.progress.runId);
-    // candles that are still to come cannot be asked for, and a repeat with the stored parameters gives the same result
-    const params = { ...request, to: Math.min(request.to, Math.floor(this.now() / BAR_MS) * BAR_MS) };
-    if (params.from >= params.to) throw new RangeError("the period has not begun yet");
+    const params = finishedPeriod(request, this.now());
+    if (!params) throw new RangeError("no trade of this period could be over yet");
     const runId = randomUUID();
     this.store().create(runId, params, this.now());
     const abort = new AbortController();
@@ -59,6 +60,7 @@ export class BacktestRunner {
 
   progress(runId: string): BacktestProgress | null {
     if (this.current?.progress.runId === runId) return this.current.progress;
+    if (this.ended?.runId === runId) return this.ended;
     const report = this.store().report(runId);
     return report && { runId, status: report.status, progress: report.progress, ...(report.error !== undefined && { error: report.error }) };
   }
@@ -111,6 +113,7 @@ export class BacktestRunner {
       }
     }
     this.current = null;
+    this.ended = last;
     this.tell(last);
   }
 

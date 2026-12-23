@@ -14,10 +14,12 @@ export interface Entry {
   side: Side;
   /** When the Signal came, UTC ms. */
   signalTs: number;
+  /** Breakout Strength at that moment. */
+  strength: number | null;
 }
 
-/** Why a Signal gave no trade: the history ends before the trade does, or minutes of it are missing. */
-export type Skip = "unfinished" | "hole";
+/** Why a Signal gave no trade: the history ends before the trade does, minutes of it are missing, or a new coin has no ATR₅ yet. */
+export type Skip = "unfinished" | "hole" | "noAtr";
 export type Barriers = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "feeBps" | "slippageBps">;
 
 /**
@@ -44,22 +46,23 @@ export class BarrierSimulator {
     }
   }
 
-  trade(symbol: string, { event, side, signalTs }: Entry, params: Barriers): Omit<BacktestTrade, "runId"> | Skip {
+  trade(symbol: string, { event, side, signalTs, strength }: Entry, params: Barriers): Omit<BacktestTrade, "runId"> | Skip {
     const { t, o, h, l, c } = this.minutes;
     const entryTs = Math.ceil(signalTs / BAR_MS) * BAR_MS;
     const end = entryTs + params.horizonBars * BAR_MS;
     if (t.length === 0 || t[t.length - 1] + MIN_MS < end) return "unfinished";
     const first = this.index.get(entryTs);
-    const atr = this.atr(entryTs);
     // the whole time of the trade must be there, also for one that would have closed before the hole: to drop only those
     // that did not would favour the quick ones
-    if (first === undefined || atr === null || t[first + (end - entryTs) / MIN_MS - 1] !== end - MIN_MS) return "hole";
+    if (first === undefined || t[first + (end - entryTs) / MIN_MS - 1] !== end - MIN_MS) return "hole";
+    const atr = this.atr(entryTs);
+    if (atr === null) return "noAtr";
     const d = side === "long" ? 1 : -1;
     const entry = o[first];
     const take = entry + d * params.kTp * atr;
     const stop = entry - d * params.kSl * atr;
     const closed = (at: number, exit: number, outcome: 1 | 0 | -1): Omit<BacktestTrade, "runId"> => ({
-      symbol, event, side, signalTs, entryTs, entry, exitTs: t[at] + MIN_MS, exit, atr, outcome,
+      symbol, event, side, signalTs, entryTs, entry, exitTs: t[at] + MIN_MS, exit, atr, outcome, strength,
       r: (d * (exit - entry) - costOf(params) * entry) / (params.kSl * atr),
     });
     for (let i = first; ; i++) {

@@ -158,6 +158,7 @@ export const MIGRATIONS: readonly Migration[] = [
       atr       REAL NOT NULL,
       outcome   INTEGER NOT NULL,
       r         REAL NOT NULL,
+      strength  REAL,
       PRIMARY KEY (run_id, seq)
     ) WITHOUT ROWID`,
   },

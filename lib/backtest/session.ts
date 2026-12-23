@@ -29,16 +29,16 @@ const TRADED: readonly BreakoutState[] = DEFAULTS.backtest.breakoutStates;
 
 /** The Signal of a tracker's event as an entry; null for one nobody would trade (the end of a row, «Ложный пробой»). */
 export function entryOf({ kind, ts, event }: Replayed): Entry | null {
-  if (kind === "impulse5m") return event.type === "raised" ? { event: kind, side: event.row.side, signalTs: ts } : null;
-  const { state, side } = event.row;
-  return state !== "expired" && TRADED.includes(state) ? { event: `${kind}:${state}`, side, signalTs: ts } : null;
+  if (kind === "impulse5m") return event.type === "raised" ? { event: kind, side: event.row.side, signalTs: ts, strength: null } : null;
+  const { state, side, strength } = event.row;
+  return state !== "expired" && TRADED.includes(state) ? { event: `${kind}:${state}`, side, signalTs: ts, strength } : null;
 }
 
 /** The work of the backtest's thread: replays symbols one by one and keeps their trades. Knows nothing of threads or files. */
 export class BacktestSession {
   private params: BacktestParams | null = null;
   private trades: RunTrade[] = [];
-  private readonly skipped = { unfinished: 0, hole: 0 };
+  private readonly skipped = { unfinished: 0, hole: 0, noAtr: 0 };
 
   constructor(private readonly reply: (message: SessionReply) => void) {}
 

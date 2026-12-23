@@ -17,7 +17,7 @@ interface RunRow {
 /** What is written once a run is over. */
 export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "disabled" | "gaps" | "skipped" | "warnings">;
 
-const EMPTY: StoredReport = { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0 }, warnings: [] };
+const EMPTY: StoredReport = { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0 }, warnings: [] };
 
 /** `backtest_runs` and `backtest_trades` (PRD §12.5). */
 export class BacktestStore {
@@ -34,8 +34,8 @@ export class BacktestStore {
 
   async finish(id: string, report: StoredReport, trades: readonly RunTrade[], ts: number): Promise<void> {
     const insert = this.db.prepare(`INSERT INTO backtest_trades
-      (run_id, seq, symbol, event, side, signal_ts, entry_ts, entry, exit_ts, exit, atr, outcome, r)
-      VALUES (@runId, @seq, @symbol, @event, @side, @signalTs, @entryTs, @entry, @exitTs, @exit, @atr, @outcome, @r)`);
+      (run_id, seq, symbol, event, side, signal_ts, entry_ts, entry, exit_ts, exit, atr, outcome, r, strength)
+      VALUES (@runId, @seq, @symbol, @event, @side, @signalTs, @entryTs, @entry, @exitTs, @exit, @atr, @outcome, @r, @strength)`);
     const write = this.db.transaction((from: number) => {
       for (let seq = from; seq < Math.min(from + CHUNK, trades.length); seq++) insert.run({ ...trades[seq], runId: id, seq });
     });
@@ -65,6 +65,6 @@ export class BacktestStore {
 
   trades(id: string): BacktestTrade[] {
     return this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
-      exit_ts AS exitTs, exit, atr, outcome, r FROM backtest_trades WHERE run_id = ? ORDER BY seq`).all(id) as BacktestTrade[];
+      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? ORDER BY seq`).all(id) as BacktestTrade[];
   }
 }

@@ -146,9 +146,10 @@ function warningsOf(params: BacktestParams, empty: readonly string[], gaps: read
     out.push(`Топ-${CFG.topSymbols} взят по сегодняшнему обороту: монеты, которые с тех пор упали в обороте или сняты с торгов, в прогон не попали, и результат может быть завышен`);
   }
   if (empty.length > 0) out.push(`Нет свечей за период: ${empty.join(", ")}`);
-  const partial = new Set(gaps.filter((gap) => !empty.includes(gap.symbol)).map((gap) => gap.symbol));
-  if (partial.size > 0) out.push(`Не за все дни есть данные: ${[...partial].join(", ")}`);
+  const partial = new Set(gaps.filter((gap) => gap.series === "1m" && !empty.includes(gap.symbol)).map((gap) => gap.symbol));
+  if (partial.size > 0) out.push(`Не за все дни есть свечи: ${[...partial].join(", ")}`);
   if (skipped.unfinished > 0) out.push(`Сигналов без сделки, потому что история кончается раньше неё: ${skipped.unfinished}`);
   if (skipped.hole > 0) out.push(`Сигналов без сделки из-за пропущенных минут: ${skipped.hole}`);
+  if (skipped.noAtr > 0) out.push(`Сигналов без сделки, потому что у новой монеты ещё нет ATR₅: ${skipped.noAtr}`);
   return out;
 }

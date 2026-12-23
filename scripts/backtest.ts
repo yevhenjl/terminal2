@@ -4,7 +4,7 @@
 // `--symbols top50` takes the largest by today's turnover. History: data/archive, see scripts/archive.ts.
 import { DAY_MS, dayName, dayStart } from "../lib/backtest/archive/files";
 import { ArchiveLoader } from "../lib/backtest/archive/loader";
-import { backtestRequest } from "../lib/backtest/params";
+import { backtestRequest, finishedPeriod } from "../lib/backtest/params";
 import { runBacktest } from "../lib/backtest/run";
 import { topSymbols } from "../lib/backtest/top-symbols";
 
@@ -39,12 +39,12 @@ const symbols = flags.get("symbols") ?? fail("--symbols is missing");
 
 const request = backtestRequest.safeParse({
   symbols: symbols === "top50" ? symbols : symbols.split(","),
-  from: last + DAY_MS - days * DAY_MS, to: Math.min(Date.now(), last + DAY_MS),
+  from: last + DAY_MS - days * DAY_MS, to: last + DAY_MS,
   events: list("events"), kTp: number("tp"), kSl: number("sl"), horizonBars: number("bars"),
   feeBps: number("fee"), slippageBps: number("slippage"), impulseMode: flags.get("mode"),
 });
 if (!request.success) fail(request.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n"));
-const params = request.data;
+const params = finishedPeriod(request.data, Date.now()) ?? fail("no trade of this period could be over yet");
 
 const started = performance.now();
 let shown = -1;

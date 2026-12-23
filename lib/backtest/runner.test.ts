@@ -67,6 +67,7 @@ test("the report: metrics by event, what was off, the Signals of the period only
   expect(Object.values(report.metrics).reduce((sum, m) => sum + m.n, 0)).toBe(trades.length);
   expect(report.disabled.map((d) => d.component)).toEqual(expect.arrayContaining(["Стакан", "Ликвидации"]));
   for (const trade of trades) {
+    expect(trade.strength === null).toBe(trade.event === "impulse5m");
     expect(trade.signalTs).toBeGreaterThanOrEqual(FROM);
     expect(trade.signalTs).toBeLessThan(FROM + 2 * DAY_MS);
   }
@@ -115,10 +116,33 @@ test("top50 is what it was at the start, with a warning; a coin without candles 
   });
 });
 
-test("the end of the period is not later than now; a period to come is refused", async () => {
-  const { runner, over } = setup({ now: () => FROM + DAY_MS + 61_000 });
-  expect((await over(runner.start(request({ symbols: ["AUSDT"] })))).report.params.to).toBe(FROM + DAY_MS);
+test("a run up to now stops where every trade can be over: the same parameters give the same later", async () => {
+  let now = FROM + DAY_MS + 61_000;
+  // like the archive and REST: only what has closed by now
+  const { klines, metrics } = loader();
+  const { runner, over } = setup({
+    now: () => now,
+    loader: { metrics, klines: async (range) => {
+      const { rows, gaps } = await klines(range);
+      return { rows: rows.filter((c) => c.t + INTERVAL_MS[range.interval] <= now), gaps };
+    } },
+  });
+  const first = await over(runner.start(request()));
+  expect(first.report.params.to).toBe(FROM + DAY_MS - 60 * 60_000); // T = 12 candles
+  expect(first.report.skipped).toEqual({ unfinished: 0, hole: 0, noAtr: 0 });
+  now += 2 * 3_600_000;
+  const later = await over(runner.start(first.report.params));
+  expect({ ...later.report, runId: "" }).toEqual({ ...first.report, runId: "" });
+  expect(later.trades.map((t) => ({ ...t, runId: "" }))).toEqual(first.trades.map((t) => ({ ...t, runId: "" })));
   expect(() => runner.start(request({ from: FROM + 3 * DAY_MS, to: FROM + 4 * DAY_MS }))).toThrow(RangeError);
+});
+
+test("a run whose result and failure could not be stored is over all the same", async () => {
+  const { store, runner, over } = setup();
+  store.finish = async () => { throw new Error("disk full"); };
+  store.fail = () => { throw new Error("disk full"); };
+  const runId = runner.start(request({ symbols: ["AUSDT"] }));
+  expect((await over(runId)).report).toMatchObject({ status: "error", error: "disk full" });
 });
 
 test("days in a row of one reason are one gap", () => {

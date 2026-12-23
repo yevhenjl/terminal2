@@ -39,5 +39,15 @@ export const backtestRequest = z.object({
 })).refine((p) => p.from < p.to, { message: "the period must hold at least one 5m candle", path: ["to"] })
   .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] });
 
+/**
+ * The period without what is not over yet: its last Signal must have the whole time of its trade in closed candles, or a
+ * repeat with the same parameters an hour later would find more trades. Our clock may be off by `clockMarginSec`. Null
+ * when nothing is left.
+ */
+export function finishedPeriod(params: BacktestParams, nowMs: number): BacktestParams | null {
+  const to = Math.min(params.to, floorToBar(nowMs - CFG.archive.clockMarginSec * 1000) - params.horizonBars * BAR_MS);
+  return params.from < to ? { ...params, to } : null;
+}
+
 /** Costs of a trade as a share of the price: two fees and the slippage (PRD §12.3: 0.13% by default). */
 export const costOf = ({ feeBps, slippageBps }: Pick<BacktestParams, "feeBps" | "slippageBps">): number => (2 * feeBps + slippageBps) / 10_000;

@@ -43,7 +43,9 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
   const { t: times, qv } = minutes;
   const count = times.length;
   if (count === 0) return;
-  const listedAt = times[0] > history.from ? times[0] : undefined;
+  // a daily candle from before the first minute: not a new coin, its first days are missing
+  const older = history.daily.length > 0 && history.daily[0].t < Math.floor(times[0] / HTF_MS["1d"]) * HTF_MS["1d"];
+  const listedAt = times[0] > history.from && !older ? times[0] : undefined;
   const impulses = new ImpulseTracker();
   const breakouts = new BreakoutTracker();
   const candles = new Candles15m();
@@ -52,12 +54,11 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
 
   let window = new ImpulseWindow();
   let price: number | null = null;
-  let pricedSec = 0;
   let turnover = 0;
   let oldest = 0;
-  // Between two points of the path nothing can begin: the price stands still. Things only end then, by the clock, so
-  // every second is looked at only while a tracker holds something
-  let impulseHeld = false;
+  // Between two points of the path the price stands still and nothing begins. Nor does anything end: every time limit of the
+  // trackers is of whole minutes, so it falls on the second of a point again. But a Breakout's row goes on changing with the
+  // projected volume, so an open one is stepped every second, as it is live
   let breakoutHeld = false;
 
   for (let i = 0; i < count; i++) {
@@ -92,24 +93,21 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
         t, o: minute.o, h: high, l: low, c: point.price, v: minute.v * part, qv: minute.qv * part,
         takerBuyQv: minute.takerBuyQv * part, trades: Math.round(minute.trades * part), closed: false,
       });
-      const until = path[j + 1]?.sec ?? 60;
-      for (let sec = point.sec; sec < until; sec++) {
-        const ts = t + sec * 1000;
-        const isPoint = sec === point.sec;
-        if (opts.impulse && (isPoint || impulseHeld)) {
-          const now = ts / 1000;
-          // the seconds left out had the price before this one
-          if (price !== null && pricedSec < now - 1) window.push(now - 1, price);
-          window.push(now, point.price);
-          price = point.price;
-          pricedSec = now;
-          const metrics = scanned ? window.metrics(price) : null;
-          for (const event of impulses.step(symbol, metrics && impulseCondition(metrics, opts.impulseMode), null, ts)) {
-            emit({ kind: "impulse5m", ts, event });
-          }
-          impulseHeld = impulses.symbols().length > 0;
+      if (opts.impulse) {
+        const ts = t + point.sec * 1000;
+        // the seconds left out had the price before this one
+        if (price !== null) window.push(ts / 1000 - 1, price);
+        window.push(ts / 1000, point.price);
+        price = point.price;
+        const metrics = scanned ? window.metrics(price) : null;
+        for (const event of impulses.step(symbol, metrics && impulseCondition(metrics, opts.impulseMode), null, ts)) {
+          emit({ kind: "impulse5m", ts, event });
         }
-        if (opts.breakout && ((ctx && isPoint) || breakoutHeld)) {
+      }
+      const until = opts.breakout ? (path[j + 1]?.sec ?? 60) : 0;
+      for (let sec = point.sec; sec < until; sec++) {
+        if (breakoutHeld || (ctx && sec === point.sec)) {
+          const ts = t + sec * 1000;
           const input = ctx && breakoutInput({ ctx, closed: candles.closed, forming, livePrice: point.price, oiChg3Pct, zones: dailyZones, nowMs: ts });
           for (const event of breakouts.step(symbol, input, ts)) emit({ kind: "breakout15m", ts, event });
           breakoutHeld = breakouts.symbols().length > 0;
@@ -174,7 +172,7 @@ class Candles15m {
  * The daily zones as the screener has them: built from the closed days and the open of the current one, `reloadDelaySec`
  * after the day opens; until then those of the day before.
  */
-class DailyZones {
+export class DailyZones {
   private today: { day: number; open: number } | null = null;
   private before: { day: number; open: number } | null = null;
   private built: { day: number; zones: ScoredZone[] } | null = null;

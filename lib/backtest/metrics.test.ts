@@ -6,7 +6,7 @@ import type { RunTrade } from "./session";
 const PARAMS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 0 };
 const MIN = 60_000;
 const trade = (r: number, outcome: 1 | 0 | -1, entryMin: number, exitMin: number, event = "impulse5m"): RunTrade => ({
-  symbol: "AUSDT", event, side: "long", signalTs: 0, entryTs: entryMin * MIN, entry: 100, exitTs: exitMin * MIN, exit: 100, atr: 1, outcome, r,
+  symbol: "AUSDT", event, side: "long", signalTs: 0, entryTs: entryMin * MIN, entry: 100, exitTs: exitMin * MIN, exit: 100, atr: 1, outcome, r, strength: null,
 });
 
 test("metrics of PRD §12.4 by hand", () => {

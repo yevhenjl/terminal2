@@ -58,3 +58,14 @@ export function aggregate(minutes: readonly Candle[], tfMs: number): Candle[] {
     v: sum(list, "v"), qv: sum(list, "qv"), takerBuyQv: sum(list, "takerBuyQv"), trades: sum(list, "trades"), closed: true,
   }));
 }
+
+/** `count` 1d candles before `until`: the price goes between 92 and about 100.6 and back every 8 days, so strong zones stand at both ends. */
+export function dailySwings(until: number, count = 80): Candle[] {
+  const day = 24 * HOUR_MS;
+  const price = (i: number) => 96.3 + 4.2 * Math.cos((i * Math.PI) / 4);
+  return Array.from({ length: count }, (_, i) => {
+    const o = price(i - 1);
+    const c = price(i);
+    return { t: Math.floor(until / day) * day - (count - i) * day, o, h: Math.max(o, c) + 0.1 + 0.05 * (i % 3), l: Math.min(o, c) - 0.1, c, v: 1e6, qv: 1e8, takerBuyQv: 5e7, trades: 1e5, closed: true };
+  });
+}

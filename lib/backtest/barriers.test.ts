@@ -18,12 +18,12 @@ function market(after: Ohlc[], count = 200): Candle[] {
   });
 }
 const trade = (minutes: Candle[], side: "long" | "short", params = FREE, signalTs = ENTRY - 1000) =>
-  new BarrierSimulator(packMinutes(minutes)).trade("AUSDT", { event: "e", side, signalTs }, params);
+  new BarrierSimulator(packMinutes(minutes)).trade("AUSDT", { event: "e", side, signalTs, strength: 70 }, params);
 
 test("entry at the next 5m open, take at +1·ATR₅", () => {
   expect(trade(market([[100, 101, 99.5, 101], [101, 102, 101, 102]]), "long")).toEqual({
     symbol: "AUSDT", event: "e", side: "long", signalTs: ENTRY - 1000, entryTs: ENTRY, entry: 100, atr: 2,
-    exitTs: ENTRY + 2 * MIN_MS, exit: 102, outcome: 1, r: 1,
+    exitTs: ENTRY + 2 * MIN_MS, exit: 102, outcome: 1, r: 1, strength: 70,
   });
   // the same way down is the short's take
   expect(trade(market([[100, 101, 98, 99]]), "short")).toMatchObject({ exit: 98, outcome: 1, r: 1 });
@@ -62,6 +62,9 @@ test("no trade without its whole time in the history, even if a barrier came fir
   expect(trade(market(taken, 110), "long")).toMatchObject({ outcome: 1 });
   expect(trade(market(taken).filter((_, i) => i !== 105), "long")).toBe("hole");
   expect(trade(market(taken).filter((_, i) => i !== 100), "long")).toBe("hole");
+  // ATR₅ needs 14 closed 5m candles
+  expect(trade(market(taken).slice(30), "long")).toMatchObject({ outcome: 1 });
+  expect(trade(market(taken).slice(35), "long")).toBe("noAtr");
 });
 
 test("break-even share: the numbers of PRD §12.3, and barriers of different size", () => {
