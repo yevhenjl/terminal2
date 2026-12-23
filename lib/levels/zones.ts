@@ -384,3 +384,16 @@ export function zoneBreakoutAdjustment(input: {
   }
   return (bonus ? B.points : 0) - (obstacle ? B.points : 0);
 }
+
+/** Higher-timeframe levels of the symbol: its zones with their strength, and the previous period's High and Low. */
+export interface HtfLevels {
+  zones: readonly ScoredZone[];
+  ph: number | null;
+  pl: number | null;
+}
+
+/** The levels at `nowMs`, from closed candles of `htf` and the forming one. */
+export function htfLevels(candles: readonly Candle[], htf: HtfTF, nowMs: number): HtfLevels {
+  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
+  return { zones: scoredZones(candles, htf, nowMs), ph: p?.ph ?? null, pl: p?.pl ?? null };
+}

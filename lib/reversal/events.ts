@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Reversal, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
+import type { PlanHistory, Reversal, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
 import type { Point } from "./leg";
 
 /** The 1m candles of a Setup: «none» = no stream for it («нет 1m данных»), so it cannot reach «Триггер». */
@@ -24,6 +24,8 @@ export interface ReversalRow extends Reversal {
   since: number;
   /** When the price reached TP1 of the plan: from then on its stop stands at break-even. */
   tp1At: number | null;
+  /** What the backtest knows of such plans on this side; null without a run that fits the settings. */
+  history: PlanHistory | null;
 }
 
 /** Why the server ended a plan without «Отмена»; `dropped`: no data for the symbol any more. */
@@ -83,6 +85,7 @@ export const reversalRow = z.object({
   since: z.number(),
   // a journal line from before the page heard of TP1 has it in the memo (`reversalLine`)
   tp1At: z.number().nullable().default(null),
+  history: z.object({ n: z.number(), tp1Share: z.number(), expectancyR: z.number(), seR: z.number().nullable() }).nullable().default(null),
 }) satisfies z.ZodType<ReversalRow>;
 
 export const endedPlan = z.object({

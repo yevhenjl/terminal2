@@ -416,7 +416,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel
               row={reversalRow} ended={endedPlan} show={settings.reversalPlan} replaced={manual !== null} onToggle={togglePlan} edits={planEdits}
-              depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
+              depositUsdt={settings.depositUsdt} weights={settings.reversalWeights?.weights} clockOffsetMs={browserClock?.offsetMs ?? 0}
             />
             {manual && (
               <CalculatorCard

@@ -151,7 +151,7 @@ const plan = {
 };
 const reversal = (over: Partial<ReversalRow> = {}): ReversalRow => ({
   id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: {}, reasons: [], calibrated: false, side: "short",
-  a: plan.anchorA, b: plan.anchorB, level: 105.05, oneMinute: "ok", noData: [], since: 1, tp1At: null, ...over,
+  a: plan.anchorA, b: plan.anchorB, level: 105.05, oneMinute: "ok", noData: [], since: 1, tp1At: null, history: null, ...over,
 });
 const changed = (row: ReversalRow) => ({ type: "state" as const, row, memo: {} as ReversalMemo });
 

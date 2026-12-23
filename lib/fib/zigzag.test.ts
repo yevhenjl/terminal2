@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "@/config/defaults";
 import { atrWilder, type Hlc } from "@/lib/indicators/core";
-import { lastSwingLeg, zigzag } from "./zigzag";
+import { lastSwingLeg, zigzag, zigzagWith } from "./zigzag";
 
 const RULE = { atrMult: DEFAULTS.fib.zigzag.atrMult, atrPeriod: DEFAULTS.fib.zigzag.atrPeriod };
 const LEG_RULE = { ...RULE, minLegAtr: DEFAULTS.fib.zigzag.minLegAtr };
@@ -153,4 +153,17 @@ describe("lastSwingLeg", () => {
     const candles = path(TURNS).slice(0, 20);
     expect(lastSwingLeg(candles, LEG_RULE)).toBeNull();
   });
+});
+
+it("one more candle on a known ZigZag gives what reading all of them gives", () => {
+  const candles = path([[0, 100], [30, 108], [55, 101], [90, 112], [120, 104], [160, 109], [199, 97]], [[70, 1.2]]);
+  let confirmed = 0;
+  for (let n = 1; n <= candles.length; n++) {
+    const [before, all] = [candles.slice(0, n - 1), candles.slice(0, n)];
+    const known = zigzag(before, RULE);
+    const full = zigzag(all, RULE);
+    expect(zigzagWith(known, atrWilder(before, RULE.atrPeriod).at(-1) ?? null, all, RULE)).toEqual(full);
+    if (full.pivots.length > known.pivots.length) confirmed++;
+  }
+  expect(confirmed).toBeGreaterThanOrEqual(5);
 });

@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
-import { BarrierSimulator, breakEven, type Barriers } from "./barriers";
+import { BarrierSimulator, type Barriers } from "./barriers";
 import { packMinutes } from "./history";
+import { metricsOf } from "./metrics";
 import { GRID } from "./params";
 import { madeUpMinutes } from "./testing/market";
 
@@ -71,9 +72,12 @@ test("no trade without its whole time in the history, even if a barrier came fir
 
 test("break-even share: the numbers of PRD §12.3, and barriers of different size", () => {
   const costs = { ...FREE, feeBps: 5, slippageBps: 3 };
-  expect(breakEven({ entry: 100, atr: 0.3 }, costs)).toBeCloseTo(0.7167, 4);
-  expect(breakEven({ entry: 100, atr: 0.5 }, costs)).toBeCloseTo(0.63, 10);
-  expect(breakEven({ entry: 100, atr: 1 }, { ...FREE, kTp: 2 })).toBeCloseTo(1 / 3, 10);
+  const at = (atr: number) => ({ event: "impulse5m", symbol: "AUSDT", side: "long" as const, signalTs: 0, entryTs: 0, exitTs: MIN_MS, entry: 100, exit: 101, strength: null, atr, outcome: 1 as const, r: 1 });
+  expect(metricsOf([at(0.3)], costs).breakEvenHitRate).toBeCloseTo(0.7167, 4);
+  expect(metricsOf([at(0.5)], costs).breakEvenHitRate).toBeCloseTo(0.63, 10);
+  expect(metricsOf([at(1)], { ...FREE, kTp: 2 }).breakEvenHitRate).toBeCloseTo(1 / 3, 10);
+  // the stop and the take of a Trade Plan: its own distances, whatever k·ATR₅ is
+  expect(metricsOf([at(1)], costs, () => ({ risk: 2, reward: 1 }))).toMatchObject({ breakEvenHitRate: expect.closeTo(2.13 / 3, 10), costR: expect.closeTo(0.065, 10) });
 });
 
 const MAKER: Barriers = { ...FREE, execution: "makerEntry" };

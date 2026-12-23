@@ -4,7 +4,7 @@
 
 import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
-import { utcDayStart, vwapFrom } from "@/lib/indicators/vwap";
+import { utcDayStart, vwapNow } from "@/lib/indicators/vwap";
 import { approximatePoc } from "@/lib/levels/period";
 import type { ScoredZone } from "@/lib/levels/zones";
 import type { Candle, PlanCosts, ReversalPlan, Side } from "@/lib/types";
@@ -142,7 +142,7 @@ export function beforeZone(tp: [number, number, number], { side, zones, tickSize
  */
 export function minuteLevels(minutes: readonly Candle[], { a, b, atr, entryT }: Pick<PlanInput, "a" | "b" | "atr" | "entryT">): Pick<PlanInput, "anchoredVwap" | "sessionVwap" | "poc"> {
   const reach = (from: number) => minutes.length > 0 && minutes[0].t <= from;
-  const vwap = (from: number) => (reach(from) ? (vwapFrom(minutes, from, DEFAULTS.vwap.bands).at(-1)?.vwap ?? null) : null);
+  const vwap = (from: number) => (reach(from) ? (vwapNow(minutes, from)?.vwap ?? null) : null);
   return {
     anchoredVwap: vwap(a.t), sessionVwap: vwap(utcDayStart(entryT)),
     poc: minutes.length > 0 && minutes[0].t < a.t + M5_MS ? approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr) : null,

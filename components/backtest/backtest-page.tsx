@@ -129,7 +129,7 @@ export function BacktestPage() {
           {run?.result?.status === "error" && (
             <p className="text-sm text-yellow-500" data-testid="backtest-failed">Прогон не закончен: {run.result.error ?? "причина неизвестна"}</p>
           )}
-          {run?.result?.status === "done" && <ReportView key={run.runId} result={run.result} view={view} calibration={calibration?.runId ?? null} onView={show} onCalibrated={() => void settingsChanged()} />}
+          {run?.result?.status === "done" && <ReportView key={run.runId} result={run.result} view={view} calibration={calibration?.runId ?? null} weightsOfE={settings?.reversalWeights?.runId ?? null} onView={show} onCalibrated={() => void settingsChanged()} />}
         </main>
       </div>
     </div>

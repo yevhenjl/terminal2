@@ -54,16 +54,21 @@ export function trueRanges(candles: readonly Hlc[]): number[] {
  * ATRᵢ = ((n − 1) · ATRᵢ₋₁ + TRᵢ) / n (PRD §5, §10.3). Defined from index `n − 1`.
  */
 export function atrWilder(candles: readonly Hlc[], n: number): (number | null)[] {
-  const tr = trueRanges(candles);
-  const out: (number | null)[] = new Array(tr.length).fill(null);
-  if (tr.length < n) return out;
+  const out: (number | null)[] = new Array(candles.length).fill(null);
+  if (candles.length < n) return out;
+  // the true ranges in the same pass: the backtest comes here millions of times
   let prev = 0;
-  for (let i = 0; i < n; i++) prev += tr[i];
-  prev /= n;
-  out[n - 1] = prev;
-  for (let i = n; i < tr.length; i++) {
-    prev = ((n - 1) * prev + tr[i]) / n;
-    out[i] = prev;
+  for (let i = 0; i < candles.length; i++) {
+    const { h, l } = candles[i];
+    let tr = h - l;
+    if (i > 0) {
+      const before = candles[i - 1].c;
+      tr = Math.max(tr, Math.abs(h - before), Math.abs(l - before));
+    }
+    if (i < n) {
+      prev += tr;
+      if (i === n - 1) out[i] = prev /= n;
+    } else out[i] = prev = ((n - 1) * prev + tr) / n;
   }
   return out;
 }

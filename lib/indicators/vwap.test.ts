@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import klines from "@/fixtures/binance/klines-BTCUSDT-5m-120.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
 import type { Candle } from "@/lib/types";
-import { utcDayStart, vwapFrom, vwapOnBars } from "./vwap";
+import { utcDayStart, vwapFrom, vwapNow, vwapOnBars } from "./vwap";
 
 // fixtures/binance/klines-BTCUSDT-5m-120.json is a REST response exactly as Binance sent it; BTCUSDT tick = 0.10
 const candles = parseKlineRows(klines.rows, klines.fetchedAt);
@@ -110,4 +110,15 @@ describe("VWAP on chart bars", () => {
     const bar20 = five.find((b) => b.t === base + 20 * 60_000)!;
     expect(bar20.point.t).toBe(base + 19 * 60_000);
   });
+});
+
+test("the VWAP of now is the last point of the line", () => {
+  for (const n of [1, 2, 40, candles.length]) {
+    const part = candles.slice(0, n);
+    const now = vwapNow(part, candles[0].t)!;
+    const last = vwapFrom(part, candles[0].t, BANDS).at(-1)!;
+    expect([now.vwap, now.vwap + now.sigma]).toEqual([last.vwap, last.upper1]);
+  }
+  expect(vwapNow(candles, candles.at(-1)!.t + 1)).toBeNull();
+  expect(vwapNow(candles.map((k) => ({ ...k, v: 0 })), candles[0].t)).toBeNull();
 });

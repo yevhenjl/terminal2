@@ -714,7 +714,8 @@ export const DEFAULTS = {
     // Runs in the list of the page (PRD §12.5)
     listedRuns: 20,
     // What one run may ask for
-    limits: { symbols: 100, days: 400, horizonBars: 288, topN: 10 },
+    // planCoinDays: coins × days of a run of Reversal Setups, whose baseline takes 23 KB for each (460 MB at the limit)
+    limits: { symbols: 100, days: 400, horizonBars: 288, topN: 10, planCoinDays: 20_000 },
     // History loaded before the period: the 200 closed 15m candles of the warm-up (50 h), and long enough to tell that a
     // coin was listed for the Universe's 3 days
     leadDays: 3,

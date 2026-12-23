@@ -21,6 +21,11 @@ export function packMinutes(candles: readonly Candle[]): Minutes {
   return out;
 }
 
+/** The closed 1m candle number `i`. */
+export const candleAt = (m: Minutes, i: number): Candle => ({
+  t: m.t[i], o: m.o[i], h: m.h[i], l: m.l[i], c: m.c[i], v: m.v[i], qv: m.qv[i], takerBuyQv: m.takerBuyQv[i], trades: m.trades[i], closed: true,
+});
+
 export const buffersOf = (minutes: Minutes): ArrayBuffer[] => COLUMNS.map((key) => minutes[key].buffer as ArrayBuffer);
 
 /** What the replay of one symbol reads. */

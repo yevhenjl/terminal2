@@ -15,6 +15,7 @@ const EVENT_OPTIONS = [
   ["impulse5m", "Импульс ≥5% за 5 минут", undefined], ["breakout15m", "Пробой 15m", undefined],
   ["hint", "Подсказки", "Те, для которых хватает истории: без стакана, ликвидаций, спреда и funding"],
   ["ratingTop", `Топ-${CFG.topN} рейтинга`, "Каждые 5 минут по сделке на первых монетах рейтинга, в сторону рейтинга"],
+  ["reversal", "Развороты", "Триггеры разворота по их плану: вход, SL, TP и время из него, а не из полей ниже. На всех монетах прогона, хотя терминал следит только за кандидатами и открытой монетой"],
 ] as const;
 const percent = (bps: number) => String(Number((bps / 100).toFixed(8)));
 type EventOption = (typeof EVENT_OPTIONS)[number][0];
@@ -50,7 +51,8 @@ export function RunForm({ settings, last, busy, onStart }: {
   }));
   const [execution, setExecution] = useState<BacktestParams["execution"]>(last?.execution ?? "takerTaker");
   const [calibrate, setCalibrate] = useState(last?.calibrate ?? false);
-  const fits = calibrate && events.includes("ratingTop");
+  const fitted = [events.includes("ratingTop") && "рейтинга", events.includes("reversal") && "оценки E"].filter(Boolean);
+  const fits = calibrate && fitted.length > 0;
   const [problem, setProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
@@ -122,11 +124,11 @@ export function RunForm({ settings, last, busy, onStart }: {
           </label>
         ))}
         <label
-          className={`ml-5 flex items-center gap-2 text-sm ${events.includes("ratingTop") ? "" : "text-muted-foreground"}`}
-          title="Ищет веса рейтинга на 30 днях и проверяет их на следующих 7, затем сдвигается на неделю. Нужно не меньше 37 дней, прогон дольше. Настройки меняются, только если вы это подтвердите в отчёте"
+          className={`flex items-center gap-2 text-sm ${fitted.length > 0 ? "" : "text-muted-foreground"}`}
+          title="Ищет веса на 30 днях и проверяет их на следующих 7, затем сдвигается на неделю. Нужно не меньше 37 дней, прогон дольше. Настройки меняются, только если вы это подтвердите в отчёте"
         >
-          <input type="checkbox" checked={fits} disabled={!events.includes("ratingTop")} onChange={(e) => setCalibrate(e.target.checked)} />
-          Подобрать веса рейтинга
+          <input type="checkbox" checked={fits} disabled={fitted.length === 0} onChange={(e) => setCalibrate(e.target.checked)} />
+          Подобрать веса {fitted.length > 0 ? fitted.join(" и ") : "рейтинга"}
         </label>
       </fieldset>
 

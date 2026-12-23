@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { DEFAULTS } from "@/config/defaults";
-import type { BacktestGap, BacktestParams, BacktestReport, Candle, OIPoint, RatingCalibration } from "@/lib/types";
+import type { BacktestGap, BacktestParams, BacktestReport, Candle, OIPoint, RatingCalibration, ReversalReport } from "@/lib/types";
 import { DAY_MS, dayName, dayStart } from "./archive/files";
 import type { ArchiveLoader, History, HistoryGap } from "./archive/loader";
 import type { ArchiveMetrics } from "./archive/parse";
@@ -38,7 +38,7 @@ export function startThread(): SessionThread {
   };
 }
 
-export type RunResult = Pick<BacktestReport, "metrics" | "grid" | "calibration" | "rating" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
+export type RunResult = Pick<BacktestReport, "metrics" | "grid" | "calibration" | "rating" | "reversal" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
 
 /** The calibration in the progress of a run: as much as this many loads or replays of a coin. */
 const CALIBRATION_WORK = 10;
@@ -96,8 +96,8 @@ export async function runBacktest({ params, symbols: chosen, loader, onProgress,
   const empty: string[] = [];
   try {
     worker.post({ type: "params", params });
-    // BTC for β, RS and H20; it may not be a coin of the run
-    if (params.events.includes("hint") || params.events.includes("ratingTop")) {
+    // BTC for β, RS, H20 and E; it may not be a coin of the run
+    if (params.events.some((event) => event === "hint" || event === "ratingTop" || event === "reversal")) {
       const { rows, gaps: found } = await Promise.race([loadMinutes(loader, BENCHMARK, params, signal), failure.promise]);
       const minutes = packMinutes(rows);
       if (!symbols.includes(BENCHMARK)) gaps.push(...ranges(BENCHMARK, "1m", found));
@@ -119,10 +119,10 @@ export async function runBacktest({ params, symbols: chosen, loader, onProgress,
     signal?.removeEventListener("abort", abort);
     worker.stop();
   }
-  const { trades, metrics, grid, skipped, rating } = result!;
+  const { trades, metrics, grid, skipped, rating, reversal } = result!;
   return {
-    trades, metrics, grid, skipped, rating, calibration: rating?.deciles ?? [], gaps, disabled: disabledFor(params),
-    warnings: [...warningsOf(params, symbols, empty, gaps, skipped), ...calibrationWarnings(params, symbols.length - empty.length, rating)],
+    trades, metrics, grid, skipped, rating, reversal, calibration: rating?.deciles ?? [], gaps, disabled: disabledFor(params),
+    warnings: [...warningsOf(params, symbols, empty, gaps, skipped), ...calibrationWarnings(params, symbols.length - empty.length, rating, reversal)],
   };
 }
 
@@ -174,10 +174,16 @@ export function ranges(symbol: string, series: BacktestGap["series"], gaps: read
   return out;
 }
 
-function calibrationWarnings({ calibrate, topN }: BacktestParams, coins: number, rating: RatingCalibration | null): string[] {
+function calibrationWarnings({ calibrate, topN, events }: BacktestParams, coins: number, rating: RatingCalibration | null, reversal: ReversalReport | null): string[] {
   if (!calibrate) return [];
-  if (!rating) return ["Веса рейтинга не подобраны: в неделях проверки или в последних 30 днях меньше " + CFG.minEvents + " сделок"];
-  return coins < 2 * topN ? [`Веса рейтинга подобраны по ${coins} монетам: топ-${topN} это почти все они, и выбирать рейтингу не из чего`] : [];
+  const out: string[] = [];
+  const few = `в неделях проверки или в последних 30 днях меньше ${CFG.minEvents} сделок`;
+  if (events.includes("ratingTop")) {
+    if (!rating) out.push(`Веса рейтинга не подобраны: ${few}`);
+    else if (coins < 2 * topN) out.push(`Веса рейтинга подобраны по ${coins} монетам: топ-${topN} это почти все они, и выбирать рейтингу не из чего`);
+  }
+  if (reversal && !reversal.calibration) out.push(`Веса оценки истощения E не подобраны: ${few}`);
+  return out;
 }
 
 function warningsOf(params: BacktestParams, symbols: readonly string[], empty: readonly string[], gaps: readonly BacktestGap[], skipped: BacktestReport["skipped"]): string[] {
@@ -194,7 +200,10 @@ function warningsOf(params: BacktestParams, symbols: readonly string[], empty: r
   if (partial.size > 0) out.push(`Не за все дни есть свечи: ${[...partial].join(", ")}`);
   if (skipped.unfinished > 0) out.push(`Событий без сделки, потому что история кончается раньше неё: ${skipped.unfinished}`);
   if (skipped.hole > 0) out.push(`Событий без сделки из-за пропущенных минут: ${skipped.hole}`);
-  if (skipped.unfilled > 0) out.push(`Событий без сделки, потому что цена не вернулась к лимиту: ${skipped.unfilled}`);
+  if (skipped.unfilled > 0) {
+    const offered = params.events.includes("reversal") ? " или план разворота его не предлагал" : "";
+    out.push(`Событий без сделки, потому что цена не вернулась к лимиту${offered}: ${skipped.unfilled}`);
+  }
   if (skipped.noAtr > 0) out.push(`Событий без сделки, потому что у новой монеты ещё нет ATR₅: ${skipped.noAtr}`);
   return out;
 }

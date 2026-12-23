@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { defaultSettings } from "@/lib/settings/schema";
 import { SettingsPanel } from "./settings-panel";
 
@@ -169,4 +170,13 @@ test("hints: a rule starts from its defaults; a change saves the whole `hints` m
   expect(onChange).toHaveBeenLastCalledWith({ hints: { H01: h01, H16: { enabled: true, sound: false, minSeverity: "info" } } });
   fireEvent.change(screen.getByLabelText("H04: минимальная важность"), { target: { value: "critical" } });
   expect(onChange).toHaveBeenLastCalledWith({ hints: { H01: h01, H04: { enabled: true, sound: true, minSeverity: "critical" } } });
+});
+
+test("weights of E from a backtest can be given back; without them there is nothing to give back", () => {
+  setup();
+  expect(screen.queryByTestId("reversal-weights")).toBeNull();
+  cleanup();
+  const { onChange } = setup({ settings: { ...defaultSettings(), reversalWeights: { runId: "r1", weights: { ...DEFAULTS.reversal.weights, candle: 50 }, trainedFrom: 1, trainedTo: 2 } } });
+  fireEvent.click(screen.getByRole("button", { name: "Веса оценки истощения E по умолчанию" }));
+  expect(onChange).toHaveBeenCalledWith({ reversalWeights: null });
 });

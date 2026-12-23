@@ -161,7 +161,7 @@ test("trades are read in chunks, in the order they were written", async () => {
     symbol: "AUSDT", event: i === 7000 || i === 9000 ? "hint:H12" : "impulse5m", side: "long" as const, signalTs: i, entryTs: i, entry: 1, exitTs: i, exit: 1, atr: 1, outcome: 0 as const, r: 0, strength: null,
   }));
   store.create("r", request(), NOW);
-  await store.finish("r", { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] }, trades, NOW);
+  await store.finish("r", { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, reversal: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] }, trades, NOW);
   const chunks = [...store.trades("r")];
   expect(chunks.map((chunk) => chunk.length)).toEqual([5000, 5000]);
   expect(chunks.flat().every((trade, i) => trade.signalTs === i && trade.runId === "r")).toBe(true);
@@ -272,3 +272,20 @@ test("days in a row of one reason are one gap", () => {
     { symbol: "A", series: "1m", from: "2026-11-05", to: "2026-11-05", reason: "partial" },
   ]);
 });
+
+test("the plan card speaks from the runs that fit the settings, and again after a run ends", async () => {
+  const { runner, store, over } = setup();
+  const now = { reversalWeights: null, takerFeeBps: 5, impulseMode: "move" as const };
+  const read = vi.spyOn(store, "planHistories");
+  expect(runner.planHistories(now)).toEqual({ long: null, short: null });
+  expect(runner.planHistories({ ...now })).toEqual({ long: null, short: null });
+  expect(read).toHaveBeenCalledTimes(1); // it is asked every second
+  await over(runner.start(request())); // a run without the Reversal Setups says nothing
+  expect(runner.planHistories(now)).toEqual({ long: null, short: null });
+  const { report, trades } = await over(runner.start(request({ events: ["reversal"], baseline: false, to: FROM + 4 * DAY_MS })));
+  expect(trades.length).toBeGreaterThan(2);
+  expect(runner.planHistories(now)).toEqual(report.reversal!.history);
+  expect(runner.planHistories({ ...now, takerFeeBps: 4 })).toEqual({ long: null, short: null });
+  read.mockImplementation(() => { throw new Error("the database is locked"); });
+  expect(runner.planHistories(now)).toEqual({ long: null, short: null });
+}, 30_000);

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DEFAULTS } from "@/config/defaults";
 import { openDb } from "@/lib/db/open";
+import type { PlanHistory } from "@/lib/types";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
 import type { ReversalRow } from "./events";
+import { exhaustionScore } from "./exhaustion";
 import { ReversalJournal } from "./journal";
 import { ON_DEMAND_PROTOCOL, type OnDemandRoute } from "./one-minute-feed";
 import { ReversalEngine, type ReversalEngineOptions, type ReversalMarket, type ReversalStep } from "./reversal-engine";
@@ -35,7 +37,7 @@ function setup(over: Partial<ReversalEngineOptions> = {}) {
       const { closed, forming } = candlesAt(Date.now(), 1, limit);
       return forming ? [...closed.slice(1), forming] : closed;
     },
-    oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, now: () => Date.now(), log,
+    oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, weights: () => DEFAULTS.reversal.weights, planHistory: () => null, now: () => Date.now(), log,
     journal: (entries) => journal.record(entries), loadLatest: (since) => journal.latest(since), ...over,
   });
   engine.start();
@@ -127,6 +129,36 @@ test("rows are sent when they change, a symbol without a Setup as removed; every
   await run(44, [], []);
   expect(steps.flatMap((s) => s.event.removed)).toEqual(["XUSDT"]);
   expect(told()).toEqual([["tp3"], []]);
+});
+
+test("the backtest's history is in the row by its side; H24 is critical only when it confirms a profit", async () => {
+  let short: PlanHistory | null = { n: 1000, tp1Share: 0.73, expectancyR: -0.14, seR: 0.01 };
+  const { steps, engine, journal, run } = setup({ planHistory: (side) => (side === "short" ? short : { n: 1, tp1Share: 1, expectancyR: 1, seR: null }) });
+  await run(23.5, ["XUSDT"], []);
+  expect(engine.rows()).toEqual([expect.objectContaining({ state: "exhaustion", history: short, calibrated: false })]);
+  // a run ends: the row is sent again
+  const before = steps.length;
+  short = { n: 1000, tp1Share: 0.73, expectancyR: 0.14, seR: 0.01 };
+  await run(23.6, ["XUSDT"], []);
+  expect(steps.slice(before).flatMap((s) => s.event.rows)[0]).toMatchObject({ history: short, calibrated: true });
+  await run(24.5, ["XUSDT"], []);
+  const h24 = (list: ReversalStep[]) => list.flatMap((s) => s.hints).filter((h) => h.ruleId === "H24").map((h) => h.severity);
+  expect(h24(steps)).toEqual(["critical"]);
+  expect(journal.latest(0)[0].payload).toMatchObject({ state: "trigger", history: short, calibrated: true });
+
+  const loses = setup({ planHistory: () => ({ n: 1000, tp1Share: 0.73, expectancyR: -0.14, seR: 0.01 }) });
+  vi.setSystemTime(PUMP_AT);
+  await loses.run(24.5, ["XUSDT"], []);
+  expect(h24(loses.steps)).toEqual(["info"]);
+});
+
+test("E is made with the weights of the settings", async () => {
+  const weights = { ...DEFAULTS.reversal.weights, vwap: 0, ema: 0, climax: 0 };
+  const { engine, run } = setup({ weights: () => weights });
+  await run(20.5, ["XUSDT"], []);
+  const [{ e, components }] = engine.rows();
+  expect(e).toBeCloseTo(exhaustionScore(components, weights), 1);
+  expect(Math.abs(e - exhaustionScore(components))).toBeGreaterThan(5);
 });
 
 test("TP1 and the end of a plan are told at the very trade", async () => {

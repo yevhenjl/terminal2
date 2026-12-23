@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { DEFAULTS } from "@/config/defaults";
 import { backtestRequest, GRID } from "@/lib/backtest/params";
 import { defaultSettings } from "@/lib/settings/schema";
-import type { BacktestReport, BacktestRunSummary, BacktestTrade, RatingCalibration, Settings } from "@/lib/types";
+import type { BacktestReport, BacktestRunSummary, BacktestTrade, RatingCalibration, ReversalReport, Settings } from "@/lib/types";
 
 type BacktestResult = BacktestReport & { trades: BacktestTrade[] };
 
@@ -15,6 +16,7 @@ vi.mock("@/components/backtest/r-curve-chart", () => ({
 
 import { BacktestPage } from "./backtest-page";
 import { calibrationReasons } from "./calibration-view";
+import { reversalReasons } from "./reversal-view";
 
 const params: BacktestResult["params"] = backtestRequest.parse({ symbols: ["AUSDT"], from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08") });
 const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
@@ -23,7 +25,7 @@ const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
 });
 const metrics = { n: 1, hitRate: 1, breakEvenHitRate: 0.56, avgR: 0.87, expectancy: 0.87, profitFactor: null, maxDdR: 0, avgMinutes: 1 };
 const result = (over: Partial<BacktestResult>): BacktestResult => ({
-  runId: "r1", params, symbols: ["AUSDT"], status: "done", progress: 1, calibration: [], rating: null, grid: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 },
+  runId: "r1", params, symbols: ["AUSDT"], status: "done", progress: 1, calibration: [], rating: null, reversal: null, grid: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 },
   disabled: [{ component: "Стакан", effect: "нет" }], warnings: ["Не за все дни есть свечи: AUSDT"],
   metrics: { impulse5m: metrics, "breakout15m:breaking": { ...metrics, avgR: -0.4 } },
   trades: [trade({}), trade({ event: "breakout15m:breaking", r: -1, outcome: -1, strength: 71 })], ...over,
@@ -91,7 +93,7 @@ test("the form starts a run with the trader's coins and fee; its progress, then 
   await start();
   await screen.findByTestId("backtest-running");
   expect(calls.find((c) => c.method === "POST")!.body).toEqual({
-    symbols: ["SOLUSDT", "ETHUSDT"], from: params.from, to: params.to, events: ["impulse5m", "breakout15m", "hint", "ratingTop"],
+    symbols: ["SOLUSDT", "ETHUSDT"], from: params.from, to: params.to, events: ["impulse5m", "breakout15m", "hint", "ratingTop", "reversal"],
     kTp: 1.5, kSl: 1, horizonBars: 12, feeBps: 4, makerFeeBps: 0, slippageBps: 3, execution: "makerEntry", calibrate: false,
   });
   expect((screen.getByRole("button", { name: "Прогон идёт" }) as HTMLButtonElement).disabled).toBe(true);
@@ -388,10 +390,10 @@ test("weights that held are applied only after a second press; then the page say
   expect(posts()[0].method).toBe("POST");
 });
 
-test("«Подобрать веса рейтинга» goes with the rating only, and needs 37 days", async () => {
+test("«Подобрать веса» goes with the rating and the Reversal Setups, and needs 37 days", async () => {
   onStart = () => Response.json({ error: "нет" }, { status: 400 });
   render(<BacktestPage />);
-  const box = await screen.findByLabelText<HTMLInputElement>("Подобрать веса рейтинга");
+  const box = await screen.findByLabelText<HTMLInputElement>("Подобрать веса рейтинга и оценки E");
   expect(box.checked).toBe(false);
   fireEvent.click(box);
   fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-11-01" } });
@@ -404,7 +406,99 @@ test("«Подобрать веса рейтинга» goes with the rating only
   await waitFor(() => expect(sent()).toMatchObject({ calibrate: true }));
   await screen.findByTestId("backtest-error");
   fireEvent.click(screen.getByLabelText("Топ-5 рейтинга"));
+  expect(screen.getByLabelText("Подобрать веса оценки E")).toMatchObject({ checked: true, disabled: false });
+  fireEvent.click(screen.getByLabelText("Развороты"));
   expect(box).toMatchObject({ checked: false, disabled: true });
   await start();
   await waitFor(() => expect(sent()).toMatchObject({ calibrate: false }));
+});
+
+/** A report of the Reversal Setups: 300 trades of each variant that lose 0.24 R after costs and nothing before them. */
+const reversalOf = (over: Partial<ReversalReport> = {}): ReversalReport => {
+  const stats = { n: 300, hitRate: 0.73, avgR: -0.24, seR: 0.01, grossR: -0.01, grossSeR: 0.01, baseline: { n: 300, avgR: -0.24, edgeR: 0, edgeSeR: 0.01, grossEdgeR: 0, grossEdgeSeR: 0.01 } };
+  const none = { n: 0, hitRate: 0, avgR: 0, seR: null, grossR: 0, grossSeR: null, baseline: null };
+  const deciles = [{ decile: 1, n: 90, hitRate: 0.78, expectancyR: -0.3, seR: 0.02, grossR: 0.01, grossSeR: 0.02, from: 0, to: 15.5 }];
+  return {
+    variants: (["short", "long"] as const).flatMap((side) => [false, true].flatMap((paying) => (["takerTaker", "makerEntry"] as const).flatMap((execution) =>
+      (["tp1", "split"] as const).map((exit) => ({ side, paying, execution, exit, stats: paying && side === "long" ? none : stats }))))),
+    deciles: { short: deciles, long: deciles }, history: { short: { n: 300, tp1Share: 0.73, expectancyR: -0.18, seR: 0.01 }, long: null }, tp1BelowCosts: { short: 0.56, long: null }, calibration: null, ...over,
+  };
+};
+const ofE = (passed: boolean): NonNullable<ReversalReport["calibration"]> => {
+  const stats = { n: 900, hitRate: 0.7, avgR: passed ? 0.1 : -0.2, seR: 0.01, grossR: 0.05, grossSeR: 0.01 };
+  const w = DEFAULTS.reversal.weights;
+  return {
+    weights: { ...w, candle: 40 }, currentWeights: w, inSample: stats, fitted: stats, grossFitted: stats, current: stats, any: stats,
+    windows: [{ from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08"), weights: w, inSampleR: 0.1, outOfSampleR: -0.2 }],
+    gainR: 0.01, gainSeR: 0.02, inSampleDeciles: [], deciles: [], verdict: { monotonic: passed, positive: passed, better: passed, overfit: false }, passed,
+  };
+};
+const reversalRun = (over: Partial<ReversalReport> = {}) => result({
+  reversal: reversalOf(over), metrics: { impulse5m: metrics, "reversal:short": { ...metrics, breakEvenHitRate: 1.02 }, "reversal:long": metrics },
+  trades: [trade({}), trade({ event: "reversal:short", side: "short", strength: 72 })],
+});
+
+test("the Reversal Setups: every way in and out, the deciles of E, and that nothing earns", async () => {
+  runs.set("r1", reversalRun());
+  render(<BacktestPage />);
+  const section = await screen.findByTestId("reversal-report");
+  expect(screen.getByTestId("reversal-verdict").textContent).toBe("Ни один способ входа и выхода не даёт прибыли, которая была бы больше своей ошибки.");
+  const rows = (id: string) => [...screen.getByTestId(id).querySelectorAll("tbody tr")].map((r) => r.querySelector("th")!.textContent);
+  expect(rows("reversal-variants")).toHaveLength(8);
+  expect(rows("reversal-variants")[0]).toBe("Шорт по рынку, весь выход на TP1");
+  expect(rows("reversal-variants")[7]).toBe("Лонг лимитом, частями 50/30/20");
+  expect(screen.getByTestId("reversal-on-card").textContent).toMatch(/^Шорт: у 56% планов до TP1 ближе, чем стоят издержки.* вход по рынку даёт: шорт -0\.18 ± 0\.02 R\./);
+  expect(rows("reversal-paying")).toHaveLength(4); // of the longs no plan pays
+  expect(section.querySelectorAll("[data-testid=calibration-deciles]")).toHaveLength(2);
+  expect(screen.queryByTestId("reversal-calibration")).toBeNull();
+  // a take nearer than the costs can never pay
+  expect(screen.getAllByTestId("metrics-row").find((r) => r.dataset.event === "reversal:short")!.textContent).toContain("> 100%");
+
+  // the section goes with its events
+  fireEvent.click(screen.getByRole("button", { name: "Импульс" }));
+  expect(screen.queryByTestId("reversal-report")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Разворот в шорт" }));
+  expect(screen.getByTestId("reversal-report")).toBeDefined();
+  await waitFor(() => expect(screen.getByTestId("backtest-deciles").textContent).toContain("Триггеры разворота по децилям E"));
+  expect(screen.getAllByTestId("decile-row")).toHaveLength(1);
+});
+
+test("few trades prove nothing, and a profit beyond its error is named", async () => {
+  const { variants } = reversalOf();
+  const few = variants.map((v) => ({ ...v, stats: { ...v.stats, n: 40, avgR: 0.5 } }));
+  runs.set("r1", reversalRun({ variants: few }));
+  render(<BacktestPage />);
+  expect((await screen.findByTestId("reversal-verdict")).textContent).toContain("мало");
+  cleanup();
+  runs.set("r1", reversalRun({ variants: variants.map((v, i) => (i === 1 ? { ...v, stats: { ...v.stats, avgR: 0.05 } } : v)) }));
+  render(<BacktestPage />);
+  expect((await screen.findByTestId("reversal-verdict")).textContent).toBe("Прибыль больше своей ошибки: Шорт по рынку, частями 50/30/20. Проверьте это на другом периоде.");
+});
+
+test("the weights of E: refused with the reasons, or applied after a second press", async () => {
+  runs.set("r1", reversalRun({ calibration: ofE(false) }));
+  render(<BacktestPage />);
+  expect((await screen.findByTestId("reversal-calibration-verdict")).textContent).toContain(
+    "не стоит: успех и средний R не растут от дециля к децилю; сделки с E от 60 не зарабатывают после издержек; результат не лучше, чем с весами прогона: разница в пределах ошибки.",
+  );
+  expect(screen.queryByRole("button", { name: "Применить веса E" })).toBeNull();
+  cleanup();
+
+  const calibration = ofE(true);
+  runs.set("r1", reversalRun({ calibration }));
+  onApply = () => {
+    settings = { reversalWeights: { runId: "r1", weights: calibration.weights, trainedFrom: 1, trainedTo: 2 } };
+    return Response.json({});
+  };
+  render(<BacktestPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Применить веса E" }));
+  fireEvent.click(screen.getByRole("button", { name: "Заменить" }));
+  expect((await screen.findByTestId("calibration-applied")).textContent).toContain("оценке истощения E");
+  expect(calls.filter((c) => c.url.endsWith("/calibration"))).toEqual([{ method: "POST", url: "/api/backtest/r1/calibration", body: { of: "reversal" } }]);
+});
+
+test("why the weights of E are not better", () => {
+  const verdict = { monotonic: true, positive: true, better: false, overfit: false };
+  expect(reversalReasons({ verdict, gainR: -0.1, gainSeR: 0.01 })).toEqual([expect.stringContaining("хуже")]);
+  expect(reversalReasons({ verdict, gainR: 0.2, gainSeR: null })).toEqual([expect.stringContaining("мало дней")]);
 });

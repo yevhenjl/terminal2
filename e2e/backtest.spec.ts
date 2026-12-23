@@ -72,7 +72,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
   try {
     const api = `${server.origin}/api/backtest`;
     const post = (body: unknown) => fetch(api, { method: "POST", body: JSON.stringify(body) });
-    const body = { symbols: [SYMBOL], from: FROM, to: FROM + 3 * DAY_MS, events: ["breakout15m", "impulse5m", "hint", "ratingTop"] };
+    const body = { symbols: [SYMBOL], from: FROM, to: FROM + 3 * DAY_MS, events: ["breakout15m", "impulse5m", "hint", "ratingTop", "reversal"] };
     // the trader's own weights are what SR is made of
     const srWeights = { ...DEFAULTS.rating.weights, eff: DEFAULTS.rating.weights.eff - 5, act: DEFAULTS.rating.weights.act + 5 };
     expect((await fetch(`${server.origin}/api/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ srWeights }) })).status).toBe(200);
@@ -81,7 +81,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect((await fetch(`${api}/nothing`)).status).toBe(404);
     expect((await fetch(`${api}/nothing/stream`)).status).toBe(404);
     expect((await post({ ...body, calibrate: true })).status).toBe(400); // three days are no training
-    expect((await fetch(`${api}/nothing/calibration`, { method: "POST" })).status).toBe(404);
+    expect((await fetch(`${api}/nothing/calibration`, { method: "POST", body: JSON.stringify({ of: "rating" }) })).status).toBe(404);
 
     const run = async () => {
       server.shut();
@@ -105,7 +105,10 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect(report).toMatchObject({ status: "done", symbols: [SYMBOL], params: { feeBps: 5, impulseMode: "move", rating: { weights: srWeights } } });
     expect(report.trades.length).toBeGreaterThan(10);
     expect(new Set(Object.keys(report.metrics).map((event) => event.split(":")[0]))).toEqual(new Set(body.events));
-    expect(report.grid).toHaveLength(36 * Object.keys(report.metrics).length);
+    // a Reversal Setup has the stop and the takes of its own plan
+    const barriers = Object.keys(report.metrics).filter((event) => !event.startsWith("reversal"));
+    expect(report.grid).toHaveLength(36 * barriers.length);
+    expect(report.reversal!.variants).toHaveLength(16);
     expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07 и H13 отключены");
 
     const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
@@ -113,7 +116,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
 
     // a run without a calibration has nothing to apply, and the settings stay
     const settings = async () => (await fetch(`${server.origin}/api/settings`)).json() as Promise<Settings>;
-    expect((await fetch(`${api}/${report.runId}/calibration`, { method: "POST" })).status).toBe(409);
+    expect((await fetch(`${api}/${report.runId}/calibration`, { method: "POST", body: JSON.stringify({ of: "rating" }) })).status).toBe(409);
     expect(await settings()).toMatchObject({ srWeights, srCalibration: null });
 
     const again = (await run()).report;
@@ -155,6 +158,7 @@ test("the page: a run shows its progress, then its results; a click on a trade o
     await expect(page.locator('[data-testid="metrics-row"][data-event="breakout15m:breaking"]')).toBeVisible();
     await expect(page.getByTestId("r-curve").locator("canvas").first()).toBeVisible();
     await expect(page.getByTestId("decile-row").first()).toBeVisible();
+    await expect(page.getByTestId("reversal-variants").locator("tbody tr")).toHaveCount(8);
     await expect(page.getByTestId("run-row")).toHaveCount(2);
 
     // the form came back with the run's own parameters

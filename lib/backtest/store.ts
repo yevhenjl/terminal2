@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import type Database from "better-sqlite3";
 import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
+import type { PlanHistories } from "./plan-history";
 import type { RunTrade } from "./session";
 
 // Trades written in one transaction or read at once; between two chunks the screener, on the same thread, gets its turn
@@ -15,9 +16,9 @@ interface RunRow {
 }
 
 /** What is written once a run is over. */
-export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "grid" | "calibration" | "rating" | "disabled" | "gaps" | "skipped" | "warnings">;
+export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "grid" | "calibration" | "rating" | "reversal" | "disabled" | "gaps" | "skipped" | "warnings">;
 
-const EMPTY: StoredReport = { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] };
+const EMPTY: StoredReport = { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, reversal: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] };
 
 /** `backtest_runs` and `backtest_trades` (PRD §12.5). */
 export class BacktestStore {
@@ -74,6 +75,13 @@ export class BacktestStore {
       params: JSON.parse(params) as BacktestParams,
       n: metrics === null ? 0 : Object.values(JSON.parse(metrics) as Record<string, BacktestMetrics>).reduce((sum, m) => sum + m.n, 0),
     }));
+  }
+
+  /** What the finished runs of the Reversal Setups say of their plans, newest first. */
+  planHistories(limit: number): { params: BacktestParams; history: PlanHistories }[] {
+    const rows = this.db.prepare(`SELECT params, json_extract(report, '$.reversal.history') AS history FROM backtest_runs
+      WHERE status = 'done' AND history IS NOT NULL ORDER BY created_ts DESC, rowid DESC LIMIT ?`).all(limit) as { params: string; history: string }[];
+    return rows.map(({ params, history }) => ({ params: JSON.parse(params) as BacktestParams, history: JSON.parse(history) as PlanHistories }));
   }
 
   /** The trades of a run in the order of their entries, a chunk at a time: a run may have millions. Of all events or of `events` only. */

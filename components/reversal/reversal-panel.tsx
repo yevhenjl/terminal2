@@ -9,7 +9,7 @@ import { plainPrice } from "@/lib/chart/price-format";
 import { useNow } from "@/lib/chart/use-now";
 import { useBookWalls } from "@/lib/reversal/book-walls";
 import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
-import { COMPONENT_LABEL, outcomeText, reversalTone, tradeWord, verdict } from "@/lib/reversal/labels";
+import { COMPONENT_LABEL, historyText, outcomeText, reversalTone, tradeWord, verdict } from "@/lib/reversal/labels";
 import { costShare, paysOff } from "@/lib/reversal/plan";
 import { breakEvenPrice, limitEntry, minLeverage, wallsBeyond, type ChartPlan, type PlanEdits } from "@/lib/reversal/plan-lines";
 import { useServerStream } from "@/lib/stream/use-server-stream";
@@ -41,6 +41,8 @@ export interface ReversalPanelProps {
   edits: PlanEdits;
   /** Setting `depositUsdt`; 0 = not set. */
   depositUsdt: number;
+  /** Weights of E that the server works with. */
+  weights?: ReversalComponents;
   /** Exchange clock minus ours, ms. */
   clockOffsetMs: number;
 }
@@ -49,7 +51,7 @@ export interface ReversalPanelProps {
  * The verdict on a strong move (PRD §4 «Плашка разворота», §10.7), above the hint cards: the state and E as the server sent
  * them (ADR-0002), and under it the card of the plan. Only the badge and the buttons take the pointer.
  */
-export function ReversalPanel({ row, ended, show, replaced = false, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
+export function ReversalPanel({ row, ended, show, replaced = false, onToggle, edits, depositUsdt, weights = CFG.weights, clockOffsetMs }: ReversalPanelProps) {
   const offline = useOffline();
   if (!row && !ended) return null;
   return (
@@ -71,7 +73,7 @@ export function ReversalPanel({ row, ended, show, replaced = false, onToggle, ed
         </p>
       )}
       {show && !replaced && row && (row.state === "exhaustion" || row.state === "trigger") && (
-        <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs} />
+        <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} weights={weights} clockOffsetMs={clockOffsetMs} />
       )}
     </>
   );
@@ -93,7 +95,7 @@ function Badge({ row, show, onToggle }: Pick<ReversalPanelProps, "show" | "onTog
   );
 }
 
-function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanelProps, "edits" | "depositUsdt" | "clockOffsetMs"> & { row: ReversalRow }) {
+function PlanCard({ row, edits, depositUsdt, weights, clockOffsetMs }: Pick<ReversalPanelProps, "edits" | "depositUsdt" | "clockOffsetMs"> & { row: ReversalRow; weights: ReversalComponents }) {
   const levels = useSyncExternalStore(edits.subscribe, () => edits.get(row.id), () => null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `levels` is what `apply` reads from the store
   const plan = useMemo(() => (row.state === "trigger" ? edits.apply(row) : null), [row, edits, levels]);
@@ -108,9 +110,9 @@ function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanel
           onReset={levels ? () => edits.set(row.id, null) : null}
         />
       )}
-      <Exhaustion row={row} />
+      <Exhaustion row={row} weights={weights} />
       <Walls row={row} />
-      <p className="text-muted-foreground" data-testid="reversal-history">В похожих случаях: нет данных{!row.calibrated && ", не откалиброван бэктестом"}</p>
+      <History row={row} />
     </section>
   );
 }
@@ -181,13 +183,13 @@ function Line({ name, testId, children }: { name: string; testId: string; childr
 }
 
 /** E by its components, each as the server scored it: 0 to the full weight, or «нет данных». */
-function Exhaustion({ row }: { row: ReversalRow }) {
+function Exhaustion({ row, weights }: { row: ReversalRow; weights: ReversalComponents }) {
   return (
     <ul className="grid grid-cols-2 gap-x-3" data-testid="reversal-components" aria-label="Из чего сложилась оценка истощения">
       {COMPONENTS.map((key) => {
         const value = row.components[key];
         return (
-          <li key={key} className="flex items-center gap-1.5" data-component={key} title={`${COMPONENT_LABEL[key]}: вес ${CFG.weights[key]}`}>
+          <li key={key} className="flex items-center gap-1.5" data-component={key} title={`${COMPONENT_LABEL[key]}: вес ${weights[key]}`}>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{COMPONENT_LABEL[key]}</span>
             {value === undefined ? <span className="text-muted-foreground/70">нет данных</span> : (
               <>
@@ -201,6 +203,16 @@ function Exhaustion({ row }: { row: ReversalRow }) {
         );
       })}
     </ul>
+  );
+}
+
+/** What the backtest gave for such plans on this side (PRD §10.7). */
+function History({ row }: { row: ReversalRow }) {
+  const { text, verdict: judged, tone } = historyText(row);
+  return (
+    <p className="text-muted-foreground" data-testid="reversal-history" title="Последний бэктест разворотов с вашими комиссией и весами и обычным проскальзыванием: вход по рынку, весь выход на TP1. R здесь это риск плана вместе с издержками, стоп равен −1R">
+      {text}<span className={tone}>{judged}</span>
+    </p>
   );
 }
 

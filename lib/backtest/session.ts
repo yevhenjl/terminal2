@@ -1,5 +1,5 @@
 import { DEFAULTS } from "@/config/defaults";
-import type { BacktestGridCell, BacktestMetrics, BacktestParams, BacktestReport, BacktestTrade, BreakoutState, RatingCalibration, Side } from "@/lib/types";
+import type { BacktestGridCell, BacktestMetrics, BacktestParams, BacktestReport, BacktestTrade, BreakoutState, RatingCalibration, ReversalReport, Side } from "@/lib/types";
 import { BarrierSimulator, entryTimeOf, type Barriers, type Entry, type Outcomes, type Skip } from "./barriers";
 import { Baseline } from "./baseline";
 import { calibrate, RatingSnapshots, type Mode, type Snapshot } from "./calibration";
@@ -13,6 +13,7 @@ import { byEntry, byText } from "./order";
 import { GRID } from "./params";
 import { SymbolRating, TopLists, type Rated } from "./rating-top";
 import { replay, type Replayed } from "./replay";
+import { ReversalStudy } from "./reversal-study";
 
 export type RunTrade = Omit<BacktestTrade, "runId">;
 
@@ -29,6 +30,7 @@ export interface SessionResult {
   grid: BacktestGridCell[];
   skipped: BacktestReport["skipped"];
   rating: RatingCalibration | null;
+  reversal: ReversalReport | null;
 }
 
 /** From the worker: how far the current symbol is (0…1), that it is done, how far the calibration is, and the result after `finish`. */
@@ -44,7 +46,7 @@ const SIDES: readonly Side[] = ["long", "short"];
 const TRADED: readonly BreakoutState[] = DEFAULTS.backtest.breakoutStates;
 
 /** What a tracker's event is worth trading as, for the events the run asked for; null for the rest (the end of a row). */
-export function entryOf({ kind, ts, event }: Replayed, events: BacktestParams["events"]): Entry | null {
+export function entryOf({ kind, ts, event }: Exclude<Replayed, { kind: "reversal" }>, events: BacktestParams["events"]): Entry | null {
   if (kind === "hint") return { event: `hint:${event.hint.ruleId}`, side: event.side, signalTs: ts, strength: null };
   if (kind === "impulse5m") {
     return events.includes(kind) && event.type === "raised" ? { event: kind, side: event.row.side, signalTs: ts, strength: null } : null;
@@ -63,6 +65,7 @@ type Picked = Rated & { trade: RunTrade | Skip; sample: Sample | null };
 export class BacktestSession {
   private setup: {
     params: BacktestParams; variants: readonly Barriers[]; baseline: Baseline | null; top: TopLists<Picked>; snapshots: RatingSnapshots | null;
+    reversals: ReversalStudy | null;
   } | null = null;
   private benchmark: Benchmark | null = null;
   private trades: RunTrade[] = [];
@@ -81,7 +84,8 @@ export class BacktestSession {
         params, variants, top: new TopLists(params.topN),
         // the last event enters at `to`
         baseline: params.baseline ? new Baseline(params.from, params.to, variants.length) : null,
-        snapshots: params.calibrate ? new RatingSnapshots(params.from, params.to) : null,
+        reversals: params.events.includes("reversal") ? new ReversalStudy(params, (reason) => { this.skipped[reason]++; }) : null,
+        snapshots: params.calibrate && params.events.includes("ratingTop") ? new RatingSnapshots(params.from, params.to) : null,
       };
       return;
     }
@@ -91,7 +95,7 @@ export class BacktestSession {
     else this.reply({ type: "result", result: this.finish(this.setup) });
   }
 
-  private run(history: SymbolHistory, { params, variants, baseline, top, snapshots }: NonNullable<typeof this.setup>): void {
+  private run(history: SymbolHistory, { params, variants, baseline, top, snapshots, reversals }: NonNullable<typeof this.setup>): void {
     const { symbol, minutes } = history;
     const simulator = new BarrierSimulator(minutes, variants);
     const last = minutes.t.at(-1) ?? 0;
@@ -102,6 +106,7 @@ export class BacktestSession {
     /** What an entry at the current bar gives on either side; null when there is none. */
     const scratch = { long: empty(), short: empty() };
     const ratings = snapshots?.coin(symbol) ?? null;
+    const setups = reversals?.coin(history, this.benchmark) ?? null;
     /** Entries at which this coin itself is part of the baseline. */
     const counted = new Set<number>();
     const own: Sample[] = [];
@@ -117,12 +122,15 @@ export class BacktestSession {
 
     replay(history, {
       // the direction and s_setup of the rating come from the Signals, whether or not they are measured themselves
-      impulse: wants("impulse5m") || rating !== null,
+      // and a Reversal Setup may begin with an Impulse
+      impulse: wants("impulse5m") || rating !== null || setups !== null,
       breakout: wants("breakout15m") || wants("hint") || rating !== null,
       impulseMode: params.impulseMode,
       ...(wants("hint") && { hints: (oi) => new HintReplay(history, oi, this.benchmark, params.rating.thresholds.chopThreshold, params.from - HINT_LEAD_MS) }),
+      ...(setups && { reversal: setups.reversal }),
       onDay: (day) => this.reply({ type: "progress", symbol, part: (day - history.from) / Math.max(1, last - history.from) }),
       onBar: (bar) => {
+        if (setups && bar.inUniverse) setups.member(bar.t);
         const simulated = (baseline || ratings) && bar.inUniverse && bar.t >= params.from && bar.t <= params.to
           // the reasons for no entry are those of the coin and the moment, not of the side
           && !SIDES.map((side) => simulator.outcomes(bar.t, side, scratch[side])).some(Boolean);
@@ -146,6 +154,7 @@ export class BacktestSession {
         }
       },
     }, (replayed) => {
+      if (replayed.kind === "reversal") return setups?.trigger(replayed.event);
       // the days before the period only bring the state machines up to date
       if (!inPeriod(replayed.ts)) return;
       // a Hint may speak of any coin on the chart; the ones outside the Universe are not what the terminal is for
@@ -167,7 +176,7 @@ export class BacktestSession {
     else this.samples.set(sample.event, [sample]);
   }
 
-  private finish({ params, baseline, top, snapshots }: NonNullable<typeof this.setup>): SessionResult {
+  private finish({ params, baseline, top, snapshots, reversals }: NonNullable<typeof this.setup>): SessionResult {
     for (const picked of top.all()) this.keep(picked);
     this.trades.sort(byEntry);
     const metrics = metricsByEvent(this.trades, params);
@@ -180,7 +189,14 @@ export class BacktestSession {
         if (stats) grid.push({ event, ...cell, ...stats });
       });
     }
-    const rating = snapshots && calibrate({ table: snapshots.table(), params, onProgress: (part) => this.reply({ type: "calibrating", part }) });
-    return { trades: this.trades, metrics, grid, skipped: this.skipped, rating };
+    // the calibration of E is a small part of the work when both are asked for
+    const share = snapshots && reversals ? 0.8 : 1;
+    const rating = snapshots && calibrate({ table: snapshots.table(), params, onProgress: (part) => this.reply({ type: "calibrating", part: share * part }) });
+    const study = reversals?.finish((part) => this.reply({ type: "calibrating", part: snapshots ? share + (1 - share) * part : part })) ?? null;
+    if (study) {
+      Object.assign(metrics, study.metrics);
+      this.trades = [...this.trades, ...study.trades].sort(byEntry);
+    }
+    return { trades: this.trades, metrics, grid, skipped: this.skipped, rating, reversal: study?.report ?? null };
   }
 }

@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { backtestRequest } from "@/lib/backtest/params";
 import { openDb } from "@/lib/db/open";
 import { SettingsStore } from "@/lib/settings/store";
@@ -22,8 +23,10 @@ test("a confirmed calibration changes the settings; one that failed leaves them 
       deciles: [{ decile: 10, n: 300, hitRate: 0.7, expectancyR: 0.1, seR: 0.01, grossR: 0.4, grossSeR: 0.01, from: 50, to: 80 }],
     },
   });
-  const post = () => POST(new Request("http://localhost/"), { params: Promise.resolve({ runId: "r1" }) });
+  const post = (body: unknown = { of: "rating" }) => POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ runId: "r1" }) });
 
+  expect((await post({})).status).toBe(400);
+  expect((await post({ of: "everything" })).status).toBe(400);
   h.report.mockReturnValue(null);
   expect((await post()).status).toBe(404);
   h.report.mockReturnValue(report(false));
@@ -37,4 +40,11 @@ test("a confirmed calibration changes the settings; one that failed leaves them 
   expect(applied.status).toBe(200);
   expect(await applied.json()).toEqual(store.get());
   expect(store.get()).toMatchObject({ srWeights: weights, directionMode: "meanReversion", srCalibration: { runId: "r1", deciles: [{ decile: 10, from: 60, to: 90, expectancyR: 0.1 }] } });
+
+  // the weights of E of the same run are another matter
+  expect((await post({ of: "reversal" })).status).toBe(409);
+  const { reversal: { weights: ofE } } = DEFAULTS;
+  h.report.mockReturnValue({ ...report(false), reversal: { calibration: { passed: true, weights: { ...ofE, candle: 50 } } } });
+  expect((await post({ of: "reversal" })).status).toBe(200);
+  expect(store.get()).toMatchObject({ srWeights: weights, reversalWeights: { runId: "r1", weights: { ...ofE, candle: 50 } } });
 });
