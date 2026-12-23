@@ -53,7 +53,7 @@ test("the recording: H12 once a candle from the middle of it on, H15 at the clos
   // 119 diverges too, but comes within the 3 candles of 118
   expect(of("H15").map((h) => [at(h), h.payload.side])).toEqual([[27, "short"], [35, "short"], [71, "short"], [101, "short"], [118, "long"]]);
   expect(of("H15").every((h) => h.ts === h.candleTime! + M5)).toBe(true);
-  expect(of("H15")[0]).toMatchObject({ severity: "warning", text: "Дивергенция цены и CVD: новый максимум только у цены" });
+  expect(of("H15")[0]).toMatchObject({ severity: "info", text: "Дивергенция цены и CVD: новый максимум только у цены" });
   expect(of("H15")[4].text).toBe("Дивергенция цены и CVD: новый минимум только у цены");
 
   expect(of("H17").map((h) => (h.ts - T0) / M5 - 1)).toEqual([22, 60, 79, 94]);
