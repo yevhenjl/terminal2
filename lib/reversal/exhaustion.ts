@@ -94,7 +94,11 @@ export function isTrendFed({ up, a, b, closed5m, oiLegPct }: ExhaustionInput): b
 
 const withForming = (closed: readonly Candle[], forming: Candle | null): readonly Candle[] => (forming ? [...closed, forming] : closed);
 
-/** The candles up to the one of B; on 1m, up to the minute of B's 5m candle that made the extreme. */
+/**
+ * The candles up to the one of B; on 1m, up to the minute of B's 5m candle that made the extreme. A top made in the first
+ * seconds of a 5m candle comes before its minute does: then every candle before it, or the components that stand on the 1m
+ * candles would fall out for those seconds and «Истощение» with them.
+ */
 export function upToTop(candles: readonly Candle[], { up, b }: Pick<Move, "up" | "b">): Candle[] {
   let top = -1;
   for (let i = 0; i < candles.length; i++) {
@@ -102,7 +106,7 @@ export function upToTop(candles: readonly Candle[], { up, b }: Pick<Move, "up" |
     if (k.t < b.t || k.t >= b.t + M5_MS) continue;
     if (top < 0 || (up ? k.h > candles[top].h : k.l < candles[top].l)) top = i;
   }
-  return candles.slice(0, top + 1);
+  return top < 0 ? candles.filter((k) => k.t < b.t) : candles.slice(0, top + 1);
 }
 
 /** (B − session VWAP) / σ as the line stood at B: from 1m candles like the chart's, from 5m ones until those are loaded. */

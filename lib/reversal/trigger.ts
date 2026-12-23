@@ -18,15 +18,13 @@ const CFG = DEFAULTS.reversal;
  * candles up to the top. Null without candles at the top.
  */
 export function structureLevel(closed1m: readonly Candle[], move: Pick<Move, "up" | "a" | "b">): number | null {
-  const { up, a, b } = move;
+  const { up, a } = move;
   const candles = closed1m.slice(-CFG.trigger.structureBars);
   const lows = zigzag(candles, DEFAULTS.fib.zigzag).pivots
     .filter((p) => p.kind === (up ? "low" : "high") && candles[p.index].t >= a.t)
     .map((p) => p.price);
   for (let j = lows.length - 1; j >= 0; j--) if (beyond(up, lows[j], lows[j - 1] ?? a.price)) return lows[j];
-  const toTop = upToTop(candles, move);
-  // the minute of the top may not be among them yet
-  const top = (toTop.length > 0 ? toTop : candles.filter((k) => k.t < b.t)).filter((k) => k.t >= a.t).slice(-CFG.trigger.straightBars);
+  const top = upToTop(candles, move).filter((k) => k.t >= a.t).slice(-CFG.trigger.straightBars);
   if (top.length === 0) return null;
   return up ? Math.min(...top.map((k) => k.l)) : Math.max(...top.map((k) => k.h));
 }
