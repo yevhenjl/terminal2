@@ -94,3 +94,18 @@ test("the labels stand left of the trigger candle, clear of the column of other 
   expect(primitive.lineAt(760, 385)).toBe("sl");
   expect(primitive.lineAt(740, 385)).toBeNull();
 });
+
+test("the manual calculator: the entry alone until the stop is there; a plan of long ago does not squeeze the scale", () => {
+  const primitive = attached();
+  primitive.setFrame({ plan: null, cancelled: false, trigger: null, entry: { price: 105, t: 1_440_000 }, manual: true, candleMs: M5 });
+  expect(primitive.priceAxisViews().map((v) => v.text())).toEqual(["105.00"]);
+  expect(primitive.lineAt(500, 500)).toBeNull();
+  expect(primitive.levels()).toEqual([]);
+  expect(primitive.autoscaleInfo(0, 100)).toBeNull();
+  primitive.setFrame({ plan, cancelled: false, trigger: null, manual: true, candleMs: M5 });
+  expect(primitive.lineAt(500, 385)).toBe("sl");
+  expect(primitive.autoscaleInfo(4, 100)).not.toBeNull();
+  expect(primitive.autoscaleInfo(5, 100)).toBeNull(); // its candle is left of the view
+  primitive.setFrame({ plan, cancelled: false, trigger: null, candleMs: M5 });
+  expect(primitive.autoscaleInfo(5, 100)).not.toBeNull();
+});

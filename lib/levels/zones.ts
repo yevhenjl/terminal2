@@ -6,6 +6,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { atrWilder } from "@/lib/indicators/core";
 import type { Candle, HtfTF, Side } from "@/lib/types";
+import { periodLevels } from "./period";
 
 const CFG = DEFAULTS.levels;
 
@@ -275,6 +276,18 @@ export function zoneStrength(zone: Pick<HtfZone, "reactions" | "tests" | "roleCh
 export interface ScoredZone extends Band {
   role: ZoneRole;
   strength: number;
+}
+
+/**
+ * Every live HTF Zone with its Zone Strength (PRD §5 Layer 2) as the screener and the Trade Plan know it: the confluences are the
+ * period levels of the same candles and round numbers (the naked POC and the Fib zone belong to a chart).
+ */
+export function scoredZones(candles: readonly Candle[], htf: HtfTF, nowMs: number): ScoredZone[] {
+  const model = buildZones(candles.filter((k) => k.closed), htf, DEFAULTS.levels.atrPeriod);
+  if (!model) return [];
+  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
+  const prices = p ? [p.ph, p.pl, p.o, p.pm] : [];
+  return model.zones.map((z) => ({ lo: z.lo, hi: z.hi, role: z.role, strength: zoneStrength(z, countConfluences(z, { periodLevels: prices })) }));
 }
 
 export interface ShownZone extends Band {

@@ -7,11 +7,15 @@ import type { Wall } from "@/lib/book/walls";
 import { plainPrice } from "@/lib/chart/price-format";
 import { roundToTick } from "@/lib/fib/levels";
 import type { ReversalPlan, Side } from "@/lib/types";
+import type { ReversalRow } from "./events";
 import type { Point } from "./leg";
 import { breakEven, replan } from "./plan";
 
 const CFG = DEFAULTS.reversal;
 const MIN_MS = 60_000;
+
+/** What the chart needs of a plan: a Reversal Setup of the server, or a plan of the manual calculator. */
+export type ChartPlan = Pick<ReversalRow, "id" | "symbol" | "state" | "plan" | "level" | "b" | "tp1At"> & { manual?: boolean };
 
 /** A line of the plan that can be dragged. */
 export const PLAN_LINES = ["sl", "tp1", "tp2", "tp3"] as const;

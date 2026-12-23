@@ -11,7 +11,7 @@ import { useBookWalls } from "@/lib/reversal/book-walls";
 import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
 import { COMPONENT_LABEL, outcomeText, reversalTone, tradeWord, verdict } from "@/lib/reversal/labels";
 import { costShare, paysOff } from "@/lib/reversal/plan";
-import { breakEvenPrice, limitEntry, minLeverage, wallsBeyond, type PlanEdits } from "@/lib/reversal/plan-lines";
+import { breakEvenPrice, limitEntry, minLeverage, wallsBeyond, type ChartPlan, type PlanEdits } from "@/lib/reversal/plan-lines";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import type { ReversalComponents, ReversalPlan } from "@/lib/types";
 
@@ -35,6 +35,8 @@ export interface ReversalPanelProps {
   ended: EndedPlan | null;
   /** The plan and its card are shown (key `X`). */
   show: boolean;
+  /** The manual calculator's plan stands on the chart in place of this one: no card, the verdict stays. */
+  replaced?: boolean;
   onToggle: () => void;
   edits: PlanEdits;
   /** Setting `depositUsdt`; 0 = not set. */
@@ -47,7 +49,7 @@ export interface ReversalPanelProps {
  * The verdict on a strong move (PRD §4 «Плашка разворота», §10.7), above the hint cards: the state and E as the server sent
  * them (ADR-0002), and under it the card of the plan. Only the badge and the buttons take the pointer.
  */
-export function ReversalPanel({ row, ended, show, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
+export function ReversalPanel({ row, ended, show, replaced = false, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
   const offline = useOffline();
   if (!row && !ended) return null;
   return (
@@ -68,7 +70,7 @@ export function ReversalPanel({ row, ended, show, onToggle, edits, depositUsdt, 
           Нет связи с сервером: состояние могло измениться
         </p>
       )}
-      {show && row && (row.state === "exhaustion" || row.state === "trigger") && (
+      {show && !replaced && row && (row.state === "exhaustion" || row.state === "trigger") && (
         <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs} />
       )}
     </>
@@ -113,9 +115,9 @@ function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanel
   );
 }
 
-/** `plan`: with the trader's own levels; the server judges the one in `row`. */
-function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, depositUsdt, clockOffsetMs, onReset }: {
-  plan: ReversalPlan; row: ReversalRow; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
+/** The numbers of a plan as it is drawn: of a Trigger, or of the manual calculator. `plan`: with the trader's own levels; the server judges the one in `row`. */
+export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, depositUsdt, clockOffsetMs, onReset }: {
+  plan: ReversalPlan; row: ChartPlan; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
 }) {
   const now = useNow() + clockOffsetMs;
   const limit = tp1At === null ? limitEntry(plan, level) : null;

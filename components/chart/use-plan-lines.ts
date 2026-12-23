@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { tfMs } from "@/lib/chart/countdown";
-import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
-import { dragLine, linePrice, sameLevels, takeToDrag, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
+import type { EndedPlan } from "@/lib/reversal/events";
+import { dragLine, linePrice, sameLevels, takeToDrag, type ChartPlan, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
 import { isGrey, type PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import type { TF } from "@/lib/types";
 
 /** The pointer has to move this far before a press on a line is a drag. */
 const DRAG_PX = 3;
 
-/** The Reversal Setup of the chart's symbol, as the server sent it. */
+/** The Reversal Setup of the chart's symbol, as the server sent it, or what stands in its place while the manual calculator is on. */
 export interface ChartReversal {
-  row: ReversalRow | null;
+  row: ChartPlan | null;
   /** The symbol's plan that ended in the last minutes: drawn like a cancelled one while the Setup of now draws nothing. */
   ended: EndedPlan | null;
+  /** The entry of the manual calculator while it waits for the stop. */
+  entry?: { symbol: string; price: number; t: number } | null;
   /** The plan is drawn (key `X`). */
   show: boolean;
   edits: PlanEdits;
@@ -38,6 +40,7 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
   const row = reversal?.show && reversal.row?.symbol === symbol ? reversal.row : null;
   const ended = reversal?.show && reversal.ended?.symbol === symbol ? reversal.ended : null;
   const edits = reversal?.edits;
+  const entry = reversal?.entry?.symbol === symbol ? reversal.entry : null;
 
   useEffect(() => {
     const draw = () => {
@@ -46,16 +49,17 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
       const past = !own && !trigger && ended && edits ? edits.apply(ended) : null;
       const plan = own ?? past;
       const cancelled = past !== null || row?.state === "cancelled";
-      planRef.current?.setFrame(plan || trigger ? { plan, cancelled, trigger, candleMs: tfMs(tf) } : null);
+      planRef.current?.setFrame(plan || trigger || entry ? { plan, cancelled, trigger, entry, manual: row?.manual, candleMs: tfMs(tf) } : null);
       // Read by the e2e tests: the plan itself is drawn on the canvas
       if (!containerRef.current) return;
       containerRef.current.dataset.plan = plan
         ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${past ? " ended" : cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
       containerRef.current.dataset.planTrigger = trigger ? String(trigger.price) : "";
+      containerRef.current.dataset.planEntry = entry ? String(entry.price) : "";
     };
     draw();
     return edits?.subscribe(draw);
-  }, [row, ended, edits, tf, planRef, containerRef]);
+  }, [row, ended, edits, entry, tf, planRef, containerRef]);
 
   const latest = useRef({ row, edits, tickSizeOf });
   useEffect(() => { latest.current = { row, edits, tickSizeOf }; });
@@ -103,6 +107,8 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
       };
       const onEscape = (key: KeyboardEvent) => {
         if (key.key !== "Escape") return;
+        // only the drag ends: not the calculator, nor an open panel
+        key.stopPropagation();
         endDrag?.();
         store.set(id, before);
       };
@@ -111,12 +117,12 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
         endDrag = null;
         window.removeEventListener("mousemove", onDrag);
         window.removeEventListener("mouseup", onUp);
-        window.removeEventListener("keydown", onEscape);
+        window.removeEventListener("keydown", onEscape, true);
         planRef.current?.holdScale(false);
       };
       window.addEventListener("mousemove", onDrag);
       window.addEventListener("mouseup", onUp);
-      window.addEventListener("keydown", onEscape);
+      window.addEventListener("keydown", onEscape, true);
     };
     el.addEventListener("mousedown", onDown, true);
     return () => {

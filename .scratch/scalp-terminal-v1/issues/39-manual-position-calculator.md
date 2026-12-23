@@ -6,7 +6,7 @@ PRD: §10.7 «Калькулятор позиции для ручного пла
 
 **Blocked by:** 38 Reversal Setup on the chart
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Manual plan numbers equal the pure plan function on the same inputs
-- [ ] Esc cancels the calculator
+- [x] Manual plan numbers equal the pure plan function on the same inputs
+- [x] Esc cancels the calculator

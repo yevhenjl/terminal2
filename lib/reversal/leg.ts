@@ -78,6 +78,23 @@ function furthest(candles: readonly Candle[], up: boolean, a: number, end: { ind
   return b;
 }
 
+/**
+ * The legs of one direction for a manual plan, newest first: the ZigZag's, the one still running too, each with its B at
+ * the furthest price since. No matter how strong or how old: the trader has chosen the trade.
+ */
+export function recentLegs(candles: readonly Candle[], up: boolean): Pick<Move, "a" | "b">[] {
+  const { pivots, pending } = zigzag(candles, DEFAULTS.fib.zigzag);
+  const ends = pending ? [...pivots, pending] : pivots;
+  const out: Pick<Move, "a" | "b">[] = [];
+  for (let j = ends.length - 1; j >= 1; j--) {
+    if ((ends[j].kind === "high") !== up) continue;
+    const { index, price } = ends[j - 1];
+    const b = furthest(candles, up, price, ends[j]);
+    out.push({ a: { t: candles[index].t, price }, b: { t: candles[b.index].t, price: b.price } });
+  }
+  return out;
+}
+
 /** The last leg in the same direction that ended at or before `t`. */
 function legBefore({ pivots }: ZigZag, candles: readonly Candle[], up: boolean, t: number): Move["prev"] {
   for (let j = pivots.length - 1; j >= 1; j--) {

@@ -58,8 +58,10 @@ export async function mockPumpFade(page: Page, opts: BackendOptions = {}): Promi
     const minutes = TF_MIN[params.get("tf") as TF];
     if (params.get("symbol") !== PUMP || !minutes) return route.fallback();
     const end = params.get("endTime");
-    const { closed, forming } = candlesAt(end ? Number(end) - by : at, minutes, Math.min(Number(params.get("limit")), 300));
-    return route.fulfill({ json: { candles: shiftTimes(end || !forming ? closed : [...closed.slice(1), forming], by) } });
+    // the candle that `endTime` falls in is the last one, whole when it is over by now
+    const until = end ? Math.min(at, (Math.floor((Number(end) - by) / (minutes * MIN)) + 1) * minutes * MIN) : at;
+    const { closed, forming } = candlesAt(until, minutes, Math.min(Number(params.get("limit")), 300));
+    return route.fulfill({ json: { candles: shiftTimes(forming ? [...closed.slice(1), forming] : closed, by) } });
   });
   const symbols = [PUMP, "BTCUSDT"];
   await page.route("**/api/symbols*", (route) =>

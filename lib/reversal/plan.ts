@@ -4,9 +4,11 @@
 
 import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
+import { utcDayStart, vwapFrom } from "@/lib/indicators/vwap";
+import { approximatePoc } from "@/lib/levels/period";
 import type { ScoredZone } from "@/lib/levels/zones";
-import type { PlanCosts, ReversalPlan, Side } from "@/lib/types";
-import type { Point } from "./leg";
+import type { Candle, PlanCosts, ReversalPlan, Side } from "@/lib/types";
+import { M5_MS, type Point } from "./leg";
 
 const CFG = DEFAULTS.reversal;
 
@@ -20,6 +22,8 @@ export interface PlanInput {
   b: Point;
   /** The furthest price of the candles after B when it is beyond B. */
   extreme?: number;
+  /** The trader's own stop (the manual calculator); without it the stop stands past B with a buffer. */
+  sl?: number;
   atr: number;
   tickSize: string;
   /** Median spread, bps; null = unknown. */
@@ -67,7 +71,8 @@ export function replan(plan: ReversalPlan, lines: Partial<Pick<ReversalPlan, "en
   return complete({ ...plan, ...lines });
 }
 
-const complete = <T extends Omit<ReversalPlan, "rrNet" | "sizeQty" | "sizeUsdt" | "wideStop">>(plan: T) => ({
+/** A plan of these lines with its numbers: R:R, size and «широкий стоп». */
+export const complete = <T extends Omit<ReversalPlan, "rrNet" | "sizeQty" | "sizeUsdt" | "wideStop">>(plan: T) => ({
   ...plan, ...planNumbers({ ...plan, cost: costShare(plan.costs) }), wideStop: Math.abs(plan.sl - plan.entry) > CFG.maxStopAtr * plan.atr,
 });
 
@@ -81,7 +86,7 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
   const far = x.extreme === undefined ? x.b.price : d * (x.b.price - x.extreme) > 0 ? x.extreme : x.b.price;
   const { atr, ticks, includeSpread } = CFG.slBuffer;
   const spread = includeSpread && x.spreadBps !== null ? (x.spreadBps / 10_000) * entry : 0;
-  const sl = at(far - d * Math.max(atr * x.atr, ticks * tick, spread));
+  const sl = at(x.sl ?? far - d * Math.max(atr * x.atr, ticks * tick, spread));
 
   const tp = takes(x, entry, at);
   if (!tp) return null;
@@ -94,8 +99,7 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
 /**
  * TP1: the nearer of Fib 0.382 and the VWAP from A; TP2: of Fib 0.5 and the session VWAP; TP3: of Fib 0.618, the POC of the
  * leg and the price it started from (A). Each has to lie beyond the take before it. When the price is already past all
- * levels of a take, the next Fib retracement stands in. Then every take behind a strong HTF Zone goes 2 ticks before the
- * zone, so two of them can share a price.
+ * levels of a take, the next Fib retracement stands in.
  */
 function takes(x: PlanInput, entry: number, at: (price: number) => number): [number, number, number] | null {
   const d = x.side === "long" ? 1 : -1;
@@ -117,12 +121,30 @@ function takes(x: PlanInput, entry: number, at: (price: number) => number): [num
     out.push(next);
     last = next;
   }
+  return beforeZone(out as [number, number, number], x, entry);
+}
+
+/** Every take behind a strong HTF Zone goes 2 ticks before the zone, so two of them can share a price. */
+export function beforeZone(tp: [number, number, number], { side, zones, tickSize }: Pick<PlanInput, "side" | "zones" | "tickSize">, entry: number): [number, number, number] {
+  const d = side === "long" ? 1 : -1;
+  const tick = Number(tickSize);
   const { minStrength, ticksBefore } = CFG.tpZone;
-  const ahead = x.zones.filter((z) => z.strength >= minStrength).map((z) => (d > 0 ? z.lo : z.hi))
+  const ahead = zones.filter((z) => z.strength >= minStrength).map((z) => (d > 0 ? z.lo : z.hi))
     .filter((edge) => d * (edge - entry) > 0).sort((p, q) => d * (p - q)).at(0);
-  if (ahead !== undefined) {
-    const before = at(d * (ahead - entry) > ticksBefore * tick ? ahead - d * ticksBefore * tick : entry + d * tick);
-    return out.map((p) => (d * (p - before) > 0 ? before : p)) as [number, number, number];
-  }
-  return out as [number, number, number];
+  if (ahead === undefined) return tp;
+  const before = roundToTick(d * (ahead - entry) > ticksBefore * tick ? ahead - d * ticksBefore * tick : entry + d * tick, tickSize);
+  return tp.map((p) => (d * (p - before) > 0 ? before : p)) as [number, number, number];
+}
+
+/**
+ * The take candidates that come from the 1m candles up to the entry: the VWAP from A, the session VWAP and the POC of the
+ * leg. Null where the candles do not reach back far enough (for the POC into the candle of A: the coin may have been listed in it).
+ */
+export function minuteLevels(minutes: readonly Candle[], { a, b, atr, entryT }: Pick<PlanInput, "a" | "b" | "atr" | "entryT">): Pick<PlanInput, "anchoredVwap" | "sessionVwap" | "poc"> {
+  const reach = (from: number) => minutes.length > 0 && minutes[0].t <= from;
+  const vwap = (from: number) => (reach(from) ? (vwapFrom(minutes, from, DEFAULTS.vwap.bands).at(-1)?.vwap ?? null) : null);
+  return {
+    anchoredVwap: vwap(a.t), sessionVwap: vwap(utcDayStart(entryT)),
+    poc: minutes.length > 0 && minutes[0].t < a.t + M5_MS ? approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr) : null,
+  };
 }
