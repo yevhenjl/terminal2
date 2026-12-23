@@ -105,4 +105,14 @@ describe("summarizeSoak (ticket 15: 24 h run)", () => {
     expect(formatSoakReport(s)).toContain("Web Worker (стакан), максимум: 20 MB");
     expect(formatSoakReport(summarizeSoak([sample(0)]))).not.toContain("Web Worker");
   });
+
+  test("the report shows where the server's memory was at its peak, for runs that recorded it", () => {
+    const parts = { serverHeapTotalMb: 180, serverNewSpaceMb: 64, serverExternalMb: 5 };
+    const s = summarizeSoak([sample(0, parts), sample(HOUR, { ...parts, serverRssMb: 317, serverHeapTotalMb: 220 })]);
+    expect(s.serverAtPeak).toEqual({ rssMb: 317, heapUsedMb: 90, heapTotalMb: 220, newSpaceMb: 64, externalMb: 5 });
+    expect(formatSoakReport(s)).toContain("Сервер в пике 317 MB: JS heap 220 MB (занято 90 MB, место для новых объектов 64 MB), буферы вне heap 5 MB.");
+    const before = summarizeSoak([sample(0)]);
+    expect(before.serverAtPeak).toBeNull();
+    expect(formatSoakReport(before)).not.toContain("в пике");
+  });
 });

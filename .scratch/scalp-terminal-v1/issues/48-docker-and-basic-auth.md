@@ -11,3 +11,7 @@ PRD: §15 «Безопасность и развёртывание», App. C. Or
 - [ ] `docker run` opens the terminal with the screener running
 - [ ] Without credentials → 401
 - [ ] Region reachability check documented in README
+
+## Comments
+
+- 2026-12-23 · `bun run start` passes `--max-semi-space-size=4` to Node (ticket 36, server memory ≤ 300 MB). A container that starts `node server.js` of the standalone output has to pass it too, for example through `NODE_OPTIONS`.

@@ -15,7 +15,7 @@ const base: HealthInput = {
     oiFallback: { symbols: [], requests5m: 0, cap5m: 500 },
     longShort: { symbols: 0, requests5m: 0, cap5m: 200 },
   },
-  memory: { rss: 200 * 1024 * 1024, heapUsed: 80 * 1024 * 1024 },
+  memory: { rss: 200 * 1024 * 1024, heapUsed: 80 * 1024 * 1024, heapTotal: 120 * 1024 * 1024, newSpace: 8 * 1024 * 1024, external: 5 * 1024 * 1024 },
 };
 
 describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
@@ -25,7 +25,7 @@ describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
     expect(h.rest.usedWeight1m).toBe(120);
     expect(h.rest.weightLimit1m).toBe(2400);
     expect(h.clock.offsetMs).toBe(40);
-    expect(h.memory).toEqual({ rssMb: 200, heapUsedMb: 80 });
+    expect(h.memory).toEqual({ rssMb: 200, heapUsedMb: 80, heapTotalMb: 120, newSpaceMb: 8, externalMb: 5 });
     expect(h.screener).toEqual(base.screener);
     expect(h.time).toBe(1_000_000);
     expect(h.status).toBe("ok");
