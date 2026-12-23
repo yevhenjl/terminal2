@@ -11,10 +11,11 @@ const [TP1, TP2, TP3] = DEFAULTS.reversal.exitSplit;
 const SIDES: readonly Side[] = ["short", "long"];
 const SIDE: Record<Side, string> = { short: "Шорт", long: "Лонг" };
 const EXIT: Record<ReversalVariant["exit"], string> = { tp1: "весь выход на TP1", split: `частями ${TP1}/${TP2}/${TP3}` };
+const VARIANT_HEAD = ["", "Сделок", "TP1 раньше SL", "R после издержек", "R до издержек", "Случайная монета, после", "Разница до издержек"];
 const nameOf = ({ side, execution, exit }: ReversalVariant) => `${SIDE[side]} ${EXECUTION[execution]}, ${EXIT[exit]}`;
 
 /** The backtest of the Trade Plans (PRD §12.3): every way in and out, what E is worth, and the weights that were tried for it. */
-export function ReversalView({ runId, reversal: { variants, deciles, calibration }, applied, onApplied }: {
+export function ReversalView({ runId, reversal: { variants, deciles, history, calibration }, applied, onApplied }: {
   runId: string; reversal: ReversalReport;
   /** The settings hold the weights of E of this very run. */
   applied: boolean;
@@ -34,13 +35,20 @@ export function ReversalView({ runId, reversal: { variants, deciles, calibration
       </p>
       <Table
         testId="reversal-variants" title="Сделки по плану: SL и TP из карточки"
-        head={["", "Сделок", "TP1 раньше SL", "R после издержек", "R до издержек", "Случайная монета", "Разница до издержек"]}
-        rows={all.map((v) => variantRow(nameOf(v), v))}
+        head={VARIANT_HEAD} rows={all.map((v) => variantRow(nameOf(v), v))}
         note={`Без TP1 за ${DEFAULTS.reversal.timeStopBars} свечей 5m сделка закрывается по рынку. Случайная монета: тот же план в тот же момент на остальных монетах прогона, с теми же расстояниями в ATR₅. Разница до издержек показывает, угадано ли направление: издержки на разных монетах разные.`}
       />
+      {(history.short || history.long) && (
+        <p className="max-w-4xl text-xs text-muted-foreground" data-testid="reversal-on-card">
+          На карточке плана ожидание считается от риска вместе с издержками, поэтому числа там другие: {SIDES.flatMap((side) => {
+            const h = history[side];
+            return h ? [`${SIDE[side].toLowerCase()} ${signed(h.expectancyR)}${h.seR === null ? "" : ` ± ${(2 * h.seR).toFixed(2)}`} R`] : [];
+          }).join(", ")}.
+        </p>
+      )}
       {paying.length > 0 && (
         <Table
-          testId="reversal-paying" title="Только планы, которые окупают издержки" head={["", "Сделок", "TP1 раньше SL", "R после издержек", "R до издержек", "Случайная монета", "Разница до издержек"]}
+          testId="reversal-paying" title="Только планы, которые окупают издержки" head={VARIANT_HEAD}
           rows={paying.map((v) => variantRow(nameOf(v), v))}
           note="На карточке остальных планов стоит «не окупает издержки»."
         />
@@ -108,8 +116,8 @@ function Calibration({ runId, calibration: c, applied, onApplied }: { runId: str
         note="Предложение подобрано по последним 30 дням. Ниже веса для каждой недели проверки: если они сильно меняются, устойчивой связи нет. «Ликвидации» не подбираются: их истории нет."
       />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Deciles score="E" counted="Сломов" title="Децили E: обучение" rows={c.inSampleDeciles} />
-        <Deciles score="E" counted="Сломов" title="Децили E: проверка" rows={c.deciles} note="Периоды обучения перекрываются, поэтому один слом считается там несколько раз." />
+        <Deciles score="E" counted="Сломов" title="Децили E: обучение" rows={c.inSampleDeciles} note="Периоды обучения перекрываются, поэтому один слом считается там несколько раз." />
+        <Deciles score="E" counted="Сломов" title="Децили E: проверка" rows={c.deciles} />
       </div>
     </div>
   );

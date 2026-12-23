@@ -118,6 +118,10 @@ test("the Reversal Setups: their place among the Signals, and deciles of one sco
   expect(shownEvents(events, null)).toEqual(["impulse5m", "breakout15m:breaking", "reversal:short", "reversal:long"]);
   expect(eventLabel("reversal:short")).toBe("Разворот в шорт");
   expect(eventTrade("reversal:long")).toContain("по плану");
+  // k·ATR₅ of the form has no part in a run of these alone
+  const text = (list: string[]) => paramsText(backtestRequest.parse({ symbols: ["AUSDT"], from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08"), events: list }));
+  expect(text(["reversal"])).toBe("01.11–07.11 · развороты по плану");
+  expect(text(["reversal", "impulse5m"])).toBe("01.11–07.11 · TP 1 · SL 1 · T 12");
   const title = (shown: string[]) => scoreOf(shown).title;
   expect([title(["ratingTop"]), title(["reversal:long"]), title(["reversal:short", "reversal:long"])]).toEqual(["Топ рейтинга по децилям SR", "Триггеры разворота по децилям E", "Триггеры разворота по децилям E"]);
   // E and the Breakout Strength next to each other are two scales

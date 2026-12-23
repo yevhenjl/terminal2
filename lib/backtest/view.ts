@@ -209,9 +209,9 @@ export function symbolsText(symbols: BacktestParams["symbols"]): string {
 
 const dayMonth = (t: number) => day(t).slice(5).split("-").reverse().join(".");
 
-/** «23.11–22.12 · TP 1 · SL 1 · T 12»: the days are UTC, both included. */
-export const paramsText = ({ from, to, kTp, kSl, horizonBars, execution }: BacktestParams): string =>
-  `${dayMonth(from)}–${dayMonth(to - 1)} · TP ${kTp} · SL ${kSl} · T ${horizonBars}${execution === "makerEntry" ? " · лимит" : ""}`;
+/** «23.11–22.12 · TP 1 · SL 1 · T 12»: the days are UTC, both included. A Reversal Setup has the barriers of its plan. */
+export const paramsText = ({ from, to, kTp, kSl, horizonBars, execution, events }: BacktestParams): string =>
+  `${dayMonth(from)}–${dayMonth(to - 1)} · ${events.every((event) => event === "reversal") ? "развороты по плану" : `TP ${kTp} · SL ${kSl} · T ${horizonBars}`}${execution === "makerEntry" ? " · лимит" : ""}`;
 
 export type TradeSort = "newest" | "best" | "worst";
 
