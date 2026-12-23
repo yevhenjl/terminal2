@@ -135,8 +135,8 @@ export function screenerEngine(): ScreenerEngine {
       // read straight from SQLite at every recalculation (every 5 s): a weight or a threshold changed in the gear applies
       // at the next one
       settings: () => {
-        const { srWeights, srThresholds, takerFeeBps, directionMode } = settingsStore().get();
-        return { weights: srWeights, thresholds: srThresholds, takerFeeBps, directionMode };
+        const { srWeights, srThresholds, takerFeeBps, directionMode, impulseMode, srCalibration } = settingsStore().get();
+        return { weights: srWeights, thresholds: srThresholds, takerFeeBps, directionMode, impulseMode, calibration: srCalibration };
       },
       reversalSide: (symbol) => reversal.side(symbol),
       remoteLoads: !fixturesEnabled(),

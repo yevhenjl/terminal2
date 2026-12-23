@@ -14,7 +14,7 @@ const row = (rank: number, symbol: string): ScalpRatingRow => ({
     er12: 0.5, costRatio: null, natr5: 0.5, rvolTod1h: 2, rvolSource: "tod", beta: 1.1, rs: 0.3, chop: 40, spreadBps: 1,
     quoteVol24h: 1e9, oiChg15m: null, oiChg1h: null, cvd1h: null, funding8h: null, hourReturnPct: 0.4,
   },
-  reasons: ["ER 0.50"], expectancyR: null, calibrated: false,
+  reasons: ["ER 0.50"], expectancyR: null, hitRate: null, calibrated: false,
 });
 
 const event = (ts: number, rows: ScalpRatingRow[]): RatingEvent => ({

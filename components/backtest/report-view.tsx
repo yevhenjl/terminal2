@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { CalibrationView } from "@/components/backtest/calibration-view";
 import { RCurveChart } from "@/components/backtest/r-curve-chart";
 import { TradeList } from "@/components/backtest/trade-list";
 import { useTrades } from "@/lib/backtest/use-run";
@@ -24,8 +25,13 @@ const SERIES: Record<BacktestGap["series"], string> = { "1m": "свечи 1m", "
 const MIN_EVENTS = DEFAULTS.backtest.minEvents;
 
 /** The report of a run that is done (PRD §12.5). The event picked in the table cuts everything below it. */
-export function ReportView({ result, view, onView }: { result: BacktestReport; view: PageView; onView: (patch: Partial<PageView>) => void }) {
-  const { runId, params, metrics, warnings, disabled, gaps, symbols, grid } = result;
+export function ReportView({ result, view, calibration, onView, onCalibrated }: {
+  result: BacktestReport; view: PageView; onView: (patch: Partial<PageView>) => void;
+  /** The run whose calibration the rating works with now; null without one. */
+  calibration: string | null;
+  onCalibrated: () => void;
+}) {
+  const { runId, params, metrics, warnings, disabled, gaps, symbols, grid, rating } = result;
   const events = eventsOf(metrics);
   const event = view.event !== null && events.includes(view.event) ? view.event : null;
   const shown = shownEvents(events, event);
@@ -38,6 +44,7 @@ export function ReportView({ result, view, onView }: { result: BacktestReport; v
   const listed = useMemo(() => listTrades(trades ?? [], event, view.sort), [trades, event, view.sort]);
   const deciles = useMemo(() => strengthDeciles(listed), [listed]);
   const compared = events.some((e) => metrics[e].baseline);
+  const ofRating = shown.length === 1 && shown[0] === "ratingTop"; // picked, or the only event of the run
   const pick = (e: string) => onView({ event: e === event ? null : e, trade: null });
 
   return (
@@ -124,6 +131,8 @@ export function ReportView({ result, view, onView }: { result: BacktestReport; v
             </tbody>
           </table>
 
+          {rating && <CalibrationView result={{ ...result, rating }} applied={calibration === runId} onApplied={onCalibrated} />}
+
           {error && <p className="text-xs text-yellow-500" data-testid="backtest-trades-failed">Сделки не загружены: {error}. Пробую ещё раз…</p>}
           {trades === null && !error && <p className="text-xs text-muted-foreground" data-testid="backtest-trades-loading">Загружаю сделки: {total}</p>}
           {trades && trades.length < total && (
@@ -136,9 +145,8 @@ export function ReportView({ result, view, onView }: { result: BacktestReport; v
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
               <RCurveChart curves={curves} />
               <div className="flex flex-col gap-4">
-                {result.calibration.length > 0 && <DecileTable title="По децилям SR" rows={result.calibration} />}
                 <DecileTable
-                  title={event === "ratingTop" ? "Топ рейтинга по децилям SR" : "По децилям силы Пробоя"} rows={deciles}
+                  title={ofRating ? "Топ рейтинга по децилям SR" : "По децилям силы Пробоя"} rows={deciles}
                   empty={event === null || event.startsWith("breakout") ? "Нет сделок по Пробою." : "Сила есть только у Пробоя."}
                 />
               </div>

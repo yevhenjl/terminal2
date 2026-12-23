@@ -13,7 +13,7 @@ const features = {
 const row = (symbol: string, rank: number, sr: number, over: Record<string, unknown> = {}) => ({
   rank, symbol, sr, srRaw: sr, side: "long", dSource: "hourReturn", signal: null,
   components: { eff: 1, liq: 0.8 }, points: { eff: 40, liq: 16 }, penalties: [], features,
-  reasons: ["ER 0.62", "оборот 500M"], expectancyR: null, calibrated: false, ...over,
+  reasons: ["ER 0.62", "оборот 500M"], expectancyR: null, hitRate: null, calibrated: false, ...over,
 });
 const rating = (rows: unknown[]) => ({
   ts: Date.now(), rows, scores: {}, betas: { BTCUSDT: 1, ETHUSDT: 1.37 }, warmup: { ready: 2, total: 2 }, calibrated: false, gaps: [],

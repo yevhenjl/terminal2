@@ -3,6 +3,7 @@ import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Candle, Side } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { defaultSrThresholds } from "@/lib/settings/schema";
+import { ratingEvent } from "./events";
 import { pickSignals, RatingEngine, type BackgroundJob, type RatingContext, type RatingSettings } from "./rating-engine";
 
 const T0 = Date.UTC(2026, 11, 18, 12); // 12:00 UTC
@@ -78,6 +79,26 @@ describe("RatingEngine", () => {
     expect(short.penalties.map((p) => p.code)).not.toContain("overheat");
     const impulse = { id: "i", symbol: "ETHUSDT", side: "long", state: "active", m5Pct: 6, r5Pct: 5, since: T0 - 1000, tailSince: null, oiChg15mPct: null, rvol5m: null } as const;
     expect(eth(() => "short", { impulses: [impulse] })).toMatchObject({ side: "long", dSource: "signal" });
+  });
+
+  test("an applied calibration tells what each decile gave, until a weight, a threshold or the mode is another", () => {
+    const { weights, thresholds } = SETTINGS;
+    const deciles = [
+      { decile: 1, n: 300, hitRate: 0.4, expectancyR: -0.3, from: 5, to: 9.9 }, { decile: 2, n: 300, hitRate: 0.6, expectancyR: 0.2, from: 10, to: 99 },
+    ];
+    const calibration = { runId: "r", weights: { ...weights }, thresholds: structuredClone(thresholds), directionMode: "momentum" as const, feeBps: SETTINGS.takerFeeBps, impulseMode: "move" as const, deciles };
+    const event = (over: Partial<RatingSettings>) => setup({ directionMode: "momentum", impulseMode: "move", calibration, ...over }).engine.tick(ctx())!;
+    const applied = event({});
+    expect(applied.calibrated).toBe(true);
+    for (const row of applied.rows) expect(row).toMatchObject({ calibrated: true, ...(row.sr >= 10 ? { expectancyR: 0.2, hitRate: 0.6 } : { expectancyR: -0.3, hitRate: 0.4 }) });
+    expect(ratingEvent.parse(applied)).toEqual(applied);
+    expect(event({ directionMode: "auto" }).calibrated).toBe(true); // works as momentum
+    for (const other of [{ weights: { ...weights, eff: 25 } }, { thresholds: { ...thresholds, chopThreshold: 50 } }, { directionMode: "meanReversion" as const }, { calibration: null },
+      { takerFeeBps: 4 }, { impulseMode: "volatility" as const }]) {
+      const now = event(other);
+      expect(now.calibrated).toBe(false);
+      expect(now.rows.every((row) => row.expectancyR === null && row.hitRate === null && !row.calibrated)).toBe(true);
+    }
   });
 
   test("rates the Universe, drops what fails the filters, orders by SR and recalculates every 5 s", async () => {

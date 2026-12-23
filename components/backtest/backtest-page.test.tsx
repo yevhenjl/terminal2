@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { backtestRequest, GRID } from "@/lib/backtest/params";
 import { defaultSettings } from "@/lib/settings/schema";
-import type { BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
+import type { BacktestReport, BacktestRunSummary, BacktestTrade, RatingCalibration, Settings } from "@/lib/types";
 
 type BacktestResult = BacktestReport & { trades: BacktestTrade[] };
 
@@ -14,6 +14,7 @@ vi.mock("@/components/backtest/r-curve-chart", () => ({
 }));
 
 import { BacktestPage } from "./backtest-page";
+import { calibrationReasons } from "./calibration-view";
 
 const params: BacktestResult["params"] = backtestRequest.parse({ symbols: ["AUSDT"], from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08") });
 const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
@@ -22,7 +23,7 @@ const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
 });
 const metrics = { n: 1, hitRate: 1, breakEvenHitRate: 0.56, avgR: 0.87, expectancy: 0.87, profitFactor: null, maxDdR: 0, avgMinutes: 1 };
 const result = (over: Partial<BacktestResult>): BacktestResult => ({
-  runId: "r1", params, symbols: ["AUSDT"], status: "done", progress: 1, calibration: [], grid: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 },
+  runId: "r1", params, symbols: ["AUSDT"], status: "done", progress: 1, calibration: [], rating: null, grid: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 },
   disabled: [{ component: "Стакан", effect: "нет" }], warnings: ["Не за все дни есть свечи: AUSDT"],
   metrics: { impulse5m: metrics, "breakout15m:breaking": { ...metrics, avgR: -0.4 } },
   trades: [trade({}), trade({ event: "breakout15m:breaking", r: -1, outcome: -1, strength: 71 })], ...over,
@@ -40,6 +41,8 @@ class FakeEventSource extends EventTarget {
 /** The server: its runs by id, and how it answers a start. */
 let runs: Map<string, BacktestResult>;
 let onStart: () => Response;
+let onApply: () => Response;
+let settings: Partial<Settings>;
 /** Requests that the server answers with 503. */
 let down: (method: string, url: string) => boolean;
 const calls: { method: string; url: string; body?: unknown }[] = [];
@@ -49,6 +52,7 @@ const summary = ({ runId, params, status, progress, error, trades }: BacktestRes
 beforeEach(() => {
   runs = new Map();
   calls.length = 0;
+  settings = {};
   down = () => false;
   window.history.replaceState(null, "", "/backtest");
   Element.prototype.scrollIntoView = vi.fn();
@@ -57,8 +61,9 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     if (url !== "/api/settings") calls.push({ method, url, ...(init?.body && { body: JSON.parse(String(init.body)) }) });
     if (down(method, url)) return Response.json({}, { status: 503 });
-    if (url === "/api/settings") return Response.json({ ...defaultSettings(), favorites: ["SOLUSDT", "ETHUSDT"], takerFeeBps: 4 });
+    if (url === "/api/settings") return Response.json({ ...defaultSettings(), favorites: ["SOLUSDT", "ETHUSDT"], takerFeeBps: 4, ...settings });
     if (url === "/api/backtest") return method === "POST" ? onStart() : Response.json({ runs: [...runs.values()].map(summary) });
+    if (url.endsWith("/calibration")) return onApply();
     const { pathname, searchParams } = new URL(url, "http://localhost");
     const run = runs.get(pathname.split("/")[3]);
     if (!run) return Response.json({}, { status: 404 });
@@ -87,7 +92,7 @@ test("the form starts a run with the trader's coins and fee; its progress, then 
   await screen.findByTestId("backtest-running");
   expect(calls.find((c) => c.method === "POST")!.body).toEqual({
     symbols: ["SOLUSDT", "ETHUSDT"], from: params.from, to: params.to, events: ["impulse5m", "breakout15m", "hint", "ratingTop"],
-    kTp: 1.5, kSl: 1, horizonBars: 12, feeBps: 4, makerFeeBps: 0, slippageBps: 3, execution: "makerEntry",
+    kTp: 1.5, kSl: 1, horizonBars: 12, feeBps: 4, makerFeeBps: 0, slippageBps: 3, execution: "makerEntry", calibrate: false,
   });
   expect((screen.getByRole("button", { name: "Прогон идёт" }) as HTMLButtonElement).disabled).toBe(true);
 
@@ -325,4 +330,81 @@ test("a run of Hints only waits for a choice, and the header tells both fees of 
   expect(screen.getByTestId("backtest-report").textContent).toContain("комиссия 0.02% вход и 0.05% выход");
   fireEvent.click(screen.getByRole("button", { name: "H12 Аномальный объём" }));
   expect(await screen.findByRole("heading", { name: "Сделки: 1" })).toBeDefined();
+});
+
+const stats = { n: 1000, hitRate: 0.5, avgR: -0.3, seR: 0.01, grossR: 0.01, grossSeR: 0.02 };
+const { srWeights: weights, srThresholds: thresholds } = defaultSettings();
+const calibration = (passed: boolean): RatingCalibration => ({
+  directionMode: "meanReversion", weights: { ...weights, eff: 0, vol: 30 }, current: { directionMode: "momentum", weights },
+  modes: (["momentum", "meanReversion"] as const).map((directionMode) => ({ directionMode, current: stats, fitted: stats, grossFitted: stats, random: stats })),
+  windows: [{ from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08"), weights, inSampleR: -0.2, outOfSampleR: -0.3 }],
+  inSampleR: -0.2, outOfSampleR: -0.3, gainR: 0.05, gainSeR: 0.01,
+  scale: [],
+  deciles: [{ decile: 1, n: 500, hitRate: 0.48, expectancyR: -0.4, seR: 0.01, grossR: 0, grossSeR: 0.02, from: 0, to: 12.4 }], currentDeciles: [],
+  verdict: { monotonic: passed, topPositive: passed, better: true, overfit: !passed }, passed,
+});
+
+test("a calibration that failed says why and offers nothing to apply", async () => {
+  runs.set("r1", result({ rating: calibration(false) }));
+  render(<BacktestPage />);
+  const verdict = await screen.findByTestId("calibration-verdict");
+  expect(verdict.textContent).toContain("не стоит: успех и средний R не растут от дециля к децилю; верхний дециль не зарабатывает после издержек.");
+  expect(verdict.textContent).toContain("0.05 ± 0.02 R");
+  expect(screen.getByTestId("calibration-overfit")).toBeDefined();
+  expect(screen.getByTestId("calibration-modes").querySelectorAll("tbody tr")).toHaveLength(8);
+  expect(screen.getByTestId("calibration-weights").textContent).toContain("01.11–07.11");
+  expect(screen.queryByRole("button", { name: /Применить/ })).toBeNull();
+});
+
+test("why the top is not better: worse, within the error, or too few days to tell", () => {
+  const verdict = { monotonic: true, topPositive: true, better: false, overfit: false };
+  expect(calibrationReasons({ verdict, gainR: -0.1, gainSeR: 0.01 })).toEqual([expect.stringContaining("хуже")]);
+  expect(calibrationReasons({ verdict, gainR: -0.01, gainSeR: 0.01 })).toEqual([expect.stringContaining("в пределах ошибки")]);
+  expect(calibrationReasons({ verdict, gainR: 0.2, gainSeR: null })).toEqual([expect.stringContaining("мало дней")]);
+});
+
+test("weights that held are applied only after a second press; then the page says that they are in use", async () => {
+  const rating = calibration(true);
+  runs.set("r1", result({ rating }));
+  onApply = () => Response.json({ error: "Пороги рейтинга с тех пор изменились" }, { status: 409 });
+  const posts = () => calls.filter((c) => c.url === "/api/backtest/r1/calibration");
+  render(<BacktestPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Применить веса и направление" }));
+  fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+  fireEvent.click(screen.getByRole("button", { name: "Применить веса и направление" }));
+  expect(posts()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Заменить" }));
+  expect((await screen.findByTestId("calibration-error")).textContent).toContain("Пороги");
+
+  onApply = () => {
+    const { directionMode } = rating;
+    settings = { srWeights: rating.weights, directionMode, srCalibration: { runId: "r1", weights: rating.weights, thresholds, directionMode, feeBps: 4, impulseMode: defaultSettings().impulseMode, deciles: rating.deciles } };
+    return Response.json({});
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Применить веса и направление" }));
+  fireEvent.click(screen.getByRole("button", { name: "Заменить" }));
+  await screen.findByTestId("calibration-applied");
+  expect(posts()).toHaveLength(2);
+  expect(posts()[0].method).toBe("POST");
+});
+
+test("«Подобрать веса рейтинга» goes with the rating only, and needs 37 days", async () => {
+  onStart = () => Response.json({ error: "нет" }, { status: 400 });
+  render(<BacktestPage />);
+  const box = await screen.findByLabelText<HTMLInputElement>("Подобрать веса рейтинга");
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  fireEvent.change(screen.getByLabelText("Первый день"), { target: { value: "2026-11-01" } });
+  fireEvent.change(screen.getByLabelText("Последний день"), { target: { value: "2026-12-06" } });
+  await start();
+  expect(screen.getByTestId("form-problem").textContent).toContain("не меньше 37");
+  fireEvent.change(screen.getByLabelText("Последний день"), { target: { value: "2026-12-07" } });
+  await start();
+  const sent = () => calls.filter((c) => c.method === "POST").at(-1)!.body;
+  await waitFor(() => expect(sent()).toMatchObject({ calibrate: true }));
+  await screen.findByTestId("backtest-error");
+  fireEvent.click(screen.getByLabelText("Топ-5 рейтинга"));
+  expect(box).toMatchObject({ checked: false, disabled: true });
+  await start();
+  await waitFor(() => expect(sent()).toMatchObject({ calibrate: false }));
 });

@@ -11,7 +11,7 @@ test("defaults of PRD App. B, whole 5m candles, one order of symbols", () => {
   expect(backtestRequest.parse(base)).toEqual({
     symbols: ["BTCUSDT", "ETHUSDT"], from: FROM, to: FROM + DAY, events: ["breakout15m", "impulse5m"],
     kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3, impulseMode: "move", execution: "takerTaker", baseline: true,
-    makerFeeBps: 2, topN: 5, rating: { weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode },
+    makerFeeBps: 2, topN: 5, calibrate: false, rating: { weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode },
   });
   expect(backtestRequest.parse({ ...base, symbols: "top50" }).symbols).toBe("top50");
 });

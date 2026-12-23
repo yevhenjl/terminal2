@@ -58,7 +58,7 @@
 | --- | --- | --- |
 | Юнит-тест на каждую формулу: ER, CR, RVOL, β, CHOP, трапеция, штрафы | `lib/indicators/scalp.test.ts`, `lib/rating/score.test.ts` | Авто ✅ |
 | Веса и пороги меняются в настройках без перезапуска | `lib/rating/rating-engine.test.ts` «a weight changed …» и «thresholds and the taker fee changed between recalculations apply at the next one, no restart», `components/settings/settings-panel.test.tsx`, `e2e/settings-persistence.spec.ts`. В настройках: фильтры оборота, спреда и NATR₅, условия и баллы четырёх штрафов, комиссия тейкера. Шкалы компонентов (ER, CR, RVOL, …) остаются в `config/defaults.ts`: их подбирает бэктест | Авто ✅ |
-| Топ-дециль SR успешнее нижнего | нужен бэктест: задачи 41–44 (M3); до него SR помечен «не откалиброван» | M3 |
+| Топ-дециль SR успешнее нижнего | не выполнено: задача 44 (2026-12-23) показала, что доля успехов не растёт по децилям ни с какими весами, SR остаётся «не откалиброван» (README, «Что показал подбор весов») | M3 |
 
 ## §11. Подсказки
 

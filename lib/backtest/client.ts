@@ -3,7 +3,7 @@ import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade 
 import type { BacktestProgress } from "./runner";
 
 /** Body of `POST /api/backtest` as the page sends it. */
-export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "makerFeeBps" | "slippageBps" | "execution">;
+export type BacktestStart = Pick<BacktestParams, "symbols" | "from" | "to" | "events" | "kTp" | "kSl" | "horizonBars" | "feeBps" | "makerFeeBps" | "slippageBps" | "execution" | "calibrate">;
 
 const API = "/api/backtest";
 const runUrl = (runId: string) => `${API}/${encodeURIComponent(runId)}`;
@@ -39,6 +39,14 @@ export async function startRun(body: BacktestStart): Promise<{ runId: string; bu
   const answer = (await res.json().catch(() => null)) as { runId?: string; error?: string; issues?: { message: string }[] } | null;
   if (answer?.runId && (res.ok || res.status === 409)) return { runId: answer.runId, busy: res.status === 409 };
   throw new Error(answer?.issues?.map((issue) => issue.message).join("; ") ?? answer?.error ?? `сервер ответил ${res.status}`);
+}
+
+/** Puts the weights and the Direction Mode that a calibration proposes into the settings. Rejects with the server's reason. */
+export async function applyCalibration(runId: string): Promise<void> {
+  const res = await fetch(`${runUrl(runId)}/calibration`, { method: "POST" });
+  if (res.ok) return;
+  const answer = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(answer?.error ?? `сервер ответил ${res.status}`);
 }
 
 /** Cancels the run that is going; one that has ended meanwhile keeps its result. */

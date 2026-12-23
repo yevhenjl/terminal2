@@ -135,7 +135,7 @@ const features: ScalpRatingRow["features"] = {
 const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> = {}): ScalpRatingRow => ({
   rank, symbol, sr: 80 - rank, srRaw: 80 - rank, side: "long", dSource: "hourReturn", signal: null,
   components: { eff: 1, cost: 0.75, liq: 0.8 }, points: { eff: 30, cost: 22.5, liq: 16 },
-  penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, calibrated: false, ...over,
+  penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, hitRate: null, calibrated: false, ...over,
 });
 const rating = (rows: ScalpRatingRow[], warmup = { ready: 10, total: 10 }, gaps: RatingEvent["gaps"] = []): RatingEvent => ({
   ts: 1, rows, scores: Object.fromEntries(rows.map((r) => [r.symbol, { sr: r.sr, side: r.side }])), betas: {}, warmup, calibrated: false, gaps,
@@ -196,6 +196,13 @@ test("«Топ для скальпа» opens by default: rank, symbol, SR with b
   expect(screen.getAllByTestId("top-expectancy")[0].textContent).toBe("—");
   fireEvent.click(rows[1]);
   expect(onSelect).toHaveBeenCalledWith("ETHUSDT");
+});
+
+test("a calibrated rating has no mark, and every row the R and the share of takes of its decile", () => {
+  const rows = [ratingRow("SOLUSDT", 1, { expectancyR: 0.124, hitRate: 0.613, calibrated: true }), ratingRow("ETHUSDT", 2, { expectancyR: -0.2, hitRate: 0.4, calibrated: true })];
+  render(<RecommendedPanel impulses={[]} rating={{ ...rating(rows), calibrated: true }} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
+  expect(screen.queryByTestId("sr-uncalibrated")).toBeNull();
+  expect(screen.getAllByTestId("top-expectancy").map((cell) => cell.textContent)).toEqual(["+0.1261%", "-0.2040%"]);
 });
 
 test("hovering SR shows every component (missing ones say so) and the penalties", () => {

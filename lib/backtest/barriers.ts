@@ -126,6 +126,14 @@ export class BarrierSimulator {
     return null;
   }
 
+  /** Costs of the first variant's trade at `entryTs` in R; null when there is no such entry. */
+  costR(entryTs: number): number | null {
+    const start = this.start(entryTs);
+    if (typeof start === "string") return null;
+    const [{ cost, kSl }] = this.plan;
+    return (cost * this.minutes.o[start.first]) / (kSl * start.atr);
+  }
+
   private start(entryTs: number): { first: number; atr: number } | Exclude<Skip, "unfilled"> {
     const { t } = this.minutes;
     const end = entryTs + this.horizonMin * MIN_MS;

@@ -146,13 +146,22 @@ test("a cancel does not wait for the list of the top 50", async () => {
   expect(await runner.cancel(runId)).toMatchObject({ status: "error", error: "Прогон отменён" });
 });
 
+test("a calibration is refused at the start when the period has no training and test", () => {
+  const { runner } = setup();
+  const over = { events: ["ratingTop"], calibrate: true };
+  expect(() => runner.start(request(over))).toThrow("не меньше 37");
+  // 37 days were asked for, but the last ones are not over
+  expect(() => runner.start(request({ ...over, from: NOW - 37 * DAY_MS, to: NOW }))).toThrow("не меньше 37");
+  expect(runner.list()).toEqual([]);
+});
+
 test("trades are read in chunks, in the order they were written", async () => {
   const store = new BacktestStore(openDb(":memory:"));
   const trades = Array.from({ length: 10_000 }, (_, i) => ({
     symbol: "AUSDT", event: i === 7000 || i === 9000 ? "hint:H12" : "impulse5m", side: "long" as const, signalTs: i, entryTs: i, entry: 1, exitTs: i, exit: 1, atr: 1, outcome: 0 as const, r: 0, strength: null,
   }));
   store.create("r", request(), NOW);
-  await store.finish("r", { symbols: [], metrics: {}, grid: [], disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] }, trades, NOW);
+  await store.finish("r", { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] }, trades, NOW);
   const chunks = [...store.trades("r")];
   expect(chunks.map((chunk) => chunk.length)).toEqual([5000, 5000]);
   expect(chunks.flat().every((trade, i) => trade.signalTs === i && trade.runId === "r")).toBe(true);

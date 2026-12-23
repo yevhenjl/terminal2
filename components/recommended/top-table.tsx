@@ -34,6 +34,7 @@ function signalLabel(signal: ScalpRatingRow["signal"]): string | null {
   return signal.state ? STATE_LABEL[signal.state] : "Пробой";
 }
 
+const signedR = (x: number) => `${x > 0 ? "+" : ""}${x.toFixed(2)}`;
 const fixed = (x: number | null, digits: number) => (x === null ? "—" : x.toFixed(digits));
 
 /** «Топ для скальпа» (PRD §10.6 step 5): the Universe by Scalp Rating; hovering SR shows its breakdown. */
@@ -62,7 +63,7 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
         <span title="Скальп-рейтинг 0–100: шанс предсказуемого движения на 5m при низкой стоимости входа">
           SR
           {!calibrated && (
-            <span className="ml-1 text-[10px] text-yellow-500" data-testid="sr-uncalibrated" title="Веса ещё не проверены бэктестом">
+            <span className="ml-1 text-[10px] text-yellow-500" data-testid="sr-uncalibrated" title="Веса рейтинга не прошли проверку бэктестом: подобрать их можно на странице «Бэктест»">
               не откалиброван
             </span>
           )}
@@ -72,7 +73,7 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
         <span>Почему</span>
         <span className="text-right" title="NATR(14) на 5m, %">NATR₅</span>
         <span className="text-right" title="Медиана спреда за 5 минут, bps">Спред</span>
-        <span className="text-right" title="Средний R после издержек у этого дециля SR в последнем бэктесте">Ожид.</span>
+        <span className="text-right" title="Средний R после издержек и доля успехов у этого дециля SR в калибровке, которую вы применили. Приблизительно: в истории нет спреда и funding, а в живом SR они есть">Ожид.</span>
       </div>
       <div className="relative min-h-0 flex-1">
         <div className="h-full overflow-y-auto" role="table" aria-label="Топ для скальпа">
@@ -122,8 +123,9 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
                 </span>
                 <span className="text-right font-mono tabular-nums">{fixed(row.features.natr5, 2)}</span>
                 <span className="text-right font-mono tabular-nums">{fixed(row.features.spreadBps, 1)}</span>
-                <span className="text-right font-mono text-muted-foreground tabular-nums" data-testid="top-expectancy">
-                  {row.expectancyR === null ? "—" : row.expectancyR.toFixed(2)}
+                <span className="text-right font-mono leading-tight text-muted-foreground tabular-nums" data-testid="top-expectancy">
+                  {row.expectancyR === null ? "—" : signedR(row.expectancyR)}
+                  {row.hitRate !== null && <span className="block text-[10px]">{Math.round(row.hitRate * 100)}%</span>}
                 </span>
               </div>
             );

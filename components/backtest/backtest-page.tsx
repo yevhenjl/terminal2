@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cancelRun, fetchRuns, startRun, type BacktestStart } from "@/lib/backtest/client";
 import { useRun } from "@/lib/backtest/use-run";
 import { pageSearch, readPageView, type PageView } from "@/lib/backtest/view";
+import { activeCalibration } from "@/lib/rating/calibration";
 import { fetchSettings } from "@/lib/settings/client";
 import { defaultSettings } from "@/lib/settings/schema";
 import type { BacktestRunSummary, Settings } from "@/lib/types";
@@ -43,6 +44,13 @@ export function BacktestPage() {
     fetchSettings(abort.signal).then(setSettings, () => { if (!abort.signal.aborted) setSettings(defaultSettings()); });
     return () => abort.abort();
   }, []);
+  // the weights that were applied are the settings now; when they do not load, the page just goes on offering them
+  const settingsChanged = () => fetchSettings().then(setSettings, () => {});
+  const calibration = settings && activeCalibration({
+    weights: settings.srWeights, thresholds: settings.srThresholds, takerFeeBps: settings.takerFeeBps, directionMode: settings.directionMode,
+    impulseMode: settings.impulseMode,
+    calibration: settings.srCalibration,
+  });
 
   const [runs, setRuns] = useState<BacktestRunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +129,7 @@ export function BacktestPage() {
           {run?.result?.status === "error" && (
             <p className="text-sm text-yellow-500" data-testid="backtest-failed">Прогон не закончен: {run.result.error ?? "причина неизвестна"}</p>
           )}
-          {run?.result?.status === "done" && <ReportView key={run.runId} result={run.result} view={view} onView={show} />}
+          {run?.result?.status === "done" && <ReportView key={run.runId} result={run.result} view={view} calibration={calibration?.runId ?? null} onView={show} onCalibrated={() => void settingsChanged()} />}
         </main>
       </div>
     </div>

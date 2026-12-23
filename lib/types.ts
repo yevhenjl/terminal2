@@ -76,7 +76,7 @@ export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Si
   dSource: 'signal' | 'reversalSetup' | 'hourReturn';
   components: Record<'eff'|'cost'|'act'|'setup'|'liq'|'vol'|'flow'|'ind', number>;
   penalties: { code: string; points: number }[]; features: RatingFeatures;
-  reasons: string[]; expectancyR?: number; calibrated: boolean; }
+  reasons: string[]; expectancyR?: number; hitRate?: number; calibrated: boolean; }
 
 export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
   events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
@@ -87,7 +87,8 @@ export interface BacktestParams { symbols: string[] | 'top50'; from: number; to:
   rating: { weights: Settings['srWeights']; thresholds: Settings['srThresholds']; directionMode: Settings['directionMode'] };
   impulseMode: Settings['impulseMode'];
   execution: 'takerTaker' | 'makerEntry'; // исполнение сделок отчёта; в сетке всегда оба
-  baseline: boolean; }
+  baseline: boolean;
+  calibrate: boolean; } // подбор весов SR (12.4), только вместе с ratingTop
 /** event: 'impulse5m', 'breakout15m:<состояние>', 'hint:<правило>' или 'ratingTop'. signalTs — момент события, exitTs — закрытие 1m-свечи выхода,
  *  r — после издержек, в долях риска k_sl·ATR₅. */
 export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
@@ -112,12 +113,35 @@ export interface BacktestGridCell extends Pick<BacktestParams, 'execution' | 'kT
 /** Дни подряд (UTC, включительно) без данных или с неполными данными. */
 export interface BacktestGap { symbol: string; series: '1m' | '1h' | '1d' | 'metrics'; from: string; to: string;
   reason: 'absent' | 'rejected' | 'partial'; }
+/** Дециль оценки (12.4). R — после издержек, `grossR` — до них. `from`…`to` — границы SR в нём. */
+export interface BacktestDecile { decile: number; n: number; hitRate: number; expectancyR: number; seR: number | null;
+  grossR: number; grossSeR: number | null; from: number; to: number; }
+/** Средний R входов после издержек (`avgR`) и до них (`grossR`) со стандартными ошибками. */
+export interface RatingCalibrationStats { n: number; hitRate: number; avgR: number; seR: number | null;
+  grossR: number; grossSeR: number | null; }
+/** Подбор весов SR (12.4). Кроме `inSampleR`, всё посчитано на неделях проверки, которых веса не видели; режим направления
+ *  выбран по этим же неделям. Сами `weights` предложения подобраны на последних 30 днях: проверен способ, а не они. */
+export interface RatingCalibration {
+  directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights']; // предложение: режим и веса по последним 30 дням
+  current: { directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights'] }; // какими они были в прогоне
+  /** Топ-N за все проверочные недели в каждом режиме: веса прогона, подобранные по R после издержек, подобранные по R до
+   *  издержек; `random` — все монеты с рейтингом. */
+  modes: { directionMode: 'momentum' | 'meanReversion'; current: RatingCalibrationStats; fitted: RatingCalibrationStats;
+    grossFitted: RatingCalibrationStats; random: RatingCalibrationStats }[];
+  windows: { from: number; to: number; weights: Settings['srWeights']; inSampleR: number; outOfSampleR: number }[]; // from, to — неделя проверки
+  inSampleR: number; outOfSampleR: number;    // топ-N подобранных весов на обучении и на проверке
+  gainR: number; gainSeR: number | null;      // насколько подобранные лучше весов прогона в те же моменты
+  scale: { decile: number; from: number; to: number }[]; // границы децилей SR с предложенными весами на последних 30 днях
+  deciles: BacktestDecile[]; currentDeciles: BacktestDecile[]; // подобранных весов и весов прогона
+  verdict: { monotonic: boolean; topPositive: boolean; better: boolean; overfit: boolean };
+  passed: boolean; }                          // можно применить: monotonic, topPositive и better
 export interface BacktestReport { runId: string; params: BacktestParams;
   symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
   status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
   metrics: Record<string, BacktestMetrics>;
   grid: BacktestGridCell[];     // пусто у прогонов до задачи 43
-  calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
+  calibration: BacktestDecile[]; // децили SR вне обучения; пусто, если веса не подбирали
+  rating: RatingCalibration | null; // подбор весов SR (12.4); null — не запускали или мало данных
   disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
   gaps: BacktestGap[];
   skipped: { unfinished: number; hole: number; noAtr: number; unfilled: number }; // события без сделки: история кончилась
@@ -126,6 +150,11 @@ export interface BacktestReport { runId: string; params: BacktestParams;
 /** Строка списка прогонов: `n` — сделок всего. */
 export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
   createdTs: number; n: number; }
+
+/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. `feeBps` и `impulseMode` — как в прогоне. */
+export interface SrCalibration { runId: string; weights: Settings['srWeights']; thresholds: Settings['srThresholds'];
+  directionMode: Settings['directionMode']; feeBps: number; impulseMode: Settings['impulseMode'];
+  deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
@@ -146,6 +175,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log';
   heatmap: Record<TF, boolean>; // 6: тепловая карта стакана по ТФ, клавиша T
+  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги, режимы и комиссия те же
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility';
   cvdAnchor: 'firstVisible' | 'utcDay'; }

@@ -33,6 +33,7 @@ export const backtestRequest = z.object({
   impulseMode: z.enum(["move", "volatility"]).default(DEFAULTS.screener.impulse.mode),
   execution: z.enum(["takerTaker", "makerEntry"]).default("takerTaker"),
   baseline: z.boolean().default(true),
+  calibrate: z.boolean().default(false),
 }).strict().transform((p): BacktestParams => ({
   ...p,
   // one order and no repeats: the same choice is the same run
@@ -41,7 +42,8 @@ export const backtestRequest = z.object({
   from: floorToBar(p.from),
   to: floorToBar(p.to),
 })).refine((p) => p.from < p.to, { message: "the period must hold at least one 5m candle", path: ["to"] })
-  .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] });
+  .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] })
+  .refine((p) => !p.calibrate || p.events.includes("ratingTop"), { message: "the weights are fitted to ratingTop", path: ["calibrate"] });
 
 type Variant = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "execution">;
 
@@ -61,6 +63,13 @@ export function finishedPeriod(params: BacktestParams, nowMs: number): BacktestP
   const to = Math.min(params.to, floorToBar(nowMs - CFG.archive.clockMarginSec * 1000) - longestBars(params) * BAR_MS);
   return params.from < to ? { ...params, to } : null;
 }
+
+/** The shortest period that has a training and a test (PRD §12.4). */
+export const CALIBRATION_DAYS = CFG.walkForward.trainDays + CFG.walkForward.testDays;
+
+/** Why the weights cannot be fitted over the period that is left of a run, in words for the trader; null when they can. */
+export const calibrationProblem = ({ calibrate, from, to }: Pick<BacktestParams, "calibrate" | "from" | "to">): string | null =>
+  calibrate && to - from < CALIBRATION_DAYS * DAY_MS ? `Для подбора весов нужно не меньше ${CALIBRATION_DAYS} законченных дней` : null;
 
 /** Costs of a trade as a share of the price: the fees of both sides and the slippage (PRD §12.3: 0.13% by default, 0.10% with the maker entry). */
 export const costOf = ({ execution, feeBps, makerFeeBps, slippageBps }: Pick<BacktestParams, "execution" | "feeBps" | "makerFeeBps" | "slippageBps">): number =>
