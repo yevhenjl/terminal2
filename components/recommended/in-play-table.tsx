@@ -24,8 +24,9 @@ export function InPlayTable({ inPlay, activeSymbol, onSelect }: {
   return (
     <>
       <p className="shrink-0 border-b border-border px-4 py-1.5 text-[11px] text-muted-foreground" data-testid="in-play-note">
-        {CFG.showTop} монет с самым большим размахом цены за 24 часа. С сентября по 22 декабря 2026 такие монеты проходили от {movePct}%
-        за следующие {hours} часа в {share(topPct)} случаев, любая монета в {share(anyPct)}. Сторону список не подсказывает.
+        {CFG.showTop} монет с самым большим размахом цены за 24 часа. С сентября по 22 декабря 2026 цена такой монеты за следующие {hours} часа
+        уходила на {movePct}% и больше вверх или вниз в {share(topPct)} случаев, у любой монеты с оборотом от {formatTurnover(CFG.minQuoteVol24h)} в {share(anyPct)}.
+        Сторону список не подсказывает.
       </p>
       <div className={`${COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
         <span>#</span>

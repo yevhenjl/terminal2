@@ -335,7 +335,10 @@ export const DEFAULTS = {
     // Gold, indices and currencies among the crypto perpetuals: they were not in the test
     exclude: ["XAUTUSDT", "PAXGUSDT", "BTCDOMUSDT", "DEFIUSDT", "USDEXUSDT", "USDBRLUSDT"] as readonly string[],
     recalcSec: 5,
-    // What the test gave: the share of hours after which price moved at least movePct up or down within hours
+    // A symbol without a single tick this long while the others trade is halted or delisted: its range is frozen
+    silentMin: 5,
+    // What the test gave: how often price went at least movePct up or down from where it was within `hours`:
+    // the listed ten, and any coin that passes the same floors
     tested: { movePct: 12, hours: 4, topPct: 32, anyPct: 3.7 },
   },
 

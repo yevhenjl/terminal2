@@ -1,6 +1,6 @@
 # 50: Coins in play
 
-**What to build:** «Монеты в игре», a tab of «Рекомендуемые»: the ten coins with the widest 24h range, with funding beside them and no hint of a side. The range is the one feature that found coins before a big move in the test of 14 pump and dump strategies; Yevhen asked for the list on 2026-12-23.
+**What to build:** «Монеты в игре», a tab of «Рекомендуемые»: the ten coins with the widest 24h range, with funding beside them and no hint of a side. The range is the feature that best found coins before a big move in the test of 14 pump and dump strategies; Yevhen asked for the list on 2026-12-23.
 
 PRD: §10.8. Not part of the original task list.
 

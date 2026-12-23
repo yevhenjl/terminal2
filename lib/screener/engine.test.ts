@@ -172,6 +172,32 @@ describe("ScreenerEngine", () => {
     engine.stop();
   });
 
+  test("«Монеты в игре» drops a coin that went silent while the others trade, but not after an outage of the whole stream", async () => {
+    const { engine } = setup({
+      listed: async () => [info("BTCUSDT"), info("HALTUSDT"), info("DEADUSDT")],
+      tickers: async () => ["BTCUSDT", "HALTUSDT", "DEADUSDT"].map((symbol) => ({ symbol, last: 100, change24hPct: 0, high24h: 400, low24h: 100, quoteVolume24h: 9e9 })),
+    });
+    const shown = () => engine.snapshot().inPlay?.rows.map((r) => r.symbol).sort();
+    engine.start();
+    await advance(100);
+    frame(mini("BTCUSDT", 100, 90), mini("HALTUSDT", 100, 400));
+    await advance(5000);
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]); // DEADUSDT: only the start-up numbers so far
+
+    await advance(600_000); // no frames at all: nobody is singled out
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]);
+    frame(mini("BTCUSDT", 101, 90)); // the stream is back, the others have their time to tick
+    await advance(6000);
+    expect(shown()).toEqual(["BTCUSDT", "DEADUSDT", "HALTUSDT"]);
+
+    for (let i = 0; i < 65; i++) {
+      frame(mini("BTCUSDT", 100 + (i % 2), 90));
+      await advance(5000);
+    }
+    expect(shown()).toEqual(["BTCUSDT"]);
+    engine.stop();
+  });
+
   test("5m change: price now against the price five minutes ago, per second buffer", async () => {
     const { engine } = setup();
     engine.start();

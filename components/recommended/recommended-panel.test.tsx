@@ -282,8 +282,10 @@ test("«Монеты в игре»: range, low and high, turnover and funding, n
   const shown = screen.getAllByTestId("in-play-row");
   expect(shown.map((r) => r.textContent)).toEqual(["1EVAA63.5%0.000012 – 0.0000196120M-0.4321%", "2INIT41.0%1 – 1.417.5M—"]);
   expect(shown[1].getAttribute("aria-current")).toBe("true");
-  expect(screen.getByTestId("in-play-note").textContent).toContain("от 12% за следующие 4 часа в 32% случаев, любая монета в 3,7%");
-  expect(screen.getByTestId("recommended-panel").innerHTML).not.toMatch(/emerald|red-|▲|▼/);
+  expect(screen.getByTestId("in-play-note").textContent).toContain(
+    "за следующие 4 часа уходила на 12% и больше вверх или вниз в 32% случаев, у любой монеты с оборотом от 5M в 3,7%",
+  );
+  for (const r of shown) expect(r.outerHTML).not.toMatch(/emerald|green|red-|rose|▲|▼|↑|↓|лонг|шорт|вверх|вниз/i);
   fireEvent.click(shown[0]);
   expect(onSelect).toHaveBeenCalledWith("EVAAUSDT");
   rerender(panel(null));

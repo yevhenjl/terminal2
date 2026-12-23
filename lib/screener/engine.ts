@@ -152,6 +152,7 @@ export class ScreenerEngine {
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
+  private tickers24hAt = Infinity;
   private coldStarted = false;
   private readonly log: Logger;
   private started = false;
@@ -507,7 +508,7 @@ export class ScreenerEngine {
     if (this.inPlay && ts - this.inPlay.ts < DEFAULTS.inPlay.recalcSec * 1000) return;
     const markets = this.listedInfo.flatMap(({ symbol, onboardDate }) => {
       const state = this.states.get(symbol);
-      return state ? [{ symbol, listedAt: onboardDate, high24h: state.high24h, low24h: state.low24h, quoteVolume24h: state.quoteVolume24h }] : [];
+      return state && !this.isSilent(state) ? [{ symbol, listedAt: onboardDate, high24h: state.high24h, low24h: state.low24h, quoteVolume24h: state.quoteVolume24h }] : [];
     });
     const funding = (symbol: string) => {
       try {
@@ -518,6 +519,16 @@ export class ScreenerEngine {
     };
     this.inPlay = { ts, rows: inPlayRows(markets, ts, funding) };
     this.publish({ type: "inPlay", data: this.inPlay });
+  }
+
+  /**
+   * Whether a symbol has not traded for `inPlay.silentMin` while the stream ran: `!miniTicker@arr` leaves out what did not
+   * change, so a halted coin keeps its last extremes until the next list. A symbol never seen in the stream counts from
+   * the 24h numbers, and after a gap in the stream every symbol gets the time anew.
+   */
+  private isSilent(state: SymbolState): boolean {
+    const since = Math.max(state.tickAt ?? this.tickers24hAt, this.gapEndedAt);
+    return this.frameAt - since > DEFAULTS.inPlay.silentMin * MIN_MS;
   }
 
   /** What the rating reads from the screener at this second; null without a rating, a Breakout or the list. */
@@ -744,6 +755,7 @@ export class ScreenerEngine {
         state.quoteVolume24h = t.quoteVolume24h;
       }
       this.tickers24hLoaded = true;
+      this.tickers24hAt = this.opts.now();
       this.universeDirty = true;
       void this.coldStart();
     } catch (error) {
