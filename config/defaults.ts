@@ -699,6 +699,26 @@ export const DEFAULTS = {
     // slippage = spreadMult × spread + plusBps; defaultBps when there is no spread history
     slippageBps: { spreadMult: 0.5, plusBps: 1, defaultBps: 3 },
     walkForward: { trainDays: 30, testDays: 7 },
+    // History from data.binance.vision (PRD §12.1)
+    archive: {
+      cacheDir: "data/archive",
+      concurrency: 8,
+      timeoutSec: 60,
+      // Pause after a failed download, doubled with every further attempt
+      attempts: 4,
+      retrySec: 1,
+      // A file with a wrong checksum is downloaded once more, then rejected
+      checksumAttempts: 2,
+      // This many days of one finished month missing from the cache are taken from the monthly file instead
+      monthlyMinDays: 15,
+      // A day's file appears 6–11 hours after its end, sometimes two weeks later (2026-10-28). Days this young that are
+      // not there yet come over REST, today included
+      restDays: 30,
+      // Share of Binance's weight limit the REST days may spend per minute: the screener runs next to a backtest
+      restPaceFrac: 0.2,
+      // The forming candle is told from a closed one by our clock, which may be off by this much
+      clockMarginSec: 10,
+    },
   },
 
   notify: {

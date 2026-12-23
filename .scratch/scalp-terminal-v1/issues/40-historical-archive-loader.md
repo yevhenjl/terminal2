@@ -6,8 +6,8 @@ PRD: §12.1. Original task: T15.
 
 **Blocked by:** 04 Resilient data connections
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] One day of BTCUSDT downloaded, checksum-verified and parsed into App. A Candle
-- [ ] Bad checksum → file rejected
-- [ ] README report on metrics / bookDepth / aggTrades
+- [x] One day of BTCUSDT downloaded, checksum-verified and parsed into App. A Candle
+- [x] Bad checksum → file rejected
+- [x] README report on metrics / bookDepth / aggTrades
