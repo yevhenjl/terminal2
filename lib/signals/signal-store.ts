@@ -1,4 +1,4 @@
-import type { ReversalEvent, ReversalRow } from "@/lib/reversal/events";
+import type { EndedPlan, ReversalEvent, ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, WarmupStatus } from "@/lib/screener/events";
 import type { Side } from "@/lib/types";
 
@@ -16,6 +16,8 @@ export class SignalStore {
   /** Reversal Setups by symbol. */
   private readonly reversals = new Map<string, ReversalRow>();
   private reversalCache: ReversalRow[] | null = [];
+  /** Reversal plans that ended in the last minutes. */
+  private endedPlans: EndedPlan[] = [];
   private warmupStatus: WarmupStatus = { ready: 0, total: 0 };
   private pulse = 0;
   private lastSignal: SignalEvent["signal"] | null = null;
@@ -39,6 +41,8 @@ export class SignalStore {
 
   getReversals = (): ReversalRow[] => (this.reversalCache ??= [...this.reversals.values()]);
 
+  getEndedPlans = (): EndedPlan[] => this.endedPlans;
+
   getWarmup = (): WarmupStatus => this.warmupStatus;
 
   /** Grows by one with every new Signal; the button restarts its pulse animation on a change. */
@@ -46,7 +50,7 @@ export class SignalStore {
 
   getLastSignal = (): SignalEvent["signal"] | null => this.lastSignal;
 
-  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "reversals" | "warmup">>): void {
+  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "reversals" | "endedPlans" | "warmup">>): void {
     this.impulses.clear();
     for (const row of event.impulses) if (row.state !== "expired") this.impulses.set(row.symbol, row);
     this.breakouts.clear();
@@ -54,14 +58,16 @@ export class SignalStore {
     this.reversals.clear();
     for (const row of event.reversals ?? []) this.reversals.set(row.symbol, row);
     this.reversalCache = null;
+    this.endedPlans = event.endedPlans ?? [];
     this.warmupStatus = event.warmup ?? { ready: 0, total: 0 };
     this.changed();
   }
 
-  applyReversals({ rows, removed }: Pick<ReversalEvent, "rows" | "removed">): void {
+  applyReversals({ rows, removed, endedPlans }: Pick<ReversalEvent, "rows" | "removed" | "endedPlans">): void {
     for (const symbol of removed) this.reversals.delete(symbol);
     for (const row of rows) this.reversals.set(row.symbol, row);
     this.reversalCache = null;
+    if (endedPlans) this.endedPlans = endedPlans;
     this.emit();
   }
 

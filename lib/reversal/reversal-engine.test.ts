@@ -3,6 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { openDb } from "@/lib/db/open";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
+import type { ReversalRow } from "./events";
 import { ReversalJournal } from "./journal";
 import { ON_DEMAND_PROTOCOL, type OnDemandRoute } from "./one-minute-feed";
 import { ReversalEngine, type ReversalEngineOptions, type ReversalMarket, type ReversalStep } from "./reversal-engine";
@@ -117,10 +118,28 @@ test("rows are sent when they change, a symbol without a Setup as removed; every
   const lines = journal.latest(0);
   expect(lines.map((l) => [l.side, l.state])).toEqual([["short", "ended"], ["long", expect.any(String)]]);
   expect(lines[0].payload).toMatchObject({ outcome: "tp3", plan: { entry: 104.8 } });
+  // told in the second it ended, and once more when it goes off the show
+  const told = () => steps.flatMap((s) => s.event.endedPlans ? [s.event.endedPlans.map((p) => p.outcome)] : []);
+  expect(told()).toEqual([["tp3"]]);
+  expect(engine.endedPlans()).toHaveLength(1);
   // the fade began a Setup of its own; nobody looks at the symbol any more
   expect(steps.flatMap((s) => s.event.removed)).toEqual([]);
   await run(44, [], []);
   expect(steps.flatMap((s) => s.event.removed)).toEqual(["XUSDT"]);
+  expect(told()).toEqual([["tp3"], []]);
+});
+
+test("TP1 and the end of a plan are told at the very trade", async () => {
+  const { engine, run } = setup();
+  await run(24.5, ["XUSDT"], []);
+  const heard: ReversalStep[] = [];
+  engine.listen((step) => heard.push(step));
+  engine.onPrice("XUSDT", 103.6);
+  engine.onPrice("XUSDT", 103.6);
+  expect(heard).toEqual([{ event: { ts: Date.now(), rows: [expect.objectContaining({ state: "trigger", tp1At: Date.now() })], removed: [] }, hints: [] }]);
+  engine.onPrice("XUSDT", 104.7);
+  expect(heard).toHaveLength(2);
+  expect(heard[1].event).toMatchObject({ rows: [], removed: ["XUSDT"], endedPlans: [{ symbol: "XUSDT", outcome: "breakEven" }] });
 });
 
 test("a restart goes on with the open plan, and does not tell it again", async () => {
@@ -132,6 +151,17 @@ test("a restart goes on with the open plan, and does not tell it again", async (
   await second.run(25.5, ["XUSDT"], []);
   expect(second.steps.flatMap((s) => s.hints)).toEqual([]);
   expect(second.engine.side("XUSDT")).toBe("short");
+});
+
+test("TP1 in a journal line of an earlier version, in the memo, is not forgotten", async () => {
+  const first = setup();
+  await first.run(24.5, ["XUSDT"], []);
+  first.engine.onPrice("XUSDT", 103.6);
+  const [{ state, payload }] = first.journal.latest(0);
+  const { tp1At, memo, ...row } = payload as ReversalRow & { memo: object };
+  expect(tp1At).toBe(Date.now());
+  const second = setup({ loadLatest: () => [{ state, payload: { ...row, memo: { ...memo, tp1At } } }] });
+  expect(second.engine.rows()).toEqual(first.engine.rows());
 });
 
 test("one symbol that fails does not stop the others", async () => {

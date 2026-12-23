@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Reversal, ReversalComponents, Side } from "@/lib/types";
+import type { Reversal, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
 import type { Point } from "./leg";
 
 /** The 1m candles of a Setup: «none» = no stream for it («нет 1m данных»), so it cannot reach «Триггер». */
@@ -22,6 +22,26 @@ export interface ReversalRow extends Reversal {
   noData: (keyof ReversalComponents)[];
   /** When the Setup began; `ts` is when it entered its state. */
   since: number;
+  /** When the price reached TP1 of the plan: from then on its stop stands at break-even. */
+  tp1At: number | null;
+}
+
+/** Why the server ended a plan without «Отмена»; `dropped`: no data for the symbol any more. */
+export const PLAN_OUTCOMES = ["tp3", "breakEven", "timeStop", "expired", "dropped"] as const;
+export type PlanOutcome = (typeof PLAN_OUTCOMES)[number];
+
+/**
+ * A plan that is over, on show for as long as a cancelled one. Apart from the rows: the way back is often a leg of its
+ * own, and its Setup takes the symbol's row in the very second the plan ends.
+ */
+export interface EndedPlan {
+  /** Id of its Setup. */
+  id: string;
+  symbol: string;
+  /** When it ended. */
+  ts: number;
+  outcome: PlanOutcome;
+  plan: ReversalPlan;
 }
 
 /** SSE `reversal`: the Setups that changed, and the symbols that have none any more. */
@@ -29,6 +49,8 @@ export interface ReversalEvent {
   ts: number;
   rows: ReversalRow[];
   removed: string[];
+  /** Every ended plan on show; sent when that list changed. */
+  endedPlans?: EndedPlan[];
 }
 
 const point = z.object({ t: z.number(), price: z.number() });
@@ -59,6 +81,14 @@ export const reversalRow = z.object({
   oneMinute: z.enum(["ok", "loading", "none"]),
   noData: z.array(z.enum(COMPONENT)),
   since: z.number(),
+  // a journal line from before the page heard of TP1 has it in the memo (`reversalLine`)
+  tp1At: z.number().nullable().default(null),
 }) satisfies z.ZodType<ReversalRow>;
 
-export const reversalEvent = z.object({ ts: z.number(), rows: z.array(reversalRow), removed: z.array(z.string()) }) satisfies z.ZodType<ReversalEvent>;
+export const endedPlan = z.object({
+  id: z.string(), symbol: z.string(), ts: z.number(), outcome: z.enum(PLAN_OUTCOMES), plan,
+}) satisfies z.ZodType<EndedPlan>;
+
+export const reversalEvent = z.object({
+  ts: z.number(), rows: z.array(reversalRow), removed: z.array(z.string()), endedPlans: z.array(endedPlan).optional(),
+}) satisfies z.ZodType<ReversalEvent>;

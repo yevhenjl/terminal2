@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { tfMs } from "@/lib/chart/countdown";
-import type { ReversalRow } from "@/lib/reversal/events";
+import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
 import { dragLine, linePrice, sameLevels, takeToDrag, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
 import { isGrey, type PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import type { TF } from "@/lib/types";
@@ -12,6 +12,8 @@ const DRAG_PX = 3;
 /** The Reversal Setup of the chart's symbol, as the server sent it. */
 export interface ChartReversal {
   row: ReversalRow | null;
+  /** The symbol's plan that ended in the last minutes: drawn like a cancelled one while the Setup of now draws nothing. */
+  ended: EndedPlan | null;
   /** The plan is drawn (key `X`). */
   show: boolean;
   edits: PlanEdits;
@@ -34,23 +36,26 @@ export interface PlanLinesOptions {
  */
 export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbol, tf, reversal, tickSizeOf }: PlanLinesOptions): (x: number, y: number) => boolean {
   const row = reversal?.show && reversal.row?.symbol === symbol ? reversal.row : null;
+  const ended = reversal?.show && reversal.ended?.symbol === symbol ? reversal.ended : null;
   const edits = reversal?.edits;
 
   useEffect(() => {
     const draw = () => {
-      const plan = row && edits && (row.state === "trigger" || row.state === "cancelled") ? edits.apply(row) : null;
+      const own = row && edits && (row.state === "trigger" || row.state === "cancelled") ? edits.apply(row) : null;
       const trigger = row?.state === "exhaustion" && row.level !== null ? { price: row.level, fromT: row.b.t } : null;
-      const cancelled = row?.state === "cancelled";
+      const past = !own && !trigger && ended && edits ? edits.apply(ended) : null;
+      const plan = own ?? past;
+      const cancelled = past !== null || row?.state === "cancelled";
       planRef.current?.setFrame(plan || trigger ? { plan, cancelled, trigger, candleMs: tfMs(tf) } : null);
       // Read by the e2e tests: the plan itself is drawn on the canvas
       if (!containerRef.current) return;
       containerRef.current.dataset.plan = plan
-        ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
+        ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${past ? " ended" : cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
       containerRef.current.dataset.planTrigger = trigger ? String(trigger.price) : "";
     };
     draw();
     return edits?.subscribe(draw);
-  }, [row, edits, tf, planRef, containerRef]);
+  }, [row, ended, edits, tf, planRef, containerRef]);
 
   const latest = useRef({ row, edits, tickSizeOf });
   useEffect(() => { latest.current = { row, edits, tickSizeOf }; });

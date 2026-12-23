@@ -8,10 +8,10 @@ import { passWheel } from "@/lib/chart/pass-wheel";
 import { plainPrice } from "@/lib/chart/price-format";
 import { useNow } from "@/lib/chart/use-now";
 import { useBookWalls } from "@/lib/reversal/book-walls";
-import type { ReversalRow } from "@/lib/reversal/events";
-import { COMPONENT_LABEL, reversalTone, verdict } from "@/lib/reversal/labels";
-import { breakEven, costShare, paysOff } from "@/lib/reversal/plan";
-import { limitEntry, minLeverage, wallsBeyond, type PlanEdits } from "@/lib/reversal/plan-lines";
+import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
+import { COMPONENT_LABEL, outcomeText, reversalTone, tradeWord, verdict } from "@/lib/reversal/labels";
+import { costShare, paysOff } from "@/lib/reversal/plan";
+import { breakEvenPrice, limitEntry, minLeverage, wallsBeyond, type PlanEdits } from "@/lib/reversal/plan-lines";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import type { ReversalComponents, ReversalPlan } from "@/lib/types";
 
@@ -26,9 +26,13 @@ const share = (bps: number) => `${Number((bps / 100).toFixed(3))}%`;
 const quantity = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("ru-RU") : plainPrice(Number(x.toPrecision(3))));
 const ratios = (plan: ReversalPlan) => plan.rrNet.map((r) => r.toFixed(2)).join(" / ");
 
+const toggleTitle = (show: boolean) => `Клик или X — ${show ? "скрыть" : "показать"} план разворота`;
+
 export interface ReversalPanelProps {
   /** The Reversal Setup of the chart's symbol as the server sent it, or null. */
   row: ReversalRow | null;
+  /** The symbol's plan that ended in the last minutes, or null. */
+  ended: EndedPlan | null;
   /** The plan and its card are shown (key `X`). */
   show: boolean;
   onToggle: () => void;
@@ -43,31 +47,47 @@ export interface ReversalPanelProps {
  * The verdict on a strong move (PRD §4 «Плашка разворота», §10.7), above the hint cards: the state and E as the server sent
  * them (ADR-0002), and under it the card of the plan. Only the badge and the buttons take the pointer.
  */
-export function ReversalPanel({ row, show, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
+export function ReversalPanel({ row, ended, show, onToggle, edits, depositUsdt, clockOffsetMs }: ReversalPanelProps) {
   const offline = useOffline();
-  if (!row) return null;
-  const { title, what } = verdict(row, plainPrice);
+  if (!row && !ended) return null;
   return (
     <>
-      <button
-        type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-badge" data-state={row.state}
-        title={`${row.reasons.join(", ")}${row.reasons.length > 0 ? ". " : ""}Клик или X — ${show ? "скрыть" : "показать"} план разворота`}
-        className="pointer-events-auto flex w-full items-baseline gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
-      >
-        <span className={`shrink-0 font-semibold ${reversalTone(row)}`}>{title}</span>
-        <span className="shrink-0 font-mono" data-testid="reversal-e">E {Math.round(row.e)}</span>
-        <span className="text-muted-foreground">{what}</span>
-        {!show && <kbd className="ml-auto shrink-0 text-muted-foreground">X</kbd>}
-      </button>
+      {row && <Badge row={row} show={show} onToggle={onToggle} />}
+      {ended && (
+        <button
+          type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-ended" data-outcome={ended.outcome}
+          title={toggleTitle(show)}
+          className="pointer-events-auto w-full rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
+        >
+          <span className="font-semibold">План {tradeWord(ended.plan.side)}а завершён в {clock(ended.ts)}:</span>{" "}
+          <span className="text-muted-foreground">{outcomeText(ended, plainPrice)}</span>
+        </button>
+      )}
       {offline && (
         <p className="rounded-md border border-yellow-500 bg-background/85 px-2.5 py-1 text-xs text-yellow-500" data-testid="reversal-offline">
           Нет связи с сервером: состояние могло измениться
         </p>
       )}
-      {show && (row.state === "exhaustion" || row.state === "trigger") && (
+      {show && row && (row.state === "exhaustion" || row.state === "trigger") && (
         <PlanCard row={row} edits={edits} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs} />
       )}
     </>
+  );
+}
+
+function Badge({ row, show, onToggle }: Pick<ReversalPanelProps, "show" | "onToggle"> & { row: ReversalRow }) {
+  const { title, what } = verdict(row, plainPrice);
+  return (
+    <button
+      type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-badge" data-state={row.state}
+      title={`${row.reasons.join(", ")}${row.reasons.length > 0 ? ". " : ""}${toggleTitle(show)}`}
+      className="pointer-events-auto flex w-full items-baseline gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
+    >
+      <span className={`shrink-0 font-semibold ${reversalTone(row)}`}>{title}</span>
+      <span className="shrink-0 font-mono" data-testid="reversal-e">E {Math.round(row.e)}</span>
+      <span className="text-muted-foreground">{what}</span>
+      {!show && <kbd className="ml-auto shrink-0 text-muted-foreground">X</kbd>}
+    </button>
   );
 }
 
@@ -82,7 +102,7 @@ function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanel
     >
       {plan && (
         <PlanNumbers
-          plan={plan} symbol={row.symbol} level={row.level} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
+          plan={plan} row={row} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
           onReset={levels ? () => edits.set(row.id, null) : null}
         />
       )}
@@ -93,26 +113,33 @@ function PlanCard({ row, edits, depositUsdt, clockOffsetMs }: Pick<ReversalPanel
   );
 }
 
-function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset }: {
-  plan: ReversalPlan; symbol: string; level: number | null; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
+/** `plan`: with the trader's own levels; the server judges the one in `row`. */
+function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, depositUsdt, clockOffsetMs, onReset }: {
+  plan: ReversalPlan; row: ReversalRow; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
 }) {
   const now = useNow() + clockOffsetMs;
-  const limit = limitEntry(plan, level);
+  const limit = tp1At === null ? limitEntry(plan, level) : null;
   const leverage = minLeverage(plan, depositUsdt);
   const { feeBps, spreadBps, slippageBps } = plan.costs;
   const [half, second, rest] = CFG.exitSplit;
   // a TP1 nearer than the costs is reached before the price is past the break-even
   const stopAfter = plan.rrNet[0] > 0 ? "" : ", когда цена его пройдёт";
-  const digits = Math.max(...[plan.entry, plan.sl, ...plan.tp].map((p) => (plainPrice(p).split(".")[1] ?? "").length));
+  const even = plainPrice(breakEvenPrice(plan));
+  const after = (bars: number) => clock(plan.entryT + bars * 300_000);
   return (
     <>
+      {tp1At !== null && (
+        <p className="font-semibold text-emerald-400" data-testid="plan-tp1">
+          TP1 {plainPrice((own ?? plan).tp[0])} взят в {clock(tp1At)}: закрыть {half}%, стоп в {even}
+        </p>
+      )}
       {(plan.wideStop || !paysOff(plan)) && (
         <p className="font-semibold text-yellow-400" data-testid="plan-warning">
           {[plan.wideStop && "стоп слишком широкий", !paysOff(plan) && "не окупает издержки"].filter(Boolean).join(" · ")}
         </p>
       )}
       <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 tabular-nums">
-        <Line name="Вход" testId="plan-entry">{plainPrice(plan.entry)} · SL {plainPrice(plan.sl)}</Line>
+        <Line name="Вход" testId="plan-entry">{plainPrice(plan.entry)} · {tp1At === null ? "SL" : "начальный SL"} {plainPrice(plan.sl)}</Line>
         <Line name="R:R" testId="plan-rr">{ratios(plan)}</Line>
         <Line name="Размер" testId="plan-size">
           {quantity(plan.sizeQty)} {tickerOf(symbol)} · {Math.round(plan.sizeUsdt).toLocaleString("ru-RU")} USDT · риск {plan.riskUsdt} USDT
@@ -125,7 +152,9 @@ function PlanNumbers({ plan, symbol, level, depositUsdt, clockOffsetMs, onReset 
           <Line name="Лимитом" testId="plan-limit">{plainPrice(limit.plan.entry)} до {clock(limit.until)} · R:R {ratios(limit.plan)}</Line>
         )}
         <Line name="Выход" testId="plan-exit">
-          {half}% на TP1 и стоп в {Number(breakEven(plan).toFixed(digits))}{stopAfter}, {second}% на TP2, {rest}% на TP3; без TP1 к {clock(plan.entryT + plan.timeStopBars * 300_000)} — закрыть
+          {tp1At === null
+            ? `${half}% на TP1 и стоп в ${even}${stopAfter}, ${second}% на TP2, ${rest}% на TP3; без TP1 к ${after(plan.timeStopBars)} — закрыть`
+            : `${second}% на TP2, ${rest}% на TP3; что осталось к ${after(CFG.maxPlanBars)} — закрыть`}
         </Line>
       </dl>
       {onReset && (

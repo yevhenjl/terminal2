@@ -2,7 +2,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { reversalHint } from "@/lib/hints/derived";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { Hint, Side } from "@/lib/types";
-import type { ReversalEvent, ReversalRow } from "./events";
+import type { EndedPlan, ReversalEvent, ReversalRow } from "./events";
 import type { ReversalEntry } from "./journal";
 import { OneMinuteFeed, pickStreams, type OneMinuteFeedOptions } from "./one-minute-feed";
 import { reversalLine, ReversalTracker, type ReversalChange, type ReversalInput } from "./tracker";
@@ -55,6 +55,8 @@ export class ReversalEngine {
   private readonly feed: OneMinuteFeed;
   /** Rows as last sent, by symbol. */
   private readonly sent = new Map<string, string>();
+  /** The ended plans as last sent. */
+  private sentEnded = "";
   /** When each symbol last needed the streams. */
   private readonly neededAt = new Map<string, number>();
   private listener: ((step: ReversalStep) => void) | null = null;
@@ -97,6 +99,11 @@ export class ReversalEngine {
 
   rows(): ReversalRow[] {
     return this.tracker.rows();
+  }
+
+  /** Plans that ended in the last minutes, with the reason. */
+  endedPlans(): EndedPlan[] {
+    return this.tracker.endedPlans();
   }
 
   /** The plan's side while the Setup is in «Триггер», for the Scalp Rating (PRD §10.6 step 2). */
@@ -188,7 +195,12 @@ export class ReversalEngine {
     }
     const removed = [...this.sent.keys()].filter((symbol) => !now.has(symbol));
     for (const symbol of removed) this.sent.delete(symbol);
+    const endedPlans = this.tracker.endedPlans();
+    const ended = endedPlans.map((p) => p.id).join();
+    const endedChanged = ended !== this.sentEnded;
+    this.sentEnded = ended;
     const hints = changes.map((c) => reversalHint(c, ts)).filter((h) => h !== null);
-    return rows.length > 0 || removed.length > 0 || hints.length > 0 ? { event: { ts, rows, removed }, hints } : null;
+    if (rows.length === 0 && removed.length === 0 && !endedChanged && hints.length === 0) return null;
+    return { event: { ts, rows, removed, ...(endedChanged && { endedPlans }) }, hints };
   }
 }

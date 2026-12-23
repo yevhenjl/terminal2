@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Wall } from "@/lib/book/walls";
 import { setBookWalls } from "@/lib/reversal/book-walls";
-import type { ReversalRow } from "@/lib/reversal/events";
+import { PLAN_OUTCOMES, type ReversalRow } from "@/lib/reversal/events";
 import { replan, tradePlan } from "@/lib/reversal/plan";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { ReversalPanel, type ReversalPanelProps } from "./reversal-panel";
@@ -16,11 +16,11 @@ const plan = tradePlan({
 })!;
 const row = (over: Partial<ReversalRow> = {}): ReversalRow => ({
   id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: { vwap: 1, climax: 0.5, liq: 0 }, reasons: ["+3.1σ от VWAP"], calibrated: false,
-  side: "short", a: plan.anchorA, b: plan.anchorB, level: 105.15, oneMinute: "ok", noData: ["oiFunding"], since: 1, ...over,
+  side: "short", a: plan.anchorA, b: plan.anchorB, level: 105.15, oneMinute: "ok", noData: ["oiFunding"], since: 1, tp1At: null, ...over,
 });
 
 const setup = (over: Partial<ReversalPanelProps> = {}) => {
-  const props: ReversalPanelProps = { row: row(), show: true, onToggle: vi.fn(), edits: new PlanEdits(), depositUsdt: 0, clockOffsetMs: 0, ...over };
+  const props: ReversalPanelProps = { row: row(), ended: null, show: true, onToggle: vi.fn(), edits: new PlanEdits(), depositUsdt: 0, clockOffsetMs: 0, ...over };
   render(<ReversalPanel {...props} />);
   return props;
 };
@@ -81,6 +81,49 @@ test("the card: E by component, costs, size and the history line", () => {
 test("a TP1 nearer than the costs: the stop cannot go to break-even at once", () => {
   setup({ row: row({ state: "trigger", plan: replan(plan, { tp: [104.95, 102.95, 102.23] }) }) });
   expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, когда цена его пройдёт, 30% на TP2");
+});
+
+test("after TP1 the card says when, what to close and where the stop is now", () => {
+  setup({ row: row({ state: "trigger", plan, tp1At: TRIGGER_AT + 20_000 }) });
+  expect(badge()).toBe("Триггер шортаE 79TP1 взят, стоп в безубыток");
+  expect(screen.getByTestId("plan-tp1").textContent).toMatch(/^TP1 103\.67 взят в \d\d:\d\d: закрыть 50%, стоп в 104\.85$/);
+  expect(screen.getByTestId("plan-exit").textContent).toMatch(/^30% на TP2, 20% на TP3; что осталось к \d\d:\d\d — закрыть$/);
+  expect(screen.getByTestId("plan-entry").textContent).toBe("105 · начальный SL 106.15");
+  expect(screen.queryByTestId("plan-limit")).toBeNull();
+  cleanup();
+  setup({ row: row({ state: "trigger", plan }) });
+  expect(screen.queryByTestId("plan-tp1")).toBeNull();
+});
+
+test("TP1 in the card is the one the server saw, not the one the trader has dragged", () => {
+  const { edits } = setup({ row: row({ state: "trigger", plan, tp1At: TRIGGER_AT + 20_000 }) });
+  act(() => edits.set("r1", { sl: plan.sl, tp: [103.2, 102.95, 102.23] }));
+  expect(screen.getByTestId("plan-tp1").textContent).toContain("TP1 103.67 взят");
+});
+
+test("why a plan ended, with and without a new Setup of the coin", () => {
+  const texts = PLAN_OUTCOMES.map((outcome) => {
+    setup({ row: null, ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome, plan } });
+    const { textContent } = screen.getByTestId("reversal-ended");
+    cleanup();
+    return textContent!.replace(/\d\d:\d\d/, "hh:mm");
+  });
+  expect(texts).toEqual([
+    "План шорта завершён в hh:mm: цена дошла до TP3 102.23",
+    "План шорта завершён в hh:mm: после TP1 цена вернулась в безубыток 104.85",
+    "План шорта завершён в hh:mm: TP1 не взят за 30 мин — закрыть",
+    "План шорта завершён в hh:mm: TP1 взят, но TP3 не достигнут за 2 ч — закрыть остаток",
+    "План шорта завершён в hh:mm: нет данных по монете 5 мин, сервер больше не следит за планом",
+  ]);
+  setup({ row: null, ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome: "timeStop", plan: replan(plan, { tp: [104.95, 102.95, 102.23] }) } });
+  expect(screen.getByTestId("reversal-ended").textContent).toContain("за 30 мин цена не прошла TP1 и безубыток 104.85 — закрыть");
+  cleanup();
+  const { onToggle } = setup({ row: row({ side: "long", state: "trendAlive" }), ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome: "tp3", plan } });
+  expect(badge()).toContain("Тренд жив");
+  expect(screen.getByTestId("reversal-ended").textContent).toContain("План шорта завершён");
+  // without a row there is no badge to hide the grey plan with
+  fireEvent.click(screen.getByTestId("reversal-ended"));
+  expect(onToggle).toHaveBeenCalledTimes(1);
 });
 
 test("«лимитом» goes 3 minutes after the Trigger", () => {

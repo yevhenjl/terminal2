@@ -43,7 +43,8 @@ const kline = (tf: keyof typeof TF_MIN, k: Candle) => ({
   k: { t: k.t, i: tf, x: k.closed, n: k.trades, o: `${k.o}`, h: `${k.h}`, l: `${k.l}`, c: `${k.c}`, v: `${k.v}`, q: `${k.qv}`, Q: `${k.takerBuyQv}` },
 });
 
-test("acceptance: the states come at the right minutes with the plan, and a new high cancels it within a second", async () => {
+/** The server half a minute after the Trigger, and what a page has heard since the pump began. */
+async function atTrigger() {
   vi.setSystemTime(PUMP_AT - 2 * MIN + 200);
   const [market, klines, onDemand] = [new FakeWsServer(), new FakeWsServer(), new FakeWsServer()];
   const baseUrl = "wss://fake.test";
@@ -87,6 +88,23 @@ test("acceptance: the states come at the right minutes with the plan, and a new 
     await vi.advanceTimersByTimeAsync(1000);
   }
 
+  /** A trade right after a tick of the server: it does not wait for the next one. */
+  const trade = async (price: number) => {
+    await vi.advanceTimersByTimeAsync(100);
+    const at = Date.now();
+    onDemand.push("market", { e: "aggTrade", E: at, s: SYMBOL, a: 1, p: `${price}`, q: "1", f: 1, l: 1, T: at, m: false });
+    await vi.advanceTimersByTimeAsync(0);
+    return at;
+  };
+  const stop = () => {
+    engine.stop();
+    cancel();
+  };
+  return { engine, journal, onDemand, seen, stored, minuteOf, trade, stop };
+}
+
+test("acceptance: the states come at the right minutes with the plan, and a new high cancels it within a second", async () => {
+  const { engine, journal, onDemand, seen, stored, minuteOf, trade, stop } = await atTrigger();
   const reversals = () => seen.filter((e) => e.event === "reversal").map((e) => ({ at: e.at, row: (e.data as ReversalEvent).rows[0] }));
   const firstOf = (state: ReversalRow["state"]) => reversals().find((e) => e.row?.state === state)!;
   // the leg is 3·ATR₅ in the first seconds of the second 5m candle; the candle after the top closes at 20:00; the 1m close
@@ -103,12 +121,8 @@ test("acceptance: the states come at the right minutes with the plan, and a new 
   expect(row.plan!.tp.map((p) => Number(p.toFixed(2)))).toEqual([103.68, 102.95, 102.23]);
   expect(onDemand.subscriptionsOf("market")).toEqual(["pumpusdt@aggTrade", "pumpusdt@kline_1m"]);
 
-  // a trade right after a tick of the server: it does not wait for the next one
-  await vi.advanceTimersByTimeAsync(100);
   const high = Number((106 + 0.2 * atr + 0.01).toFixed(2));
-  const tradeAt = Date.now();
-  onDemand.push("market", { e: "aggTrade", E: tradeAt, s: SYMBOL, a: 1, p: `${high}`, q: "1", f: 1, l: 1, T: tradeAt, m: false });
-  await vi.advanceTimersByTimeAsync(0);
+  const tradeAt = await trade(high);
   const cancelled = firstOf("cancelled");
   expect(cancelled.at - tradeAt).toBeLessThanOrEqual(1000);
   expect(cancelled.row.b.price).toBe(high);
@@ -123,6 +137,22 @@ test("acceptance: the states come at the right minutes with the plan, and a new 
   expect(stored.filter((h) => /H2[345]/.test(h.ruleId))).toHaveLength(3);
   expect(engine.snapshot().reversals).toEqual([expect.objectContaining({ symbol: SYMBOL, state: "cancelled" })]);
   expect(journal.latest(0)).toEqual([expect.objectContaining({ symbol: SYMBOL, state: "cancelled" })]);
-  engine.stop();
-  cancel();
+  stop();
+});
+
+test("TP1 and the reason a plan ended reach the page at the trade; the reason goes after 5 minutes", async () => {
+  const { engine, seen, trade, stop } = await atTrigger();
+  const events = () => seen.filter((e) => e.event === "reversal").map((e) => e.data as ReversalEvent);
+  const tp1At = await trade(103.6);
+  expect(events().at(-1)!.rows).toEqual([expect.objectContaining({ state: "trigger", tp1At })]);
+  const endedAt = await trade(104.7);
+  const ended = [expect.objectContaining({ symbol: SYMBOL, outcome: "breakEven", ts: endedAt })];
+  expect(events().at(-1)).toMatchObject({ removed: [SYMBOL], endedPlans: ended });
+  expect(engine.snapshot().endedPlans).toEqual(ended);
+
+  await vi.advanceTimersByTimeAsync(5 * MIN + 1000);
+  // nothing else changed in that second, and it is sent all the same
+  expect(events().at(-1)).toMatchObject({ rows: [], removed: [], endedPlans: [] });
+  expect(engine.snapshot().endedPlans).toEqual([]);
+  stop();
 });

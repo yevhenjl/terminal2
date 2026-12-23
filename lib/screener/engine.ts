@@ -211,7 +211,8 @@ export class ScreenerEngine {
     }
     return {
       ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
-      rating: this.opts.rating?.latest() ?? null, reversals: this.opts.reversal?.rows() ?? [], ...this.alertsSnapshot(),
+      rating: this.opts.rating?.latest() ?? null, reversals: this.opts.reversal?.rows() ?? [],
+      endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
   }
 
@@ -372,7 +373,7 @@ export class ScreenerEngine {
   }
 
   private publishReversal({ event, hints }: ReversalStep): Hint[] {
-    if (event.rows.length > 0 || event.removed.length > 0) this.publish({ type: "reversal", data: event });
+    if (event.rows.length > 0 || event.removed.length > 0 || event.endedPlans) this.publish({ type: "reversal", data: event });
     return hints;
   }
 

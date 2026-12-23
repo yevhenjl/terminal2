@@ -82,6 +82,41 @@ test("the badge goes through the states of the server, and the rectangle comes w
   await expect(chart(page)).toHaveAttribute("data-plan", "");
 });
 
+test("TP1 changes the card; the end of the plan says why and leaves it grey, also beside the next Setup", async ({ page }) => {
+  const { rows, say } = await mockPumpFade(page);
+  say(rows.trigger);
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-source", "network");
+  await expect(page.getByTestId("plan-exit")).toContainText("50% на TP1");
+  await expect(page.getByTestId("plan-tp1")).toHaveCount(0);
+
+  say({ ...rows.trigger, tp1At: Date.now() });
+  await expect(page.getByTestId("plan-tp1")).toContainText("TP1 103.68 взят");
+  await expect(page.getByTestId("plan-exit")).toContainText("30% на TP2, 20% на TP3");
+  await expect(badge(page)).toContainText("TP1 взят, стоп в безубыток");
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} grey`);
+
+  const ended = { id: rows.trigger.id, symbol: PUMP, ts: Date.now(), outcome: "tp3" as const, plan: rows.trigger.plan! };
+  say(null, ended);
+  await expect(page.getByTestId("reversal-ended")).toContainText("цена дошла до TP3 102.23");
+  await expect(badge(page)).toHaveCount(0);
+  await expect(page.getByTestId("reversal-card")).toHaveCount(0);
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} ended`);
+
+  // the fade is a leg of its own
+  say({ ...rows.trendAlive, id: "next", side: "long" }, ended);
+  await expect(badge(page)).toContainText("Тренд жив");
+  await expect(page.getByTestId("reversal-ended")).toBeVisible();
+  await expect(chart(page)).toHaveAttribute("data-plan", `${PLAN} ended`);
+  // `X` hides the drawing, the reason stays
+  await page.keyboard.press("KeyX");
+  await expect(chart(page)).toHaveAttribute("data-plan", "");
+  await expect(page.getByTestId("reversal-ended")).toBeVisible();
+
+  say(null);
+  await expect(page.getByTestId("reversal-ended")).toHaveCount(0);
+});
+
 test("the page shows the state and E of the server, not its own", async ({ page }) => {
   const { rows, say } = await mockPumpFade(page);
   // the same candles, but the server says that the trend is alive
