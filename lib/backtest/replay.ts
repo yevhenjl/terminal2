@@ -1,17 +1,19 @@
 import { DEFAULTS } from "@/config/defaults";
 import { HTF_MS } from "@/lib/levels/period";
-import { scoredZones, type ScoredZone } from "@/lib/levels/zones";
+import { htfLevels, type HtfLevels } from "@/lib/levels/zones";
 import { pickSignals } from "@/lib/rating/rating-engine";
 import type { RatingSignal } from "@/lib/rating/score";
 import { BreakoutTracker, breakoutContext, breakoutInput, TF15_MS, type BreakoutContext, type BreakoutEvent } from "@/lib/screener/breakout";
 import { impulseCondition, ImpulseTracker, ImpulseWindow, type ImpulseEvent, type ImpulseMode } from "@/lib/screener/impulse";
 import { minutePath } from "@/lib/screener/minute-path";
 import { inUniverse } from "@/lib/screener/universe";
+import type { StructureBreak } from "@/lib/reversal/tracker";
 import type { Candle } from "@/lib/types";
 import type { HintReplay, RaisedHint } from "./hint-replay";
-import type { Minutes, SymbolHistory } from "./history";
+import { candleAt, type SymbolHistory } from "./history";
 import { OiHistory } from "./oi-history";
 import { BAR_MS } from "./params";
+import type { ReversalReplay } from "./reversal-replay";
 import { CandleSeries } from "./series";
 
 const MIN_MS = 60_000;
@@ -27,7 +29,9 @@ const OI_AGE_MIN = DEFAULTS.candidates.oiFallback.staleMin;
 export type Replayed =
   | { kind: "impulse5m"; ts: number; event: ImpulseEvent }
   | { kind: "breakout15m"; ts: number; event: BreakoutEvent }
-  | { kind: "hint"; ts: number; event: RaisedHint };
+  | { kind: "hint"; ts: number; event: RaisedHint }
+  /** A Reversal Setup reached «Триггер». */
+  | { kind: "reversal"; ts: number; event: StructureBreak };
 
 /** What the screener knows of a symbol at the open of a 5m candle, once what the open itself brought is taken in. */
 export interface BarMoment {
@@ -47,6 +51,8 @@ export interface ReplayOptions {
   impulseMode: ImpulseMode;
   /** Raises the rule Hints too; it needs the ΔOI of this very replay. */
   hints?: (oi: OiHistory) => HintReplay;
+  /** Runs the Reversal Setups too; they begin with the Impulses of this replay, so it needs `impulse`. */
+  reversal?: (oi: OiHistory) => ReversalReplay;
   onBar?: (bar: BarMoment) => void;
   /** Called at the start of every UTC day. */
   onDay?: (day: number) => void;
@@ -57,7 +63,7 @@ export interface ReplayOptions {
  * looks at the market once a second; here the price goes through every minute as `minutePath` says, and the volume of the
  * minute comes in with it, so the forming 15m candle grows as it does live. The rest is what the screener does: the
  * turnover floors over the last 24 hours, 200 closed 15m candles, ΔOI, the daily zones a minute after the UTC day opens.
- * The rule Hints are looked at in the same points of the path.
+ * The Reversal Setups and the rule Hints are looked at in the same points of the path.
  *
  * A minute that is missing breaks the price window of the Impulse: the move over a hole is not one of five minutes.
  */
@@ -74,9 +80,10 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
   const candles = new CandleSeries(TF15_MS, HISTORY_15M);
   const candles5m = new CandleSeries(BAR_MS, HISTORY_5M);
   let breakoutCtx = null as { of: readonly Candle[]; ctx: BreakoutContext | null } | null;
-  const zones = new DailyZones(history.daily);
+  const daily = new DailyLevels(history.daily);
   const oi = new OiHistory(history.oi);
   const hints = opts.hints?.(oi) ?? null;
+  const reversal = opts.reversal?.(oi) ?? null;
 
   let window = new ImpulseWindow();
   let price: number | null = null;
@@ -97,7 +104,7 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
     }
     if (i === 0 || Math.floor(t / HTF_MS["1d"]) !== Math.floor(times[i - 1] / HTF_MS["1d"])) {
       opts.onDay?.(t);
-      zones.open(t, minutes.o[i]);
+      daily.open(t, minutes.o[i]);
     }
 
     const minute = candleAt(minutes, i);
@@ -105,12 +112,13 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
     candles.open(t);
     candles5m.open(t);
     hints?.open(i, candles5m.closed);
+    reversal?.open(i, candles5m.closed);
     const scanned = turnover >= IMPULSE_FLOOR;
     const member = candles.warm() && inUniverse(turnover, listedAt, t);
     if (opts.breakout && member && breakoutCtx?.of !== candles.closed) breakoutCtx = { of: candles.closed, ctx: breakoutContext(candles.closed) };
     const ctx = opts.breakout && member ? breakoutCtx!.ctx : null;
     const oiChg3Pct = ctx && oi.changePct(t, OI_MIN, OI_AGE_MIN);
-    const dailyZones = ctx && zones.at(t);
+    const levels = ctx && daily.at(t);
 
     let high = -Infinity;
     let low = Infinity;
@@ -139,7 +147,7 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
       for (let sec = point.sec; sec < until; sec++) {
         if (opts.breakout && (breakoutHeld || (ctx && sec === point.sec))) {
           const ts = t + sec * 1000;
-          const input = ctx && breakoutInput({ ctx, closed: candles.closed, forming, livePrice: point.price, oiChg3Pct, zones: dailyZones, nowMs: ts });
+          const input = ctx && breakoutInput({ ctx, closed: candles.closed, forming, livePrice: point.price, oiChg3Pct, zones: levels?.zones ?? null, nowMs: ts });
           for (const event of breakouts.step(symbol, input, ts)) emit({ kind: "breakout15m", ts, event });
           breakoutHeld = breakouts.symbols().length > 0;
         }
@@ -150,6 +158,11 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
             oiChangePct: (min) => oi.changePct(t, min, OI_AGE_MIN),
           });
         }
+      }
+      if (reversal) {
+        const ts = t + point.sec * 1000;
+        const step = { ts, minute: i, point: j, part: passed, forming: candles5m.forming(passed), followed: member, levels: () => daily.at(t) };
+        for (const event of reversal.step({ ...step, impulse: impulses.rows()[0] ?? null })) emit({ kind: "reversal", ts, event });
       }
       if (hints) {
         const ts = t + point.sec * 1000;
@@ -163,18 +176,14 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
   }
 }
 
-const candleAt = (m: Minutes, i: number): Candle => ({
-  t: m.t[i], o: m.o[i], h: m.h[i], l: m.l[i], c: m.c[i], v: m.v[i], qv: m.qv[i], takerBuyQv: m.takerBuyQv[i], trades: m.trades[i], closed: true,
-});
-
 /**
- * The daily zones as the screener has them: built from the closed days and the open of the current one, `reloadDelaySec`
+ * The daily zones, High and Low as the screener has them: built from the closed days and the open of the current one, `reloadDelaySec`
  * after the day opens; until then those of the day before.
  */
-export class DailyZones {
+export class DailyLevels {
   private today: { day: number; open: number } | null = null;
   private before: { day: number; open: number } | null = null;
-  private built: { day: number; zones: ScoredZone[] } | null = null;
+  private built: { day: number; levels: HtfLevels } | null = null;
 
   constructor(private readonly daily: readonly Candle[]) {}
 
@@ -183,15 +192,15 @@ export class DailyZones {
     this.today = { day: Math.floor(t / HTF_MS["1d"]) * HTF_MS["1d"], open };
   }
 
-  at(t: number): ScoredZone[] | null {
+  at(t: number): HtfLevels | null {
     if (this.daily.length === 0 || !this.today) return null;
     const current = t >= this.today.day + ZONES.reloadDelaySec * 1000 ? this.today : (this.before ?? this.today);
     if (this.built?.day !== current.day) {
       const { day, open } = current;
       const closed = this.daily.filter((c) => c.t < day).slice(1 - DEFAULTS.levels.historyBars["1d"]);
       const forming: Candle = { t: day, o: open, h: open, l: open, c: open, v: 0, qv: 0, takerBuyQv: 0, trades: 0, closed: false };
-      this.built = { day, zones: scoredZones([...closed, forming], "1d", day) };
+      this.built = { day, levels: htfLevels([...closed, forming], "1d", day) };
     }
-    return this.built!.zones;
+    return this.built!.levels;
   }
 }

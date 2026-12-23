@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { scoredZones } from "@/lib/levels/zones";
+import { htfLevels } from "@/lib/levels/zones";
 import { BreakoutScreener, KLINE_PROTOCOL, type KlineRoute } from "@/lib/screener/breakout-screener";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import type { ImpulseMode } from "@/lib/screener/impulse";
@@ -8,7 +8,7 @@ import type { Candle, HtfTF, OIPoint, TF } from "@/lib/types";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
 import { packMinutes, type SymbolHistory } from "./history";
-import { DailyZones, replay, type Replayed, type ReplayOptions } from "./replay";
+import { DailyLevels, replay, type Replayed, type ReplayOptions } from "./replay";
 import { aggregate, dailySwings, HOUR_MS, madeUpMinutes, MIN_MS } from "./testing/market";
 
 const START = Date.parse("2026-11-10T12:00:00Z");
@@ -20,10 +20,10 @@ function historyOf(minutes: Candle[], over: Partial<SymbolHistory> = {}): Symbol
   return { symbol: "AUSDT", from: minutes[0].t, minutes: packMinutes(minutes), daily: [], oi: [], hourly: [], ratios: [], ...over };
 }
 
-type Signal = Exclude<Replayed, { kind: "hint" }>;
+type Signal = Exclude<Replayed, { kind: "hint" | "reversal" }>;
 function replayed(history: SymbolHistory, opts: Partial<ReplayOptions> = {}): Signal[] {
   const out: Signal[] = [];
-  replay(history, { ...BOTH, ...opts }, (event) => { if (event.kind !== "hint") out.push(event); });
+  replay(history, { ...BOTH, ...opts }, (event) => { if (event.kind !== "hint" && event.kind !== "reversal") out.push(event); });
   return out;
 }
 
@@ -192,10 +192,10 @@ test("the daily zones are those of the closed days, a minute after the next day 
   const daily = aggregate(madeUpMinutes(today - 80 * DAY_MS, 80 * 1440, 7, 1e9), DAY_MS).map((d, i) => ({ ...d, h: d.h + (i % 5), l: d.l - (i % 7) }));
   // yesterday breaks through everything: with it the zones are different ones
   daily[79] = { ...daily[79], h: 140, l: 60, c: 135 };
-  const live = (day: number, open: number) => scoredZones(
+  const live = (day: number, open: number) => htfLevels(
     [...daily.filter((d) => d.t < day), { ...daily[0], t: day, o: open, h: open, l: open, c: open, closed: false }], "1d", day,
   );
-  const zones = new DailyZones(daily);
+  const zones = new DailyLevels(daily);
   zones.open(today - DAY_MS, 100);
   const before = zones.at(today - 1);
   expect(before).toEqual(live(today - DAY_MS, 100));

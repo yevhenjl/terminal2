@@ -67,6 +67,19 @@ export function vwapFrom(candles: readonly VwapCandle[], fromT: number, bands: V
   return out;
 }
 
+/** The last point of `vwapFrom` alone, as the VWAP and one σ; null without volume. */
+export function vwapNow(candles: readonly VwapCandle[], fromT: number): { vwap: number; sigma: number } | null {
+  let [w, mean, m2] = [0, 0, 0];
+  for (const { t, h, l, c, v } of candles) {
+    if (t < fromT || !(v > 0)) continue;
+    const delta = (h + l + c) / 3 - mean;
+    w += v;
+    mean += (v / w) * delta;
+    m2 += v * delta * ((h + l + c) / 3 - mean);
+  }
+  return w > 0 ? { vwap: mean, sigma: Math.sqrt(Math.max(0, m2 / w)) } : null;
+}
+
 /**
  * The VWAP as a line on chart bars of `tfMs` (PRD §5: the sums always use 1m candles, so the line does not depend on the
  * chart timeframe). Each bar opening at T gets the point of the last 1m candle that opens before T + tfMs, that is the

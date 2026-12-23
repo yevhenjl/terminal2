@@ -26,6 +26,7 @@ import { loadFundingInfo } from "./funding-info";
 import { AlertStore } from "@/lib/alerts/store";
 import { AlertWatcher } from "@/lib/alerts/watcher";
 import { ArchiveLoader } from "@/lib/backtest/archive/loader";
+import { weightsOfE } from "@/lib/backtest/plan-history";
 import { BacktestRunner } from "@/lib/backtest/runner";
 import { BacktestStore } from "@/lib/backtest/store";
 import { topSymbols } from "@/lib/backtest/top-symbols";
@@ -238,6 +239,8 @@ function createReversalEngine(rating: RatingEngine, settings: () => Settings): R
     funding8hPct: (symbol) => rating.funding8hPct(symbol),
     riskUsdt: () => settings().riskUsdt,
     takerFeeBps: () => settings().takerFeeBps,
+    weights: () => weightsOfE(settings()),
+    planHistory: (side) => backtestRunner().planHistories(settings())[side],
     now: () => clock.exchangeNow(),
     journal: (entries) => store().record(entries),
     loadLatest: (sinceTs) => store().latest(sinceTs),

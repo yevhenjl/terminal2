@@ -44,10 +44,13 @@ export const beyond = (up: boolean, x: number, y: number): boolean => (up ? x > 
  * the extreme so far), one just before it, or the move of an Impulse. Null when there is none, or its B is older
  * than `leg.freshMin`. `candles`: closed 5m candles and the forming one, ascending.
  *
+ * `zz`: the ZigZag of `candles` when it is known already.
+ *
  * A leg is not waited to be confirmed: that takes a pullback of 1.5·ATR, and by then the structure is broken and TP1 passed.
  */
-export function findMove(candles: readonly Candle[], atr: number, impulse: ImpulseAt | null, nowMs: number): Move | null {
-  const zz = zigzag(candles, DEFAULTS.fib.zigzag);
+export function findMove(
+  candles: readonly Candle[], atr: number, impulse: ImpulseAt | null, nowMs: number, zz: ZigZag = zigzag(candles, DEFAULTS.fib.zigzag),
+): Move | null {
   const at = (index: number, price: number): Point => ({ t: candles[index].t, price });
   const moves: Move[] = [];
   const { pivots, pending } = zz;

@@ -12,14 +12,17 @@ export async function GET() {
 }
 
 /**
- * Starts a backtest (PRD §12.5) → 202 `{ runId }`. The fee, the Impulse mode and what SR is made of are the trader's settings
+ * Starts a backtest (PRD §12.5) → 202 `{ runId }`. The fee, the Impulse mode and what SR and E are made of are the trader's settings
  * unless the body names them. 409 with the `runId` of the one that is running: there is one at a time.
  */
 export async function POST(request: Request) {
   await connection();
   const sent: unknown = await request.json().catch(() => undefined);
-  const { takerFeeBps, impulseMode, srWeights, srThresholds, directionMode } = settingsStore().get();
-  const own = { feeBps: takerFeeBps, impulseMode, rating: { weights: srWeights, thresholds: srThresholds, directionMode } };
+  const { takerFeeBps, impulseMode, srWeights, srThresholds, directionMode, reversalWeights } = settingsStore().get();
+  const own = {
+    feeBps: takerFeeBps, impulseMode, rating: { weights: srWeights, thresholds: srThresholds, directionMode },
+    ...(reversalWeights && { reversalWeights: reversalWeights.weights }),
+  };
   const body = backtestRequest.safeParse(isObject(sent) ? { ...own, ...sent } : sent);
   if (!body.success) return Response.json({ error: "invalid backtest", issues: body.error.issues }, { status: 400 });
   if (isStopping()) return Response.json({ error: "the server is stopping" }, { status: 503 });

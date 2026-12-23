@@ -67,19 +67,35 @@ export function zigzag(candles: readonly Hlc[], rule: ZigZagRule): ZigZag {
       cand = extremeAfter(candles, first.index, i, first.kind === "high" ? "low" : "high");
       continue;
     }
-    if (cand.kind === "high" ? h > cand.price : l < cand.price) {
-      cand = { index: i, price: cand.kind === "high" ? h : l, kind: cand.kind };
-      continue;
-    }
-    if (a === null) continue;
-    const theta = rule.atrMult * a;
-    const back = cand.kind === "high" ? cand.price - l : h - cand.price;
-    if (back > theta) {
-      pivots.push({ ...cand, confirmedAt: i });
-      cand = cand.kind === "high" ? { index: i, price: l, kind: "low" } : { index: i, price: h, kind: "high" };
-    }
+    const next = follow(cand, i, h, l, a, rule);
+    if (next.confirmed) pivots.push(next.confirmed);
+    cand = next.pending;
   }
   return { pivots, pending: cand };
+}
+
+type Extreme = NonNullable<ZigZag["pending"]>;
+
+/** The running extreme after one more candle: moved on by it, confirmed as a pivot by it, or as it was. */
+function follow(cand: Extreme, i: number, h: number, l: number, atr: number | null, rule: ZigZagRule): { pending: Extreme; confirmed: Pivot | null } {
+  const up = cand.kind === "high";
+  if (up ? h > cand.price : l < cand.price) return { pending: { index: i, price: up ? h : l, kind: cand.kind }, confirmed: null };
+  if (atr === null || (up ? cand.price - l : h - cand.price) <= rule.atrMult * atr) return { pending: cand, confirmed: null };
+  return { pending: up ? { index: i, price: l, kind: "low" } : { index: i, price: h, kind: "high" }, confirmed: { ...cand, confirmedAt: i } };
+}
+
+/**
+ * The ZigZag of `candles` when that of all but the last one (`zz`) and their last ATR (`atr`) are known: the same as reading
+ * them all again, which the backtest cannot afford for every price of the forming candle.
+ */
+export function zigzagWith(zz: ZigZag, atr: number | null, candles: readonly Hlc[], rule: ZigZagRule): ZigZag {
+  const i = candles.length - 1;
+  if (zz.pending === null || atr === null) return zigzag(candles, rule);
+  const { h, l } = candles[i];
+  const before = candles[i - 1].c;
+  const now = ((rule.atrPeriod - 1) * atr + Math.max(h - l, Math.abs(h - before), Math.abs(l - before))) / rule.atrPeriod;
+  const { pending, confirmed } = follow(zz.pending, i, h, l, now, rule);
+  return { pivots: confirmed ? [...zz.pivots, confirmed] : zz.pivots, pending };
 }
 
 /** The highest High (lowest Low) of candles (from, to], earliest on a tie. */

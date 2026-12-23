@@ -2,11 +2,12 @@
 
 import { useMemo } from "react";
 import { CalibrationView } from "@/components/backtest/calibration-view";
+import { ReversalView } from "@/components/backtest/reversal-view";
 import { RCurveChart } from "@/components/backtest/r-curve-chart";
 import { TradeList } from "@/components/backtest/trade-list";
 import { useTrades } from "@/lib/backtest/use-run";
 import {
-  bestCells, eventColor, eventLabel, eventsOf, eventTrade, EXECUTION, GRID_COLUMNS, gridRows, listTrades, margin, paramsText, rCurve, shownEvents, strengthDeciles,
+  bestCells, eventColor, eventLabel, eventsOf, eventTrade, EXECUTION, GRID_COLUMNS, gridRows, isReversal, listTrades, margin, paramsText, rCurve, scoreOf, shownEvents, strengthDeciles,
   symbolsText, type DecileRow, type PageView,
 } from "@/lib/backtest/view";
 import { DEFAULTS } from "@/config/defaults";
@@ -25,13 +26,15 @@ const SERIES: Record<BacktestGap["series"], string> = { "1m": "свечи 1m", "
 const MIN_EVENTS = DEFAULTS.backtest.minEvents;
 
 /** The report of a run that is done (PRD §12.5). The event picked in the table cuts everything below it. */
-export function ReportView({ result, view, calibration, onView, onCalibrated }: {
+export function ReportView({ result, view, calibration, weightsOfE, onView, onCalibrated }: {
   result: BacktestReport; view: PageView; onView: (patch: Partial<PageView>) => void;
   /** The run whose calibration the rating works with now; null without one. */
   calibration: string | null;
+  /** The run whose weights of E work now; null without one. */
+  weightsOfE: string | null;
   onCalibrated: () => void;
 }) {
-  const { runId, params, metrics, warnings, disabled, gaps, symbols, grid, rating } = result;
+  const { runId, params, metrics, warnings, disabled, gaps, symbols, grid, rating, reversal } = result;
   const events = eventsOf(metrics);
   const event = view.event !== null && events.includes(view.event) ? view.event : null;
   const shown = shownEvents(events, event);
@@ -42,9 +45,9 @@ export function ReportView({ result, view, calibration, onView, onCalibrated }: 
     [metrics, trades, event, params.from],
   );
   const listed = useMemo(() => listTrades(trades ?? [], event, view.sort), [trades, event, view.sort]);
-  const deciles = useMemo(() => strengthDeciles(listed), [listed]);
+  const score = scoreOf(shown);
+  const deciles = strengthDeciles(listed.filter((trade) => score.has(trade.event)));
   const compared = events.some((e) => metrics[e].baseline);
-  const ofRating = shown.length === 1 && shown[0] === "ratingTop"; // picked, or the only event of the run
   const pick = (e: string) => onView({ event: e === event ? null : e, trade: null });
 
   return (
@@ -111,7 +114,7 @@ export function ReportView({ result, view, calibration, onView, onCalibrated }: 
                     </th>
                     <td className={CELL}>{m.n}</td>
                     <td className={CELL}>{pct(m.hitRate)}</td>
-                    <td className={`${CELL} text-muted-foreground`}>{pct(m.breakEvenHitRate)}</td>
+                    <td className={`${CELL} text-muted-foreground`} title={m.breakEvenHitRate > 1 ? "Издержки больше тейка: их не окупает и сделка, закрытая по нему" : undefined}>{m.breakEvenHitRate > 1 ? "> 100%" : pct(m.breakEvenHitRate)}</td>
                     <td className={`${CELL} text-muted-foreground`}>{m.costR === undefined ? "—" : m.costR.toFixed(2)}</td>
                     <td className={`${CELL} whitespace-nowrap font-semibold ${tone(m.avgR)}`}>{signed(m.avgR)}<Margin of={m.seR} /></td>
                     {compared && (
@@ -133,6 +136,10 @@ export function ReportView({ result, view, calibration, onView, onCalibrated }: 
 
           {rating && <CalibrationView result={{ ...result, rating }} applied={calibration === runId} onApplied={onCalibrated} />}
 
+          {reversal && events.some(isReversal) && (event === null || isReversal(event)) && (
+            <ReversalView runId={runId} reversal={reversal} applied={weightsOfE === runId} onApplied={onCalibrated} />
+          )}
+
           {error && <p className="text-xs text-yellow-500" data-testid="backtest-trades-failed">Сделки не загружены: {error}. Пробую ещё раз…</p>}
           {trades === null && !error && <p className="text-xs text-muted-foreground" data-testid="backtest-trades-loading">Загружаю сделки: {total}</p>}
           {trades && trades.length < total && (
@@ -146,14 +153,14 @@ export function ReportView({ result, view, calibration, onView, onCalibrated }: 
               <RCurveChart curves={curves} />
               <div className="flex flex-col gap-4">
                 <DecileTable
-                  title={ofRating ? "Топ рейтинга по децилям SR" : "По децилям силы Пробоя"} rows={deciles}
-                  empty={event === null || event.startsWith("breakout") ? "Нет сделок по Пробою." : "Сила есть только у Пробоя."}
+                  title={score.title} rows={deciles}
+                  empty={event === null || event.startsWith("breakout") ? "Нет сделок по Пробою." : "У этого события нет оценки."}
                 />
               </div>
             </div>
           )}
 
-          {grid.length > 0 && (event !== null ? <EventGrid grid={grid} event={event} /> : <BestCells grid={grid} events={events} />)}
+          {grid.length > 0 && !(event !== null && isReversal(event)) && (event !== null ? <EventGrid grid={grid} event={event} /> : <BestCells grid={grid} events={events} />)}
 
           {trades && shown.length > 0 && (
             <TradeList

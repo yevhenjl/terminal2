@@ -4,9 +4,9 @@
 import { DEFAULTS } from "@/config/defaults";
 import { clamp01, ema, rvol } from "@/lib/indicators/core";
 import { cvd, cvdDivergence } from "@/lib/indicators/delta";
-import { utcDayStart, vwapFrom } from "@/lib/indicators/vwap";
+import { utcDayStart, vwapNow } from "@/lib/indicators/vwap";
 import { inZone } from "@/lib/fib/levels";
-import type { ScoredZone } from "@/lib/levels/zones";
+import type { HtfLevels } from "@/lib/levels/zones";
 import type { Candle, ReversalComponents } from "@/lib/types";
 import { beyond, M5_MS, type Move } from "./leg";
 
@@ -14,14 +14,8 @@ const CFG = DEFAULTS.reversal;
 const MIN_MS = 60_000;
 
 export type ReversalComponentKey = keyof ReversalComponents;
+export type ReversalWeights = Record<ReversalComponentKey, number>;
 export const REVERSAL_COMPONENTS = Object.keys(CFG.weights) as ReversalComponentKey[];
-
-/** Higher-timeframe levels of the symbol: its zones with their strength, and the previous period's High and Low. */
-export interface HtfLevels {
-  zones: readonly ScoredZone[];
-  ph: number | null;
-  pl: number | null;
-}
 
 /** The largest minute of liquidations of the positions the move squeezes, and when it had fallen below 20% of that. */
 export interface LiquidationPeak {
@@ -72,7 +66,7 @@ export function exhaustionComponents(x: ExhaustionInput): ComponentValues {
 }
 
 /** E = Σ weight · value over the known components, their weights scaled to a sum of 100; 0 when none is known. */
-export function exhaustionScore(components: Partial<ReversalComponents>, weights: Record<ReversalComponentKey, number> = CFG.weights): number {
+export function exhaustionScore(components: Partial<ReversalComponents>, weights: ReversalWeights = CFG.weights): number {
   let sum = 0;
   let total = 0;
   for (const key of REVERSAL_COMPONENTS) {
@@ -118,17 +112,17 @@ function vwapStretch(x: ExhaustionInput): ComponentValue | null {
   if (x.b.t + M5_MS - day < DEFAULTS.hints.vwap.minSessionMin * MIN_MS) return null;
   const candles = upToTop(x.candles1m ?? withForming(x.closed5m, x.forming5m), x);
   if (candles.length === 0 || candles[0].t > day) return null;
-  const p = vwapFrom(candles, day, [1, 1, 1]).at(-1);
-  const sigma = p ? p.upper1 - p.vwap : 0;
-  if (!p || !(sigma > 0)) return null;
-  const sigmas = (x.b.price - p.vwap) / sigma;
+  const p = vwapNow(candles, day);
+  if (!p || !(p.sigma > 0)) return null;
+  const sigmas = (x.b.price - p.vwap) / p.sigma;
   const { fromSigmas, fullSigmas } = CFG.vwap;
   const value = clamp01(((x.up ? sigmas : -sigmas) - fromSigmas) / (fullSigmas - fromSigmas));
   return { value, ...(value > 0 && { reason: `${signed(sigmas, 1)}σ от VWAP` }) };
 }
 
 function emaStretch(x: ExhaustionInput): ComponentValue | null {
-  const mean = ema(x.closed5m.filter((k) => k.t <= x.b.t).map((k) => k.c), CFG.ema.period).at(-1);
+  const toTop = x.closed5m.findLastIndex((k) => k.t <= x.b.t) + 1;
+  const mean = ema(x.closed5m.slice(0, toTop).map((k) => k.c), CFG.ema.period).at(-1);
   if (mean === undefined || mean === null) return null;
   const atrs = (x.b.price - mean) / x.atr;
   return flag((x.up ? atrs : -atrs) >= CFG.ema.minAtr, `${signed(atrs, 1)} ATR от EMA${CFG.ema.period}`);

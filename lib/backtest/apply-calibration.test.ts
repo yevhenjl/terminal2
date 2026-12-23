@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { openDb } from "@/lib/db/open";
 import { defaultSettings } from "@/lib/settings/schema";
 import { SettingsStore } from "@/lib/settings/store";
-import type { BacktestReport, RatingCalibration } from "@/lib/types";
-import { calibrationPatch } from "./apply-calibration";
+import type { BacktestReport, RatingCalibration, ReversalReport } from "@/lib/types";
+import { calibrationPatch, reversalWeightsPatch } from "./apply-calibration";
 import { backtestRequest } from "./params";
 
 const params = backtestRequest.parse({ symbols: ["AUSDT"], from: 1e12, to: 1.004e12, events: ["ratingTop"], calibrate: true });
@@ -44,4 +45,28 @@ test("a run whose costs are not the trader's cannot be applied", () => {
   expect(refused({ execution: "makerEntry", makerFeeBps: 0 })).toContain("занижены");
   expect(refused({ makerFeeBps: 0 })).toBeNull(); // no limit order in it
   expect(refused({}, { ...now, impulseMode: "volatility" })).toContain("импульса");
+});
+
+test("the weights of E: only from a calibration that held, with the trader's costs", () => {
+  const fitted = { ...DEFAULTS.reversal.weights, candle: 40, vwap: 0 };
+  const of = (passed: boolean, over: Partial<BacktestReport["params"]> = {}) => ({
+    ...report(true), params: { ...params, ...over }, reversal: { calibration: { passed, weights: fitted } } as unknown as ReversalReport,
+  });
+  const refused = (r: BacktestReport, settings = now) => {
+    const result = reversalWeightsPatch(r, settings);
+    return "refused" in result ? result.refused : null;
+  };
+  const result = reversalWeightsPatch(of(true), now);
+  if ("refused" in result) throw new Error(result.refused);
+  // and nothing of the rating, whose calibration this run has too
+  expect(result.patch).toEqual({ reversalWeights: { runId: "r1", weights: fitted } });
+  expect(new SettingsStore(openDb(":memory:")).update(result.patch).reversalWeights).toEqual({ runId: "r1", weights: fitted });
+
+  expect(refused(of(false))).toContain("не прошли проверку");
+  expect(refused({ ...of(true), status: "running" })).toContain("не подбирались");
+  expect(refused({ ...of(true), reversal: null })).toContain("не подбирались");
+  expect(refused(of(true, { feeBps: 0 }))).toContain("Комиссия");
+  expect(refused(of(true, { slippageBps: 1 }))).toContain("занижены");
+  expect(refused(of(true), { ...now, impulseMode: "volatility" })).toContain("импульса");
+  expect(refused(of(true, { execution: "makerEntry", makerFeeBps: 0 }))).toBeNull(); // the search enters at the market in any run
 });

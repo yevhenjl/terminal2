@@ -11,7 +11,7 @@ import { calibrationProblem } from "./params";
 const DAY_MS = 86_400_000;
 
 /**
- * The Signals and the top of the rating in the order of the page, a Breakout by the names its states have in the terminal.
+ * The Signals, the top of the rating and the Triggers of the Reversal Setups in the order of the page, a Breakout by the names its states have in the terminal.
  * Each has its own colour, whatever else is shown.
  */
 export const EVENTS: readonly { event: string; label: string; color: string }[] = [
@@ -20,6 +20,8 @@ export const EVENTS: readonly { event: string; label: string; color: string }[] 
   { event: "breakout15m:breaking", label: "Пробой", color: "#00a888" },
   { event: "breakout15m:confirmed", label: "Подтверждён", color: "#d28e05" },
   { event: "ratingTop", label: "Топ рейтинга", color: "#c75b9b" },
+  { event: "reversal:short", label: "Разворот в шорт", color: "#8b7cf0" },
+  { event: "reversal:long", label: "Разворот в лонг", color: "#5c9e31" },
 ];
 const HINT_COLOR = "#9aa0a6"; // a dozen of them: their name tells them apart, and one is drawn at a time
 
@@ -33,12 +35,14 @@ export const eventLabel = (event: string): string => {
 };
 export const eventColor = (event: string): string => EVENTS.find((e) => e.event === event)?.color ?? HINT_COLOR;
 
-/** The trade a Hint is measured by; null for the other events, whose side is their own. */
+/** The trade of an event when its row does not say it: that of a Hint, or by the plan of a Reversal Setup. */
 export const eventTrade = (event: string): string | null => {
   const hint = hintOf(event);
-  return hint && HINT_SIDES[hint].text;
+  return isReversal(event) ? "по плану разворота, весь выход на TP1; тейк, стоп и время из формы на неё не влияют" : hint && HINT_SIDES[hint].text;
 };
-const isSignal = (event: string) => event === "impulse5m" || event.startsWith("breakout15m");
+export const isReversal = (event: string): boolean => event.startsWith("reversal:");
+const isBreakout = (event: string) => event.startsWith("breakout15m");
+const isSignal = (event: string) => event === "impulse5m" || isBreakout(event) || isReversal(event);
 
 /**
  * The events whose trades are shown below the table: the chosen one, else the Signals. The Hints and the rating have so many
@@ -78,6 +82,13 @@ export function rCurve(trades: readonly BacktestTrade[], from: number): CurvePoi
   return points;
 }
 
+/** The score whose deciles are shown for these events: that of one kind only, or two scales would be mixed. */
+export function scoreOf(shown: readonly string[]): { title: string; has: (event: string) => boolean } {
+  if (shown.length === 1 && shown[0] === "ratingTop") return { title: "Топ рейтинга по децилям SR", has: () => true };
+  if (shown.length > 0 && shown.every(isReversal)) return { title: "Триггеры разворота по децилям E", has: () => true };
+  return { title: "По децилям силы Пробоя", has: isBreakout };
+}
+
 export interface DecileRow {
   /** 1 (the weakest) … 10. */
   decile: number;
@@ -90,7 +101,7 @@ export interface DecileRow {
 }
 
 /**
- * Trades by decile of the score they have (PRD §12.4): the Breakout Strength, or SR for the top of the rating. Trades of
+ * Trades by decile of the score they have (PRD §12.4): the Breakout Strength, SR for the top of the rating, or E for a Reversal Setup. Trades of
  * the same strength are never split between two deciles, so with many equal ones a decile may be missing.
  */
 export function strengthDeciles(trades: readonly BacktestTrade[]): DecileRow[] {

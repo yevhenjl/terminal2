@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import type { Wall } from "@/lib/book/walls";
 import { setBookWalls } from "@/lib/reversal/book-walls";
 import { PLAN_OUTCOMES, type ReversalRow } from "@/lib/reversal/events";
@@ -16,7 +17,7 @@ const plan = tradePlan({
 })!;
 const row = (over: Partial<ReversalRow> = {}): ReversalRow => ({
   id: "r1", ts: 1, symbol: "SOLUSDT", state: "exhaustion", e: 78.6, components: { vwap: 1, climax: 0.5, liq: 0 }, reasons: ["+3.1σ от VWAP"], calibrated: false,
-  side: "short", a: plan.anchorA, b: plan.anchorB, level: 105.15, oneMinute: "ok", noData: ["oiFunding"], since: 1, tp1At: null, ...over,
+  side: "short", a: plan.anchorA, b: plan.anchorB, level: 105.15, oneMinute: "ok", noData: ["oiFunding"], since: 1, tp1At: null, history: null, ...over,
 });
 
 const setup = (over: Partial<ReversalPanelProps> = {}) => {
@@ -76,6 +77,25 @@ test("the card: E by component, costs, size and the history line", () => {
   expect(screen.getByTestId("plan-warning").textContent).toBe("не окупает издержки");
   expect(screen.getByTestId("plan-exit").textContent).toContain("50% на TP1 и стоп в 104.85, 30% на TP2, 20% на TP3");
   expect(screen.getByTestId("reversal-history").textContent).toBe("В похожих случаях: нет данных, не откалиброван бэктестом");
+});
+
+test("the history line: what the last backtest gave, and what that means", () => {
+  const line = (over: Partial<ReversalRow>) => {
+    setup({ row: row({ state: "trigger", plan, ...over }) });
+    const text = screen.getByTestId("reversal-history").textContent!.replace(/\u00a0/g, " ");
+    cleanup();
+    return text;
+  };
+  const history = { n: 5012, tp1Share: 0.731, expectancyR: -0.14, seR: 0.01 };
+  expect(line({ history })).toBe("В похожих случаях: TP1 раньше SL в 73% (n = 5 012), ожидание −0,14 ± 0,02 R: на истории такие планы убыточны");
+  expect(line({ history: { ...history, seR: 0.1 } })).toContain("−0,14 ± 0,20 R: преимущество не подтверждено");
+  expect(line({ history: { ...history, n: 12, seR: null } })).toBe("В похожих случаях: TP1 раньше SL в 73% (n = 12), ожидание −0,14 R: сделок мало, не подтверждено");
+  expect(line({ history: { ...history, expectancyR: 0.12 }, calibrated: true })).toContain("ожидание +0,12 ± 0,02 R: бэктест подтвердил прибыль");
+});
+
+test("the weight of a component is the one the server works with", () => {
+  setup({ weights: { ...DEFAULTS.reversal.weights, vwap: 45 } });
+  expect(screen.getByTestId("reversal-components").querySelector("[data-component=vwap]")!.getAttribute("title")).toBe("От VWAP: вес 45");
 });
 
 test("a TP1 nearer than the costs: the stop cannot go to break-even at once", () => {

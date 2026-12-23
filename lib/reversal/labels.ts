@@ -1,6 +1,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import type { ReversalComponents, ReversalState, Side } from "@/lib/types";
 import type { EndedPlan, ReversalRow } from "./events";
+import { enoughHistory } from "./history";
 import { breakEvenPrice } from "./plan-lines";
 
 export const REVERSAL_LABEL: Record<ReversalState, string> = {
@@ -65,4 +66,19 @@ export function outcomeText({ outcome, plan }: Pick<EndedPlan, "outcome" | "plan
     case "dropped":
       return `нет данных по монете ${keepMin} мин, сервер больше не следит за планом`;
   }
+}
+
+const signedR = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(2).replace(".", ",")}`;
+
+/** The line «В похожих случаях» of the plan card: the numbers, and what they mean for this plan. */
+export function historyText({ history, calibrated }: Pick<ReversalRow, "history" | "calibrated">): { text: string; verdict: string; tone: string } {
+  if (!history) return { text: "В похожих случаях: нет данных, ", verdict: "не откалиброван бэктестом", tone: "" };
+  const { n, tp1Share, expectancyR, seR } = history;
+  const error = seR === null ? null : 2 * seR;
+  const text = `В похожих случаях: TP1 раньше SL в ${Math.round(tp1Share * 100)}% (n = ${n.toLocaleString("ru-RU")}), ожидание ${signedR(expectancyR)}${error === null ? "" : ` ± ${error.toFixed(2).replace(".", ",")}`} R: `;
+  if (calibrated) return { text, verdict: "бэктест подтвердил прибыль", tone: "text-emerald-400" };
+  if (!enoughHistory(history)) return { text, verdict: "сделок мало, не подтверждено", tone: "" };
+  return error !== null && expectancyR < -error
+    ? { text, verdict: "на истории такие планы убыточны", tone: "font-semibold text-yellow-400" }
+    : { text, verdict: "преимущество не подтверждено", tone: "" };
 }

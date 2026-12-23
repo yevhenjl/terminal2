@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
+import { sameNumbers } from "@/lib/rating/calibration";
 import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import { calibrationProblem, finishedPeriod } from "./params";
+import { planHistories, type PlanHistories, type PlanSettings } from "./plan-history";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
 
@@ -45,6 +47,8 @@ export class BacktestRunner {
   /** How the last run ended: the database may not know it, when it was the database that failed. */
   private ended: BacktestProgress | null = null;
   private opened: BacktestStore | null = null;
+  /** The answer of `planHistories` until a run ends or the settings change: it is asked every second. */
+  private histories: { settings: PlanSettings; value: PlanHistories } | null = null;
   private readonly listeners = new Set<(progress: BacktestProgress) => void>();
   private readonly now: () => number;
   private readonly log: Logger;
@@ -94,6 +98,21 @@ export class BacktestRunner {
   /** Its trades in the order of their entries, in chunks. */
   trades(runId: string, events: readonly string[] | null = null): Generator<BacktestTrade[]> {
     return this.store().trades(runId, events);
+  }
+
+  /** What the runs say of the Trade Plans that the terminal makes with these settings (PRD §10.7). */
+  planHistories({ reversalWeights, takerFeeBps, impulseMode }: PlanSettings): PlanHistories {
+    const settings: PlanSettings = { reversalWeights, takerFeeBps, impulseMode };
+    if (!this.histories || !sameNumbers(this.histories.settings, settings)) {
+      let value: PlanHistories = { long: null, short: null };
+      try {
+        value = planHistories(this.store().planHistories(DEFAULTS.backtest.listedRuns), settings);
+      } catch (error) {
+        this.log.warn("backtest: the history of the plans is not readable", { error: String(error) });
+      }
+      this.histories = { settings, value };
+    }
+    return this.histories.value;
   }
 
   /** Progress of every run from now on; returns the unsubscribe function. */
@@ -150,6 +169,7 @@ export class BacktestRunner {
     }
     this.current = null;
     this.ended = last;
+    this.histories = null;
     this.tell(last);
   }
 

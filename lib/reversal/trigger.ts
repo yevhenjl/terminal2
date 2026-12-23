@@ -4,8 +4,9 @@
 import { DEFAULTS } from "@/config/defaults";
 import { zigzag } from "@/lib/fib/zigzag";
 import { isSwept, type SweepLevel } from "@/lib/levels/sweep";
+import type { HtfLevels } from "@/lib/levels/zones";
 import type { Candle } from "@/lib/types";
-import { upToTop, type HtfLevels } from "./exhaustion";
+import { upToTop } from "./exhaustion";
 import { beyond, type Move } from "./leg";
 
 const CFG = DEFAULTS.reversal;

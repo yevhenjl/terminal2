@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
-import type { HtfLevels } from "./exhaustion";
+import type { HtfLevels } from "@/lib/levels/zones";
 import { breaksStructure, structureLevel, sweepsAtTop } from "./trigger";
 import { candlesAt, MIN, PUMP_AT } from "./testing/pump-fade";
 

@@ -11,7 +11,7 @@ test("defaults of PRD App. B, whole 5m candles, one order of symbols", () => {
   expect(backtestRequest.parse(base)).toEqual({
     symbols: ["BTCUSDT", "ETHUSDT"], from: FROM, to: FROM + DAY, events: ["breakout15m", "impulse5m"],
     kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 3, impulseMode: "move", execution: "takerTaker", baseline: true,
-    makerFeeBps: 2, topN: 5, calibrate: false, rating: { weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode },
+    reversalWeights: DEFAULTS.reversal.weights, makerFeeBps: 2, topN: 5, calibrate: false, rating: { weights: DEFAULTS.rating.weights, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode },
   });
   expect(backtestRequest.parse({ ...base, symbols: "top50" }).symbols).toBe("top50");
 });
@@ -23,16 +23,18 @@ test.each([
   ["years", { to: FROM + 401 * DAY }],
   ["a barrier of nothing", { kTp: 0 }],
   ["half a candle", { horizonBars: 1.5 }],
-  ["what a later ticket brings", { events: ["reversal"] }],
+  ["an event there is none of", { events: ["reversals"] }],
+  ["weights of E that are all 0", { reversalWeights: Object.fromEntries(Object.keys(DEFAULTS.reversal.weights).map((key) => [key, 0])) }],
+  ["weights to fit without what they are fitted to", { calibrate: true }],
   ["an execution there is none of", { execution: "makerMaker" }],
   ["half of the market as a top", { topN: 11 }],
   ["a rating with weights only", { rating: { weights: DEFAULTS.rating.weights } }],
   ["an unknown key", { ktp: 2 }],
 ])("refused: %s", (_, over) => expect(backtestRequest.safeParse({ ...base, ...over }).success).toBe(false));
 
-test("events and executions of ticket 43; the events in one order", () => {
-  expect(backtestRequest.parse({ ...base, events: ["ratingTop", "hint", "impulse5m", "hint"], execution: "makerEntry" }))
-    .toMatchObject({ events: ["hint", "impulse5m", "ratingTop"], execution: "makerEntry" });
+test("every event and both executions; the events in one order", () => {
+  expect(backtestRequest.parse({ ...base, events: ["reversal", "ratingTop", "hint", "impulse5m", "hint"], execution: "makerEntry" }))
+    .toMatchObject({ events: ["hint", "impulse5m", "ratingTop", "reversal"], execution: "makerEntry" });
 });
 
 test("costs of PRD §12.3: 0.13% for taker and taker, 0.10% with the maker entry", () => {

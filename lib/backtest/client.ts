@@ -41,9 +41,9 @@ export async function startRun(body: BacktestStart): Promise<{ runId: string; bu
   throw new Error(answer?.issues?.map((issue) => issue.message).join("; ") ?? answer?.error ?? `сервер ответил ${res.status}`);
 }
 
-/** Puts the weights and the Direction Mode that a calibration proposes into the settings. Rejects with the server's reason. */
-export async function applyCalibration(runId: string): Promise<void> {
-  const res = await fetch(`${runUrl(runId)}/calibration`, { method: "POST" });
+/** Puts the weights that a calibration proposes into the settings, those of the rating with the Direction Mode. Rejects with the server's reason. */
+export async function applyCalibration(runId: string, of: "rating" | "reversal"): Promise<void> {
+  const res = await fetch(`${runUrl(runId)}/calibration`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ of }) });
   if (res.ok) return;
   const answer = (await res.json().catch(() => null)) as { error?: string } | null;
   throw new Error(answer?.error ?? `сервер ответил ${res.status}`);

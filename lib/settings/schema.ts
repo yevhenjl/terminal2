@@ -19,6 +19,11 @@ const srWeights = z.object({
   eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
   liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
 }).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0");
+/** Weights of the Exhaustion Score E (PRD §10.7), scaled to 100 where they are used. */
+export const reversalWeights = z.object({
+  vwap: finite.min(0), ema: finite.min(0), climax: finite.min(0), flow: finite.min(0), oiFunding: finite.min(0),
+  liq: finite.min(0), level: finite.min(0), candle: finite.min(0), btc: finite.min(0),
+}).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0");
 const srThresholds = z.object({
   // the rating covers the screener's Universe: a lower floor would let nothing more in
   minQuoteVol24h: finite.min(DEFAULTS.screener.universe.minQuoteVol24h),
@@ -69,6 +74,7 @@ export const settingsSchema = {
       decile: z.number().int().min(1).max(10), n: z.number().int().min(0), hitRate: finite, expectancyR: finite, from: finite, to: finite,
     })).min(1),
   }).nullable(),
+  reversalWeights: z.object({ runId: z.string(), weights: reversalWeights }).nullable(),
   directionMode,
   reversalPlan: z.boolean(),
   impulseMode,
@@ -114,6 +120,7 @@ export function defaultSettings(): Settings {
     bookScale: DEFAULTS.book.strip.scale,
     heatmap: { ...DEFAULTS.book.heatmap.tfs }, // PRD §6: on by default for 5m; `T` switches it for the shown timeframe
     srCalibration: null,
+    reversalWeights: null,
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: true, // PRD §1: the verdict and the plan at a glance; `X` hides the plan
     impulseMode: DEFAULTS.screener.impulse.mode,

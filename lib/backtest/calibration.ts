@@ -3,7 +3,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { COMPONENT_KEYS, type ComponentKey, type RatingWeights } from "@/lib/rating/score";
 import type { BacktestDecile, BacktestParams, RatingCalibration, RatingCalibrationStats, Settings } from "@/lib/types";
-import { DailyMean } from "./compare";
+import { DailyMean, TradeStats } from "./compare";
 import { BAR_MS } from "./params";
 
 const CFG = DEFAULTS.backtest;
@@ -164,15 +164,21 @@ interface Span {
 /** Weights as steps of 5 points, in the order of `FITTED`. */
 type Units = readonly number[];
 
-/** The weights on the grid of the search: whole steps, 100 together; the share of `cost` is not searched. */
-export function toGrid(weights: RatingWeights): { units: number[]; cost: number } {
-  const total = COMPONENT_KEYS.reduce((sum, k) => sum + weights[k], 0);
+/** Weights as whole steps of the search, 100 points together. */
+export function toSteps(weights: readonly number[]): number[] {
+  const total = weights.reduce((sum, w) => sum + w, 0);
   const all = 100 / STEP;
-  const exact = COMPONENT_KEYS.map((k) => (weights[k] * all) / total);
+  const exact = weights.map((w) => (w * all) / total);
   const units = exact.map(Math.floor);
   // the largest remainders get what the rounding left, the first of equal ones first
   const order = exact.map((x, i) => ({ i, rest: x - Math.floor(x) })).sort((a, b) => b.rest - a.rest || a.i - b.i);
   for (let left = all - units.reduce((a, b) => a + b, 0), i = 0; left > 0; left--, i++) units[order[i].i]++;
+  return units;
+}
+
+/** The weights on the grid of the search; the share of `cost` is not searched. */
+export function toGrid(weights: RatingWeights): { units: number[]; cost: number } {
+  const units = toSteps(COMPONENT_KEYS.map((k) => weights[k]));
   const cost = units[COMPONENT_KEYS.indexOf("cost")];
   return { units: FITTED.map((k) => units[COMPONENT_KEYS.indexOf(k)]), cost: cost * STEP };
 }
@@ -332,27 +338,20 @@ function fit(table: Table, mode: Mode, goal: Goal, span: Span, topN: number, sta
   return best!;
 }
 
-/** Averages of some entries, after and before costs. */
+/** Averages of some rows of the table. */
 class Stats {
-  private readonly net = new DailyMean();
-  private readonly gross = new DailyMean();
-  private takes = 0;
+  private readonly trades = new TradeStats();
 
   constructor(private readonly table: Table, private readonly mode: Mode) {}
 
   add(row: number, bar: number): void {
     const { r, outcome } = this.table.by[this.mode];
     if (Number.isNaN(r[row])) return;
-    const t = this.table.from + bar * BAR_MS;
-    this.net.add(t, r[row]);
-    this.gross.add(t, r[row] + this.table.cost[row]);
-    if (outcome[row] === 1) this.takes++;
+    this.trades.add(this.table.from + bar * BAR_MS, r[row], this.table.cost[row], outcome[row] === 1);
   }
 
   get value(): RatingCalibrationStats {
-    const { net, gross, takes } = this;
-    if (net.count === 0) return { n: 0, hitRate: 0, avgR: 0, seR: null, grossR: 0, grossSeR: null };
-    return { n: net.count, hitRate: takes / net.count, avgR: net.mean, seR: net.error, grossR: gross.mean, grossSeR: gross.error };
+    return this.trades.value;
   }
 }
 

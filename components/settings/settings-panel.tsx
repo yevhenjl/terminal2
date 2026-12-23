@@ -70,6 +70,17 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         onChange={(srThresholds) => onChange({ srThresholds })} onFeeChange={(takerFeeBps) => onChange({ takerFeeBps })}
         onReset={() => onChange({ srThresholds: defaultSrThresholds(), takerFeeBps: DEFAULTS.fee.takerBps })}
       />
+      {settings.reversalWeights && (
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground" data-testid="reversal-weights">
+          <span>Веса оценки истощения E взяты из бэктеста</span>
+          <button
+            type="button" onClick={() => onChange({ reversalWeights: null })} aria-label="Веса оценки истощения E по умолчанию"
+            className="rounded-md border border-input px-2 py-1 text-foreground"
+          >
+            По умолчанию
+          </button>
+        </div>
+      )}
       <SelectField
         label="Импульс ≥5%/5m: считать" value={settings.impulseMode}
         options={[["move", "Движение от экстремума"], ["volatility", "Волатильность (размах)"]]}

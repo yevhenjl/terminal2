@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { openDb } from "@/lib/db/open";
 import { atr5 } from "@/lib/reversal/leg";
 import type { ReversalEvent, ReversalRow } from "@/lib/reversal/events";
@@ -63,7 +64,7 @@ async function atTrigger() {
     }),
     reversal: new ReversalEngine({
       ws: new WsManager<OnDemandRoute>({ baseUrl, protocol: ON_DEMAND_PROTOCOL, createSocket: onDemand.createSocket, log }),
-      loadKlines, oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, now: () => Date.now(),
+      loadKlines, oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, weights: () => DEFAULTS.reversal.weights, planHistory: () => null, now: () => Date.now(),
       journal: (entries) => journal.record(entries), log,
     }),
   });

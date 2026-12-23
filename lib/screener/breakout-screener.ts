@@ -3,9 +3,8 @@ import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import { klineStreamName, parseKlineEvent } from "@/lib/exchange/binance/kline-stream";
 import { klinesWeight } from "@/lib/exchange/binance/klines";
 import { consoleLogger, type Logger } from "@/lib/log";
-import { periodLevels, periodStart } from "@/lib/levels/period";
-import { scoredZones } from "@/lib/levels/zones";
-import type { HtfLevels } from "@/lib/reversal/exhaustion";
+import { periodStart } from "@/lib/levels/period";
+import { htfLevels, type HtfLevels } from "@/lib/levels/zones";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
 import { BreakoutTracker, breakoutContext, breakoutInput, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
@@ -372,9 +371,4 @@ export class BreakoutScreener {
       this.warmupQueue.add([this.job(update.symbol)]);
     }
   }
-}
-
-function htfLevels(candles: readonly Candle[], htf: HtfTF, nowMs: number): HtfLevels {
-  const p = periodLevels(candles, htf, nowMs, DEFAULTS.levels.atrPeriod);
-  return { zones: scoredZones(candles, htf, nowMs), ph: p?.ph ?? null, pl: p?.pl ?? null };
 }

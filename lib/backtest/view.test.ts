@@ -4,7 +4,7 @@ import type { BacktestGridCell, BacktestTrade } from "@/lib/types";
 import type { Barriers } from "./barriers";
 import { metricsByEvent } from "./metrics";
 import { backtestRequest, GRID } from "./params";
-import { bestCells, eventLabel, eventsOf, eventTrade, formProblem, GRID_COLUMNS, gridRows, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, shownEvents, strengthDeciles, type PageView } from "./view";
+import { bestCells, eventLabel, eventsOf, eventTrade, formProblem, GRID_COLUMNS, gridRows, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, scoreOf, shownEvents, strengthDeciles, type PageView } from "./view";
 
 const MIN = 60_000;
 const BARRIERS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, execution: "takerTaker", feeBps: 5, makerFeeBps: 2, slippageBps: 3 };
@@ -109,4 +109,18 @@ test("the grid as a table, and the best cell of each event that has enough trade
   }
   expect(bestCells(grid, ["b", "a"])).toEqual([{ event: "a", ...GRID[20], n: 300, hitRate: 0.5, avgR: expect.closeTo(0), seR: null, baseline: null }]);
   expect(gridRows(grid, "c").flatMap((r) => r.cells).every((c) => c === undefined)).toBe(true);
+});
+
+test("the Reversal Setups: their place among the Signals, and deciles of one score only", () => {
+  const m = {} as never;
+  const events = eventsOf({ "hint:H12": m, "reversal:long": m, "reversal:short": m, ratingTop: m, impulse5m: m, "breakout15m:breaking": m });
+  expect(events).toEqual(["impulse5m", "breakout15m:breaking", "ratingTop", "reversal:short", "reversal:long", "hint:H12"]);
+  expect(shownEvents(events, null)).toEqual(["impulse5m", "breakout15m:breaking", "reversal:short", "reversal:long"]);
+  expect(eventLabel("reversal:short")).toBe("Разворот в шорт");
+  expect(eventTrade("reversal:long")).toContain("по плану");
+  const title = (shown: string[]) => scoreOf(shown).title;
+  expect([title(["ratingTop"]), title(["reversal:long"]), title(["reversal:short", "reversal:long"])]).toEqual(["Топ рейтинга по децилям SR", "Триггеры разворота по децилям E", "Триггеры разворота по децилям E"]);
+  // E and the Breakout Strength next to each other are two scales
+  const mixed = scoreOf(["breakout15m:breaking", "reversal:long"]);
+  expect([mixed.title, mixed.has("breakout15m:breaking"), mixed.has("reversal:long")]).toEqual(["По децилям силы Пробоя", true, false]);
 });

@@ -209,7 +209,3 @@ export class BarrierSimulator {
 
 /** The open of the first 5m candle that does not open before `signalTs`. */
 export const entryTimeOf = (signalTs: number): number => Math.ceil(signalTs / BAR_MS) * BAR_MS;
-
-/** p* of a trade (PRD §12.3): the share of takes at which its costs are earned back; ½ + c / 2k·ATR₅ for equal barriers. */
-export const breakEven = ({ entry, atr }: Pick<BacktestTrade, "entry" | "atr">, params: Barriers): number =>
-  (params.kSl * atr + costOf(params) * entry) / ((params.kTp + params.kSl) * atr);

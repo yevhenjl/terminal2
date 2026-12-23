@@ -64,6 +64,10 @@ test("the badge goes through the states of the server, and the rectangle comes w
   await expect(chart(page)).toHaveAttribute("data-plan-trigger", "");
   await expect(page.getByTestId("plan-warning")).toHaveText("стоп слишком широкий · не окупает издержки");
 
+  // a backtest ended: the server sends the row again with what it gave for such plans
+  say({ ...rows.trigger, history: { n: 312, tp1Share: 0.731, expectancyR: -0.14, seR: 0.01 } });
+  await expect(page.getByTestId("reversal-history")).toHaveText("В похожих случаях: TP1 раньше SL в 73% (n = 312), ожидание −0,14 ± 0,02 R: на истории такие планы убыточны");
+
   // `X` (Ч on the Russian layout) hides the plan, the verdict stays; the choice is saved on the server
   await page.keyboard.press("KeyX");
   await expect(chart(page)).toHaveAttribute("data-plan", "");

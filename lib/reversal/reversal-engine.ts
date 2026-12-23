@@ -1,8 +1,10 @@
 import { DEFAULTS } from "@/config/defaults";
 import { reversalHint } from "@/lib/hints/derived";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { Hint, Side } from "@/lib/types";
+import type { Hint, PlanHistory, Side } from "@/lib/types";
 import type { EndedPlan, ReversalEvent, ReversalRow } from "./events";
+import type { ReversalWeights } from "./exhaustion";
+import { isConfirmed } from "./history";
 import type { ReversalEntry } from "./journal";
 import { OneMinuteFeed, pickStreams, type OneMinuteFeedOptions } from "./one-minute-feed";
 import { reversalLine, ReversalTracker, type ReversalChange, type ReversalInput } from "./tracker";
@@ -18,6 +20,10 @@ export interface ReversalEngineOptions extends Pick<OneMinuteFeedOptions, "ws" |
   /** «Риск на сделку» from the settings. */
   riskUsdt: () => number;
   takerFeeBps: () => number;
+  /** Weights of E. */
+  weights: () => ReversalWeights;
+  /** What the backtest says of the plans of either side with the settings of now; null without such a run. */
+  planHistory: (side: Side) => PlanHistory | null;
   /** Exchange time, ms. */
   now: () => number;
   /** Appends to the `reversals` table. */
@@ -98,7 +104,12 @@ export class ReversalEngine {
   }
 
   rows(): ReversalRow[] {
-    return this.tracker.rows();
+    return this.tracker.rows().map((row) => this.withHistory(row));
+  }
+
+  private withHistory(row: ReversalRow): ReversalRow {
+    const history = this.opts.planHistory(row.side);
+    return { ...row, history, calibrated: isConfirmed(history) };
   }
 
   /** Plans that ended in the last minutes, with the reason. */
@@ -164,12 +175,13 @@ export class ReversalEngine {
       funding8hPct: this.opts.funding8hPct(symbol),
       oiChangeSince: (t) => this.opts.oiChangePct(symbol, Math.max(1, Math.round((ts - t) / 60_000))),
       spreadBps: this.opts.spreadBps(symbol, ts),
-      riskUsdt: this.opts.riskUsdt(), takerFeeBps: this.opts.takerFeeBps(),
+      riskUsdt: this.opts.riskUsdt(), takerFeeBps: this.opts.takerFeeBps(), weights: this.opts.weights(),
     };
   }
 
   /** Journal lines, Hints, and the rows that changed since they were last sent; null when nothing did. */
-  private publish(changes: readonly ReversalChange[], ts: number): ReversalStep | null {
+  private publish(found: readonly ReversalChange[], ts: number): ReversalStep | null {
+    const changes = found.map((change) => ({ ...change, row: this.withHistory(change.row) }));
     const entries = changes.map((change): ReversalEntry => {
       const { row, memo } = change;
       const ended = change.type === "ended";
@@ -186,7 +198,7 @@ export class ReversalEngine {
       }
     }
     const rows: ReversalRow[] = [];
-    const now = new Map(this.tracker.rows().map((r) => [r.symbol, r]));
+    const now = new Map(this.rows().map((r) => [r.symbol, r]));
     for (const [symbol, row] of now) {
       const json = JSON.stringify(row);
       if (this.sent.get(symbol) === json) continue;

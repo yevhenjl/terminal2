@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
 import { symbolSchema } from "@/lib/exchange/symbol";
-import { defaultSrThresholds, settingsSchema } from "@/lib/settings/schema";
+import { defaultSrThresholds, reversalWeights, settingsSchema } from "@/lib/settings/schema";
 import type { BacktestParams } from "@/lib/types";
 
 const CFG = DEFAULTS.backtest;
@@ -14,13 +14,13 @@ const floorToBar = (t: number) => Math.floor(t / BAR_MS) * BAR_MS;
 
 /**
  * Body of `POST /api/backtest` (PRD §12.5); only the symbols and the period are required. The period is cut to whole 5m
- * candles, so that a run may be repeated. `reversal` (ticket 45) is refused instead of being ignored.
+ * candles, so that a run may be repeated.
  */
 export const backtestRequest = z.object({
   symbols: z.union([z.literal("top50"), z.array(symbolSchema).min(1).max(CFG.limits.symbols)]),
   from: z.number().int().positive(),
   to: z.number().int().positive(),
-  events: z.array(z.enum(["breakout15m", "impulse5m", "hint", "ratingTop"])).min(1).default(["breakout15m", "impulse5m"]),
+  events: z.array(z.enum(["breakout15m", "impulse5m", "hint", "ratingTop", "reversal"])).min(1).default(["breakout15m", "impulse5m"]),
   kTp: barrier.default(CFG.kTp),
   kSl: barrier.default(CFG.kSl),
   horizonBars: z.number().int().min(1).max(CFG.limits.horizonBars).default(CFG.horizonBars),
@@ -30,6 +30,7 @@ export const backtestRequest = z.object({
   topN: z.number().int().min(1).max(CFG.limits.topN).default(CFG.topN),
   rating: z.object({ weights: settingsSchema.srWeights, thresholds: settingsSchema.srThresholds, directionMode: settingsSchema.directionMode }).strict()
     .default(() => ({ weights: { ...DEFAULTS.rating.weights }, thresholds: defaultSrThresholds(), directionMode: DEFAULTS.rating.directionMode })),
+  reversalWeights: reversalWeights.default(() => ({ ...DEFAULTS.reversal.weights })),
   impulseMode: z.enum(["move", "volatility"]).default(DEFAULTS.screener.impulse.mode),
   execution: z.enum(["takerTaker", "makerEntry"]).default("takerTaker"),
   baseline: z.boolean().default(true),
@@ -43,7 +44,7 @@ export const backtestRequest = z.object({
   to: floorToBar(p.to),
 })).refine((p) => p.from < p.to, { message: "the period must hold at least one 5m candle", path: ["to"] })
   .refine((p) => p.to - p.from <= CFG.limits.days * DAY_MS, { message: `at most ${CFG.limits.days} days`, path: ["from"] })
-  .refine((p) => !p.calibrate || p.events.includes("ratingTop"), { message: "the weights are fitted to ratingTop", path: ["calibrate"] });
+  .refine((p) => !p.calibrate || p.events.includes("ratingTop") || p.events.includes("reversal"), { message: "the weights are fitted to ratingTop or reversal", path: ["calibrate"] });
 
 type Variant = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "execution">;
 
@@ -51,8 +52,8 @@ type Variant = Pick<BacktestParams, "kTp" | "kSl" | "horizonBars" | "execution">
 export const GRID: readonly Variant[] = (["takerTaker", "makerEntry"] as const).flatMap((execution) =>
   CFG.grid.horizonBars.flatMap((horizonBars) => CFG.grid.kSl.flatMap((kSl) => CFG.grid.kTp.map((kTp) => ({ execution, horizonBars, kSl, kTp })))));
 
-/** 5m candles that the longest trade of an event may last, that of the grid included. */
-export const longestBars = ({ horizonBars }: Pick<BacktestParams, "horizonBars">): number => Math.max(horizonBars, ...CFG.grid.horizonBars);
+/** 5m candles that the longest trade of an event may last, those of the grid and of a Trade Plan included. */
+export const longestBars = ({ horizonBars }: Pick<BacktestParams, "horizonBars">): number => Math.max(horizonBars, DEFAULTS.reversal.maxPlanBars, ...CFG.grid.horizonBars);
 
 /**
  * The period without what is not over yet: its last event must have the whole time of its longest trade in closed candles, or a

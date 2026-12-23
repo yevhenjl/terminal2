@@ -85,15 +85,16 @@ export interface BacktestParams { symbols: string[] | 'top50'; from: number; to:
   slippageBps: number;                 // проскальзывание на всю сделку: издержки c = комиссия входа + feeBps + slippageBps
   topN: number;                        // ratingTop: сколько первых монет по SR берётся каждые 5 минут
   rating: { weights: Settings['srWeights']; thresholds: Settings['srThresholds']; directionMode: Settings['directionMode'] };
+  reversalWeights: ReversalComponents; // веса E, с которыми искались развороты
   impulseMode: Settings['impulseMode'];
   execution: 'takerTaker' | 'makerEntry'; // исполнение сделок отчёта; в сетке всегда оба
   baseline: boolean;
-  calibrate: boolean; } // подбор весов SR (12.4), только вместе с ratingTop
-/** event: 'impulse5m', 'breakout15m:<состояние>', 'hint:<правило>' или 'ratingTop'. signalTs — момент события, exitTs — закрытие 1m-свечи выхода,
- *  r — после издержек, в долях риска k_sl·ATR₅. */
+  calibrate: boolean; } // подбор весов SR и E (12.4), вместе с ratingTop или reversal
+/** event: 'impulse5m', 'breakout15m:<состояние>', 'hint:<правило>', 'ratingTop' или 'reversal:<сторона>'. signalTs — момент события, exitTs — закрытие
+ *  1m-свечи выхода, r — после издержек, в долях расстояния до стопа: k_sl·ATR₅, у разворота |SL − вход| его плана. */
 export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
   entryTs: number; entry: number; exitTs: number; exit: number; atr: number; outcome: 1 | 0 | -1; r: number;
-  strength: number | null; } // сила пробоя в момент сигнала, у ratingTop — SR, у остальных null
+  strength: number | null; } // сила пробоя в момент сигнала, у ratingTop — SR, у reversal — E, у остальных null
 /** Базовая линия (12.3): те же входы, но на случайной монете вселенной в тот же момент с тем же d. */
 export interface BacktestBaseline { n: number; // сделок, для которых в тот момент была другая монета вселенной
   avgR: number;                 // средний R случайной монеты
@@ -135,6 +136,31 @@ export interface RatingCalibration {
   deciles: BacktestDecile[]; currentDeciles: BacktestDecile[]; // подобранных весов и весов прогона
   verdict: { monotonic: boolean; topPositive: boolean; better: boolean; overfit: boolean };
   passed: boolean; }                          // можно применить: monotonic, topPositive и better
+/** Разворот (10.7) в бэктесте против случайной монеты: тот же план в тех же долях ATR₅. `gross…` — разница до издержек. */
+export interface ReversalStats extends RatingCalibrationStats {
+  baseline: (BacktestBaseline & { grossEdgeR: number; grossEdgeSeR: number | null }) | null; }
+/** Планы одной стороны с одним способом выхода и входа. exit: 'tp1' — всё на TP1; 'split' — 50/30/20% на трёх тейках, стоп в
+ *  безубыток после TP1. paying — только планы, которые окупают издержки (R:R TP1 ≥ 1, TP2 ≥ 1,5). */
+export interface ReversalVariant { side: Side; exit: 'tp1' | 'split'; execution: BacktestParams['execution']; paying: boolean;
+  stats: ReversalStats; }
+/** «В похожих случаях» карточки плана: в долях риска плана, где стоп вместе с издержками равен −1R. */
+export interface PlanHistory { n: number; tp1Share: number; expectancyR: number; seR: number | null; }
+/** Подбор весов E (12.4). Кроме `inSample…`, всё посчитано на неделях проверки, которых веса не видели; сами `weights` подобраны на
+ *  последних 30 днях. Сделка — первый слом структуры у вершины с E ≥ 60. */
+export interface ReversalCalibration { weights: ReversalComponents; currentWeights: ReversalComponents;
+  inSample: RatingCalibrationStats; fitted: RatingCalibrationStats; grossFitted: RatingCalibrationStats; // grossFitted — подобраны по R до издержек
+  current: RatingCalibrationStats; any: RatingCalibrationStats; // с весами прогона; все сломы структуры при любом E
+  windows: { from: number; to: number; weights: ReversalComponents; inSampleR: number; outOfSampleR: number }[];
+  gainR: number; gainSeR: number | null;                    // насколько подобранные лучше весов прогона
+  inSampleDeciles: BacktestDecile[]; deciles: BacktestDecile[]; // децили E с подобранными весами на обучении и на проверке
+  verdict: { monotonic: boolean; positive: boolean; better: boolean; overfit: boolean };
+  passed: boolean; }                                        // можно применить: monotonic, positive и better
+export interface ReversalReport { variants: ReversalVariant[];
+  deciles: Record<Side, BacktestDecile[]>;                  // первый слом структуры у каждой вершины по децилям E, при любом E
+  history: Record<Side, PlanHistory | null>;
+  calibration: ReversalCalibration | null; }                // null — не запускали или мало данных
+/** Веса E, которые применил трейдер; без них действуют веса приложения B. */
+export interface AppliedReversalWeights { runId: string; weights: ReversalComponents; }
 export interface BacktestReport { runId: string; params: BacktestParams;
   symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
   status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
@@ -142,6 +168,7 @@ export interface BacktestReport { runId: string; params: BacktestParams;
   grid: BacktestGridCell[];     // пусто у прогонов до задачи 43
   calibration: BacktestDecile[]; // децили SR вне обучения; пусто, если веса не подбирали
   rating: RatingCalibration | null; // подбор весов SR (12.4); null — не запускали или мало данных
+  reversal: ReversalReport | null; // null — развороты не выбраны
   disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
   gaps: BacktestGap[];
   skipped: { unfinished: number; hole: number; noAtr: number; unfilled: number }; // события без сделки: история кончилась
@@ -176,6 +203,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log';
   heatmap: Record<TF, boolean>; // 6: тепловая карта стакана по ТФ, клавиша T
   srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги, режимы и комиссия те же
+  reversalWeights: AppliedReversalWeights | null; // 10.7: подобранные веса E, null — веса по умолчанию
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility';
   cvdAnchor: 'firstVisible' | 'utcDay'; }
