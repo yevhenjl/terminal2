@@ -41,6 +41,8 @@ class FakeEventSource extends EventTarget {
 /** The server: its runs by id, and how it answers a start. */
 let runs: Map<string, BacktestResult>;
 let onStart: () => Response;
+/** Requests that the server answers with 503. */
+let down: (method: string, url: string) => boolean;
 const calls: { method: string; url: string; body?: unknown }[] = [];
 const summary = ({ runId, params, status, progress, error, trades }: BacktestResult): BacktestRunSummary =>
   ({ runId, params, status, progress, ...(error && { error }), createdTs: 0, n: trades.length });
@@ -48,12 +50,14 @@ const summary = ({ runId, params, status, progress, error, trades }: BacktestRes
 beforeEach(() => {
   runs = new Map();
   calls.length = 0;
+  down = () => false;
   window.history.replaceState(null, "", "/backtest");
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url !== "/api/settings") calls.push({ method, url, ...(init?.body && { body: JSON.parse(String(init.body)) }) });
+    if (down(method, url)) return Response.json({}, { status: 503 });
     if (url === "/api/settings") return Response.json({ ...defaultSettings(), favorites: ["SOLUSDT", "ETHUSDT"], takerFeeBps: 4 });
     if (url === "/api/backtest") return method === "POST" ? onStart() : Response.json({ runs: [...runs.values()].map(summary) });
     const run = runs.get(url.split("/")[3].split("?")[0]);
@@ -149,4 +153,75 @@ test("a run the server does not know, and one that failed", async () => {
   await screen.findByTestId("backtest-missing");
   fireEvent.click(await screen.findByTestId("run-row"));
   expect((await screen.findByTestId("backtest-failed")).textContent).toContain("Прогон отменён");
+});
+
+const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+const rowOf = (runId: string) => screen.getAllByTestId("run-row").find((r) => r.dataset.run === runId)!;
+
+test("opening another run puts its parameters into the form; the trader's own start leaves the form as typed", async () => {
+  runs.set("a", result({ runId: "a" }));
+  runs.set("b", result({ runId: "b", params: { ...params, symbols: ["BUSDT"], kTp: 2 } }));
+  render(<BacktestPage />);
+  await screen.findByTestId("backtest-report");
+  expect(field("Монеты через запятую").value).toBe("A");
+  fireEvent.click(rowOf("b"));
+  expect([field("Монеты через запятую").value, field("Тейк, × ATR₅").value]).toEqual(["B", "2"]);
+  fireEvent.change(field("Тейк, × ATR₅"), { target: { value: "3" } });
+  onStart = () => {
+    runs.set("c", result({ runId: "c", status: "running", progress: 0, params: { ...params, symbols: ["BUSDT"], kTp: 3 }, trades: [] }));
+    return Response.json({ runId: "c" }, { status: 202 });
+  };
+  const typed = field("Тейк, × ATR₅");
+  await start();
+  await screen.findByTestId("backtest-running");
+  await waitFor(() => expect(rowOf("c")).toBeDefined());
+  expect(field("Тейк, × ATR₅")).toBe(typed);
+  expect(typed.value).toBe("3");
+});
+
+test("a run that is not in the list any more gives the form its own parameters", async () => {
+  runs.set("a", result({ runId: "a" }));
+  runs.set("old", result({ runId: "old", params: { ...params, symbols: ["OLDUSDT"] } }));
+  window.history.replaceState(null, "", "/backtest?run=old");
+  const listed = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) =>
+    url === "/api/backtest" ? Promise.resolve(Response.json({ runs: [summary(runs.get("a")!)] })) : listed(url, init)));
+  render(<BacktestPage />);
+  expect(((await screen.findByLabelText("Монеты через запятую")) as HTMLTextAreaElement).value).toBe("OLD");
+});
+
+test("the list learns that a run ended while another one was shown", async () => {
+  runs.set("a", result({ runId: "a" }));
+  runs.set("b", result({ runId: "b", status: "running", progress: 0.5, trades: [] }));
+  window.history.replaceState(null, "", "/backtest?run=a");
+  render(<BacktestPage />);
+  await screen.findByTestId("backtest-report");
+  await waitFor(() => expect(rowOf("b").dataset.status).toBe("running"));
+  runs.set("b", result({ runId: "b" }));
+  fireEvent.click(rowOf("b"));
+  await waitFor(() => expect(rowOf("b").dataset.status).toBe("done"));
+});
+
+test("a list that did not load is not an empty one, and is asked for again", async () => {
+  runs.set("a", result({ runId: "a" }));
+  down = (_, url) => url === "/api/backtest";
+  render(<BacktestPage />);
+  await screen.findByTestId("backtest-list-failed");
+  expect(screen.queryByTestId("backtest-empty")).toBeNull();
+  down = () => false;
+  await screen.findByTestId("backtest-report", undefined, { timeout: 5000 });
+  expect(screen.queryByTestId("backtest-list-failed")).toBeNull();
+});
+
+test("a cancel that failed is told while the run goes on, not above its report", async () => {
+  runs.set("a", result({ runId: "a", status: "running", progress: 0.5, trades: [] }));
+  down = (method) => method === "DELETE";
+  render(<BacktestPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Отменить" }));
+  expect((await screen.findByTestId("cancel-failed")).textContent).toContain("503");
+  await waitFor(() => expect(FakeEventSource.last?.url).toBe("/api/backtest/a/stream"));
+  runs.set("a", result({ runId: "a" }));
+  FakeEventSource.last!.progress({ runId: "a", status: "done", progress: 1 });
+  await screen.findByTestId("backtest-report");
+  expect(screen.queryByTestId("cancel-failed")).toBeNull();
 });

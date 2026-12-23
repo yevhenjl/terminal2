@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { fetchResult, watchRun, type BacktestResult } from "./client";
 
 // A server that does not answer is asked again after this long
@@ -16,11 +16,9 @@ export interface RunState {
   error: string | null;
 }
 
-/** A run followed to its end: its progress while it goes, then its report and trades. `onOver` is called when it ends here. */
-export function useRun(runId: string | null, onOver: () => void): RunState | null {
+/** A run followed to its end: its progress while it goes, then its report and trades. */
+export function useRun(runId: string | null): RunState | null {
   const [state, setState] = useState<RunState | null>(null);
-  const over = useRef(onOver);
-  useEffect(() => { over.current = onOver; });
   useEffect(() => {
     if (runId === null) return;
     const abort = new AbortController();
@@ -39,7 +37,6 @@ export function useRun(runId: string | null, onOver: () => void): RunState | nul
         if (result?.status !== "running" && result?.status !== "queued") return;
         unwatch = watchRun(runId!, ({ status, progress }) => {
           if (status !== "done" && status !== "error") return setState((prev) => prev && { ...prev, progress });
-          over.current();
           void load();
         }, again);
       } catch (error) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { BacktestParams, BacktestReport, BacktestRunSummary } from "@/lib/types";
+import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import { finishedPeriod } from "./params";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
@@ -29,6 +29,14 @@ interface Current {
   progress: BacktestProgress;
   abort: AbortController;
   finished: Promise<void>;
+}
+
+/** `work`, or the signal's reason as soon as it is aborted: a request may wait in the REST queue for long. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    work.then(resolve, reject);
+  });
 }
 
 /** The backtests of the server: at most one at a time (PRD §3), each kept in SQLite. */
@@ -60,10 +68,15 @@ export class BacktestRunner {
   }
 
   progress(runId: string): BacktestProgress | null {
-    if (this.current?.progress.runId === runId) return this.current.progress;
-    if (this.ended?.runId === runId) return this.ended;
+    const live = this.live(runId);
+    if (live) return live;
     const report = this.store().report(runId);
     return report && { runId, status: report.status, progress: report.progress, ...(report.error !== undefined && { error: report.error }) };
+  }
+
+  /** What is known of a run without the database: the one that is going and the last that ended. */
+  private live(runId: string): BacktestProgress | null {
+    return [this.current?.progress, this.ended].find((progress) => progress?.runId === runId) ?? null;
   }
 
   report(runId: string): BacktestReport | null {
@@ -73,10 +86,11 @@ export class BacktestRunner {
 
   /** The latest runs, newest first. */
   list(): BacktestRunSummary[] {
-    return this.store().list(DEFAULTS.backtest.listedRuns).map((run) => ({ ...run, ...this.progress(run.runId) }));
+    return this.store().list(DEFAULTS.backtest.listedRuns).map((run) => ({ ...run, ...this.live(run.runId) }));
   }
 
-  trades(runId: string) {
+  /** Its trades in the order of their entries, in chunks. */
+  trades(runId: string): Generator<BacktestTrade[]> {
     return this.store().trades(runId);
   }
 
@@ -114,7 +128,7 @@ export class BacktestRunner {
     const started = this.now();
     let last: BacktestProgress;
     try {
-      const symbols = params.symbols === "top50" ? await this.opts.topSymbols() : params.symbols;
+      const symbols = params.symbols === "top50" ? await unlessAborted(this.opts.topSymbols(), signal) : params.symbols;
       const { trades, ...result } = await runBacktest({
         params, symbols, signal, loader: this.opts.loader, thread: this.opts.thread,
         onProgress: (progress) => this.publish({ runId, status: "running", progress }),
@@ -138,7 +152,9 @@ export class BacktestRunner {
   }
 
   private publish(progress: BacktestProgress): void {
-    if (this.current) this.current.progress = progress;
+    // a worker that was ended may still have a message on its way
+    if (this.current?.progress.runId !== progress.runId) return;
+    this.current.progress = progress;
     this.tell(progress);
   }
 

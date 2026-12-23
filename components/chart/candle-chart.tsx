@@ -209,6 +209,8 @@ export function CandleChart({
   // A scroll asked for and not done yet: the candles of its symbol may still be loading
   const scrollRef = useRef<{ symbol: string; t: number } | null>(null);
   const applyScrollRef = useRef<() => void>(() => {});
+  // That scroll waits for older candles, or gave up on them: until then the chart shows another time than was asked for
+  const [jump, setJump] = useState<{ target: { symbol: string; t: number }; failed: boolean } | null>(null);
   const loadOlderRef = useRef<(until?: number) => Promise<boolean>>(async () => false);
   // the tape of the shown symbol, read by the book frame handler for the Walls' fills
   const tapeRef = useRef<TapeStore | undefined>(tape);
@@ -514,6 +516,7 @@ export function CandleChart({
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let retries = 0;
+    let tried: typeof scrollRef.current = null;
     const apply = (nothingOlder = false) => {
       const target = scrollRef.current;
       const container = containerRef.current;
@@ -523,6 +526,11 @@ export function CandleChart({
       if (container.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || target.symbol !== symbol) return;
       const oldest = shownRef.current[0];
       if (oldest && oldest.t > target.t && !nothingOlder) {
+        if (tried !== target) {
+          tried = target;
+          retries = 0;
+          setJump({ target, failed: false });
+        }
         // older than what is loaded: everything up to a screen before it, or no more comes
         void loadOlderRef.current(target.t - DEFAULTS.chart.visibleBars * tfMs(tf)).then((exhausted) => {
           if (scrollRef.current !== target || applyScrollRef.current !== apply) return;
@@ -530,12 +538,17 @@ export function CandleChart({
           // the request failed, or another page is on its way: again soon, but the view must not jump long after the click
           clearTimeout(retry);
           if (++retries <= SCROLL_RETRIES) retry = setTimeout(apply, SCROLL_RETRY_MS);
-          else scrollRef.current = null;
+          else {
+            scrollRef.current = null;
+            tried = null;
+            setJump({ target, failed: true });
+          }
         });
         return;
       }
       scrollRef.current = null;
-      retries = 0;
+      tried = null;
+      setJump(null);
       const index = Math.max(0, shownRef.current.findLastIndex((c) => c.t <= target.t));
       const half = (range.to - range.from) / 2;
       timeScale.setVisibleLogicalRange({ from: index - half, to: index + half });
@@ -545,6 +558,9 @@ export function CandleChart({
     return () => {
       clearTimeout(retry);
       applyScrollRef.current = () => {};
+      // the trader went on to another chart; a target of the symbol that comes now stays
+      if (scrollRef.current?.symbol === symbol) scrollRef.current = null;
+      setJump(null);
     };
   }, [symbol, tf]);
   useEffect(() => {
@@ -1332,6 +1348,19 @@ export function CandleChart({
       )}
       {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} alerts={alerts} />}
       <HintMarkerTooltip store={hintHover} />
+      {jump && (
+        <div
+          role="status" className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded border border-border bg-background/95 px-2 py-1 text-xs shadow"
+          data-testid="chart-jump" data-failed={jump.failed}
+        >
+          {jump.failed ? `История до ${formatCrosshairTime(jump.target.t / 1000)} не загружена` : `Загружаю историю до ${formatCrosshairTime(jump.target.t / 1000)}…`}
+          {jump.failed && (
+            <button type="button" className="underline hover:text-foreground" onClick={() => { scrollRef.current = jump.target; applyScrollRef.current(); }}>
+              Повторить
+            </button>
+          )}
+        </div>
+      )}
       {levelButton}
       {alertOverlay}
       {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}

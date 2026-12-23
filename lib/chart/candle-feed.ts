@@ -99,7 +99,8 @@ export class CandleFeed {
    * further requests; a failed one is retried after a backoff pause, so a held scroll does not hammer REST.
    *
    * With `until` (ms) it loads everything back to that moment: larger pages, several at a time, added in one piece, because
-   * a month of 5m candles would otherwise be 17 requests and redraws in a row. Resolves to whether nothing older exists.
+   * a month of 5m candles would otherwise be 17 requests and redraws in a row. When a page fails, those after it are kept, so
+   * the next try goes on from there. Resolves to whether nothing older exists.
    */
   async loadOlder(until?: number): Promise<boolean> {
     const first = this.series?.[0];
@@ -108,29 +109,39 @@ export class CandleFeed {
     const { olderPageBars, jumpPageBars, jumpParallel } = DEFAULTS.chart;
     const limit = until === undefined ? olderPageBars : jumpPageBars;
     const pages: Candle[][] = [];
+    let failure: { reason: unknown } | undefined;
     try {
       if (until === undefined) pages.push(await this.opts.fetchHistory(limit, first.t - 1));
       else {
         const step = TF_MS[this.opts.tf];
-        for (let end = first.t - 1, short = false; !short && end >= until;) {
+        for (let end = first.t - 1, short = false; !short && !failure && end >= until;) {
           const ends: number[] = [];
           for (; ends.length < jumpParallel && end >= until; end -= limit * step) ends.push(end);
-          const answers = await Promise.all(ends.map((t) => this.opts.fetchHistory(limit, t)));
+          const answers = await Promise.allSettled(ends.map((t) => this.opts.fetchHistory(limit, t)));
           if (this.stopped) return false;
-          pages.push(...answers);
-          short = answers.some((page) => page.length < limit);
+          // newest first; what lies beyond a failed page would leave a hole
+          for (const answer of answers) {
+            if (answer.status === "rejected") {
+              failure = answer;
+              break;
+            }
+            pages.push(answer.value);
+          }
+          short = pages.some((page) => page.length < limit);
         }
       }
       if (this.stopped || this.series === null) return false;
-      this.olderFailures = 0;
       if (pages.some((page) => page.length < limit)) this.olderExhausted = true;
       // The series may have been repaired meanwhile; its oldest candle is the boundary now
       const boundary = this.series[0].t;
       const older = [...new Map(pages.flat().filter((c) => c.t < boundary).map((c) => [c.t, c])).values()]
         .sort((a, b) => a.t - b.t);
-      if (older.length === 0) return this.olderExhausted;
-      this.series = [...older, ...this.series];
-      this.opts.onOlder(this.series, older.length);
+      if (older.length > 0) {
+        this.series = [...older, ...this.series];
+        this.opts.onOlder(this.series, older.length);
+      }
+      if (failure) throw failure.reason;
+      this.olderFailures = 0;
     } catch (error) {
       if (this.stopped) return false;
       this.log.warn("candles: older history request failed", { symbol: this.opts.symbol, error: String(error) });

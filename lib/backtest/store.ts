@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import type { RunTrade } from "./session";
 
-// Trades written in one transaction; between two of them the screener, on the same thread, gets its turn
+// Trades written in one transaction or read at once; between two chunks the screener, on the same thread, gets its turn
 const CHUNK = 5000;
 
 interface RunRow {
@@ -74,8 +74,14 @@ export class BacktestStore {
     }));
   }
 
-  trades(id: string): BacktestTrade[] {
-    return this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
-      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? ORDER BY seq`).all(id) as BacktestTrade[];
+  /** The trades of a run in the order of their entries, a chunk at a time: a run may have hundreds of thousands. */
+  *trades(id: string): Generator<BacktestTrade[]> {
+    const chunk = this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
+      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ? ORDER BY seq`);
+    for (let from = 0; ; from += CHUNK) {
+      const trades = chunk.all(id, from, from + CHUNK) as BacktestTrade[];
+      if (trades.length > 0) yield trades;
+      if (trades.length < CHUNK) return;
+    }
   }
 }

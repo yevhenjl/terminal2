@@ -450,7 +450,7 @@ describe("older history (PRD §5 step 5)", () => {
     expect(fetchHistory).toHaveBeenCalledTimes(7);
   });
 
-  test("a jump with a page that fails adds nothing, so no hole is left; it may be tried again", async () => {
+  test("a jump with a page that fails keeps those before it, without a hole, and goes on from there", async () => {
     let failing = true;
     const { log, feed } = setup((limit, endTime) => {
       if (endTime === undefined) return Promise.resolve(history);
@@ -459,11 +459,13 @@ describe("older history (PRD §5 step 5)", () => {
     feed.start();
     await advance(100);
     expect(await feed.loadOlder(history[0].t - 2500 * STEP)).toBe(false);
-    expect(log.olders).toHaveLength(0);
+    expect(log.olders.map((o) => o.added)).toEqual([2000]);
     failing = false;
     await advance(60_000);
     await feed.loadOlder(history[0].t - 2500 * STEP);
-    expect(log.olders[0].added).toBe(3000);
+    expect(log.olders.map((o) => o.added)).toEqual([2000, 1000]);
+    const times = log.olders[1].series.map((c) => c.t);
+    expect(times.every((t, i) => i === 0 || t - times[i - 1] === STEP)).toBe(true);
   });
 
   test("does nothing before the first snapshot", async () => {

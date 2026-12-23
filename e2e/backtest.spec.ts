@@ -150,12 +150,22 @@ test("the page: a run shows its progress, then its results; a click on a trade o
     const row = list.getByTestId("trade-row").nth(12);
     const trade = await row.getAttribute("data-trade");
     const signalTs = Number(await row.getAttribute("data-signal-ts"));
+    // the first request for the older candles fails: the chart tells that it is on its way, and gets there
+    let failed = false;
+    await page.route((url) => url.pathname === "/api/klines" && url.searchParams.get("tf") === "5m" && url.searchParams.has("endTime"), (route) => {
+      if (failed) return route.fallback();
+      failed = true;
+      return route.fulfill({ status: 503, json: { error: "down" } });
+    });
     await row.click();
     const chart = page.getByTestId("candle-chart");
+    await expect(page.getByTestId("chart-jump")).toContainText("Загружаю историю до", { timeout: 60_000 });
     const candle = String(Math.floor(signalTs / 300_000) * 300_000);
     await expect(chart).toHaveAttribute("data-key", `${SYMBOL}|5m`, { timeout: 60_000 });
     await expect(chart).toHaveAttribute("data-scrolled-to", candle);
     await expect(chart).toHaveAttribute("data-moment", candle);
+    await expect(page.getByTestId("chart-jump")).toHaveCount(0);
+    expect(failed).toBe(true);
     expect(new URL(page.url()).search).toBe("");
 
     // back: the same run, the same event, the same trade in sight
