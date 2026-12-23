@@ -36,6 +36,8 @@ export interface RatingSettings {
   /** fee_taker of the cost ratio, in bps a side. */
   takerFeeBps: number;
   directionMode: Settings["directionMode"];
+  /** What raises the Impulses that d and s_setup come from. */
+  impulseMode?: Settings["impulseMode"];
   /** The calibration the trader applied; it counts only while the rest here is what it was made with. */
   calibration?: Settings["srCalibration"];
 }

@@ -431,9 +431,10 @@ export interface CalibrationInput {
 }
 
 /**
- * The walk-forward calibration of a run; null when no window has enough events. All that is compared is out of sample: the
- * weights of every window are looked at only on the 7 days after the 30 they were fitted on. The weights it proposes are
- * fitted on the last 30 days, as the next step of the same procedure would do.
+ * The walk-forward calibration of a run; null when no window or not the last 30 days have enough events. The weights of every
+ * window are looked at only on the 7 days after the 30 they were fitted on; only the choice between the two Direction Modes
+ * is made on those same weeks. The weights it proposes are fitted on the last 30 days, as the next step of the same procedure
+ * would do: what was tested is the procedure, not they.
  */
 export function calibrate({ table, params, onProgress }: CalibrationInput): RatingCalibration | null {
   const { topN, rating } = params;
@@ -447,6 +448,13 @@ export function calibrate({ table, params, onProgress }: CalibrationInput): Rati
   const bars = table.starts.length - 1;
   const windows = walkForward(params);
   const last: Span = { from: Math.max(0, bars - (CFG.walkForward.trainDays * DAY_MS) / BAR_MS), to: bars };
+  /** The rating as it is: not on the grid, but as the trader has it. */
+  const present: Units = FITTED.map((k) => rating.weights[k] / STEP);
+  const perSpan = (mode: Mode, span: Span) => {
+    const stats = new Stats(table, mode);
+    topByBar(table, mode, present, span, topN, stats);
+    return stats.value.n;
+  };
   let done = 0;
   const work = MODES.length * (2 * windows.length + 1);
   const stepped = <T>(x: T): T => {
@@ -454,19 +462,12 @@ export function calibrate({ table, params, onProgress }: CalibrationInput): Rati
     return x;
   };
 
-  /** The rating as it is: not on the grid, but as the trader has it. */
-  const present: Units = FITTED.map((k) => rating.weights[k] / STEP);
   const runs = MODES.map((mode) => {
     const [fitted, grossFitted, current, random] = [0, 1, 2, 3].map(() => new Stats(table, mode));
     const rows: (RatingCalibration["windows"][number] & { units: Units; test: Span; perBar: Float64Array })[] = [];
     const inSample = new Stats(table, mode);
     for (const { train, test } of windows) {
-      const count = (span: Span) => {
-        const stats = new Stats(table, mode);
-        topByBar(table, mode, present, span, topN, stats);
-        return stats.value.n;
-      };
-      if (count(train) < CFG.minEvents || count(test) < CFG.minEvents) {
+      if (perSpan(mode, train) < CFG.minEvents || perSpan(mode, test) < CFG.minEvents) {
         stepped(stepped(null));
         continue;
       }
@@ -490,6 +491,9 @@ export function calibrate({ table, params, onProgress }: CalibrationInput): Rati
   if (usable.length === 0) return null;
   const chosen = usable.reduce((best, run) => (run.stats.fitted.avgR > best.stats.fitted.avgR ? run : best));
 
+  // the coins may have left the Universe or the archive by the end: there is nothing to propose then
+  if (perSpan(chosen.mode, last) < CFG.minEvents) return null;
+
   const gain = new DailyMean();
   for (const { test, perBar } of chosen.rows) {
     const now = topByBar(table, ownMode, present, test, topN);
@@ -511,6 +515,8 @@ export function calibrate({ table, params, onProgress }: CalibrationInput): Rati
     overfit: inSampleR - outOfSampleR > CFG.calibration.maxGap * Math.abs(inSampleR),
   };
   const proposal = fit(table, chosen.mode, "net", last, topN, starts);
+  const proposed = new Scorer(table, chosen.mode, last, topN);
+  proposed.use(proposal.units);
   stepped(null);
   stepped(null);
   return {
@@ -518,6 +524,7 @@ export function calibrate({ table, params, onProgress }: CalibrationInput): Rati
     modes: runs.map(({ mode, stats }) => ({ directionMode: mode, ...stats })),
     windows: chosen.rows.map(({ from, to, weights, inSampleR: a, outOfSampleR: b }) => ({ from, to, weights, inSampleR: a, outOfSampleR: b })),
     inSampleR, outOfSampleR, gainR: gain.mean, gainSeR: gain.error,
+    scale: deciles(table, chosen.mode, (visit) => proposed.each(visit)).map(({ decile, from, to }) => ({ decile, from, to })),
     deciles: fittedDeciles, currentDeciles: deciles(table, ownMode, scored(ownMode, () => present)),
     verdict, passed: verdict.monotonic && verdict.topPositive && verdict.better,
   };

@@ -14,6 +14,7 @@ export function natrInOrder(t: Settings["srThresholds"]["natr5"]): boolean {
 }
 
 const directionMode = z.enum(["momentum", "meanReversion", "auto"]);
+const impulseMode = z.enum(["move", "volatility"]);
 const srWeights = z.object({
   eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
   liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
@@ -63,14 +64,14 @@ export const settingsSchema = {
   bookScale: z.enum(["linear", "sqrt", "log"]),
   heatmap: z.object({ "1m": z.boolean(), "5m": z.boolean(), "15m": z.boolean(), "1h": z.boolean() }),
   srCalibration: z.object({
-    runId: z.string(), weights: srWeights, thresholds: srThresholds, directionMode,
+    runId: z.string(), weights: srWeights, thresholds: srThresholds, directionMode, feeBps: finite.min(0), impulseMode,
     deciles: z.array(z.object({
       decile: z.number().int().min(1).max(10), n: z.number().int().min(0), hitRate: finite, expectancyR: finite, from: finite, to: finite,
     })).min(1),
   }).nullable(),
   directionMode,
   reversalPlan: z.boolean(),
-  impulseMode: z.enum(["move", "volatility"]),
+  impulseMode,
   cvdAnchor: z.enum(["firstVisible", "utcDay"]),
 } satisfies { [K in keyof Settings]: z.ZodType<Settings[K]> };
 

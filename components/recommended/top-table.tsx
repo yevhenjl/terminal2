@@ -73,7 +73,7 @@ export function TopTable({ rating, activeSymbol, onSelect }: {
         <span>Почему</span>
         <span className="text-right" title="NATR(14) на 5m, %">NATR₅</span>
         <span className="text-right" title="Медиана спреда за 5 минут, bps">Спред</span>
-        <span className="text-right" title="Средний R после издержек и доля успехов у этого дециля SR в калибровке, которую вы применили">Ожид.</span>
+        <span className="text-right" title="Средний R после издержек и доля успехов у этого дециля SR в калибровке, которую вы применили. Приблизительно: в истории нет спреда и funding, а в живом SR они есть">Ожид.</span>
       </div>
       <div className="relative min-h-0 flex-1">
         <div className="h-full overflow-y-auto" role="table" aria-label="Топ для скальпа">

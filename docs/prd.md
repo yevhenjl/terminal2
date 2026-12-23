@@ -879,7 +879,7 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 
 - По каждому типу события (все цифры — после издержек): число сделок, hit rate (доля +1) рядом с безубыточной долей p\*, средний R, expectancy = p·avgWin − (1−p)·avgLoss, profit factor, максимальная просадка по кривой R, среднее время в сделке, издержки в R, разница с базовой линией. У средних показана ошибка (±2 стандартные), сделки одного дня считаются зависимыми. Главная метрика — expectancy в R, а не hit rate: высокая доля успехов ниже p\* означает убыток.
 - Калибровка: делим все снимки рейтинга по децилям SR (и события `reversal` — по децилям E) и считаем в каждом долю +1 и ожидание в R после издержек. Ожидание: обе величины монотонно растут, а верхние децили дают ожидание > 0. Если нет, веса нужно перенастроить, а в интерфейсе остаётся метка «не откалиброван».
-- Подбор весов SR и E: координатный поиск по сетке (шаг 5 баллов, сумма 100) с целевой функцией = среднее ожидание в R после издержек у топ-5 (для E — у событий с E ≥ 60 и триггером). Вместе с весами выбирается режим направления d (`momentum` или `meanReversion`, 10.6). Схема walk-forward: обучение 30 дней, проверка следующих 7 дней, сдвиг на 7 дней; финальные веса только по out-of-sample результатам. Новые веса сохраняются в `settings` и применяются после подтверждения пользователем. Вес s\_cost не подбирается (истории спреда нет), он остаётся как в настройках, а остальные делят между собой оставшиеся баллы. Рядом с R после издержек отчёт показывает R до издержек: издержки в R меньше у волатильных монет, и без этого подбор выглядит полезным, даже если направление не угадано. Применить можно только веса, у которых вне выборки децили растут, верхний дециль > 0 и топ-5 лучше, чем с весами прогона (последние два — больше своей ошибки).
+- Подбор весов SR и E: координатный поиск по сетке (шаг 5 баллов, сумма 100) с целевой функцией = среднее ожидание в R после издержек у топ-5 (для E — у событий с E ≥ 60 и триггером). Вместе с весами выбирается режим направления d (`momentum` или `meanReversion`, 10.6). Схема walk-forward: обучение 30 дней, проверка следующих 7 дней, сдвиг на 7 дней; финальные веса только по out-of-sample результатам. Новые веса сохраняются в `settings` и применяются после подтверждения пользователем. Вес s\_cost не подбирается (истории спреда нет), он остаётся как в настройках, а остальные делят между собой оставшиеся баллы. Рядом с R после издержек отчёт показывает R до издержек: издержки в R меньше у волатильных монет, и без этого подбор выглядит полезным, даже если направление не угадано. Применить можно только веса, у которых вне выборки децили растут, верхний дециль > 0 и топ-5 лучше, чем с весами прогона (последние два — больше своей ошибки), и только если комиссия прогона та же, что в настройках, а проскальзывание не занижено.
 - Защита от переобучения: минимум 200 событий на ячейку, отчёт показывает in-sample и out-of-sample рядом, разница > 30% помечается предупреждением.
 
 ### 12.5. Интерфейс и API
@@ -1233,7 +1233,8 @@ export interface BacktestDecile { decile: number; n: number; hitRate: number; ex
 /** Средний R входов после издержек (`avgR`) и до них (`grossR`) со стандартными ошибками. */
 export interface RatingCalibrationStats { n: number; hitRate: number; avgR: number; seR: number | null;
   grossR: number; grossSeR: number | null; }
-/** Подбор весов SR (12.4): всё, кроме `inSampleR`, посчитано на днях, которых подбор не видел. */
+/** Подбор весов SR (12.4). Кроме `inSampleR`, всё посчитано на неделях проверки, которых веса не видели; режим направления
+ *  выбран по этим же неделям. Сами `weights` предложения подобраны на последних 30 днях: проверен способ, а не они. */
 export interface RatingCalibration {
   directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights']; // предложение: режим и веса по последним 30 дням
   current: { directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights'] }; // какими они были в прогоне
@@ -1244,6 +1245,7 @@ export interface RatingCalibration {
   windows: { from: number; to: number; weights: Settings['srWeights']; inSampleR: number; outOfSampleR: number }[]; // from, to — неделя проверки
   inSampleR: number; outOfSampleR: number;    // топ-N подобранных весов на обучении и на проверке
   gainR: number; gainSeR: number | null;      // насколько подобранные лучше весов прогона в те же моменты
+  scale: { decile: number; from: number; to: number }[]; // границы децилей SR с предложенными весами на последних 30 днях
   deciles: BacktestDecile[]; currentDeciles: BacktestDecile[]; // подобранных весов и весов прогона
   verdict: { monotonic: boolean; topPositive: boolean; better: boolean; overfit: boolean };
   passed: boolean; }                          // можно применить: monotonic, topPositive и better
@@ -1263,9 +1265,10 @@ export interface BacktestReport { runId: string; params: BacktestParams;
 export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
   createdTs: number; n: number; }
 
-/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. */
+/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. `feeBps` и `impulseMode` — как в прогоне. */
 export interface SrCalibration { runId: string; weights: Settings['srWeights']; thresholds: Settings['srThresholds'];
-  directionMode: Settings['directionMode']; deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
+  directionMode: Settings['directionMode']; feeBps: number; impulseMode: Settings['impulseMode'];
+  deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
@@ -1286,7 +1289,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log'; // 6: B — полоса стакана; ширина полосы: линейная / корень / логарифм
   heatmap: Record<TF, boolean>; // 6: T — тепловая карта стакана для показанного ТФ; по умолчанию только 5m
-  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги и режим те же
+  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги, режимы и комиссия те же
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
   cvdAnchor: 'firstVisible' | 'utcDay'; } // 8: начало CVD — первая видимая свеча или 00:00 UTC

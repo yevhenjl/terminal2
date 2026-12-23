@@ -176,7 +176,7 @@ export function ranges(symbol: string, series: BacktestGap["series"], gaps: read
 
 function calibrationWarnings({ calibrate, topN }: BacktestParams, coins: number, rating: RatingCalibration | null): string[] {
   if (!calibrate) return [];
-  if (!rating) return ["Веса рейтинга не подобраны: ни в одной неделе нет " + CFG.minEvents + " сделок для обучения и для проверки"];
+  if (!rating) return ["Веса рейтинга не подобраны: в неделях проверки или в последних 30 днях меньше " + CFG.minEvents + " сделок"];
   return coins < 2 * topN ? [`Веса рейтинга подобраны по ${coins} монетам: топ-${topN} это почти все они, и выбирать рейтингу не из чего`] : [];
 }
 

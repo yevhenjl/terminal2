@@ -14,6 +14,7 @@ vi.mock("@/components/backtest/r-curve-chart", () => ({
 }));
 
 import { BacktestPage } from "./backtest-page";
+import { calibrationReasons } from "./calibration-view";
 
 const params: BacktestResult["params"] = backtestRequest.parse({ symbols: ["AUSDT"], from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08") });
 const trade = (over: Partial<BacktestTrade>): BacktestTrade => ({
@@ -338,6 +339,7 @@ const calibration = (passed: boolean): RatingCalibration => ({
   modes: (["momentum", "meanReversion"] as const).map((directionMode) => ({ directionMode, current: stats, fitted: stats, grossFitted: stats, random: stats })),
   windows: [{ from: Date.parse("2026-11-01"), to: Date.parse("2026-11-08"), weights, inSampleR: -0.2, outOfSampleR: -0.3 }],
   inSampleR: -0.2, outOfSampleR: -0.3, gainR: 0.05, gainSeR: 0.01,
+  scale: [],
   deciles: [{ decile: 1, n: 500, hitRate: 0.48, expectancyR: -0.4, seR: 0.01, grossR: 0, grossSeR: 0.02, from: 0, to: 12.4 }], currentDeciles: [],
   verdict: { monotonic: passed, topPositive: passed, better: true, overfit: !passed }, passed,
 });
@@ -352,6 +354,13 @@ test("a calibration that failed says why and offers nothing to apply", async () 
   expect(screen.getByTestId("calibration-modes").querySelectorAll("tbody tr")).toHaveLength(8);
   expect(screen.getByTestId("calibration-weights").textContent).toContain("01.11–07.11");
   expect(screen.queryByRole("button", { name: /Применить/ })).toBeNull();
+});
+
+test("why the top is not better: worse, within the error, or too few days to tell", () => {
+  const verdict = { monotonic: true, topPositive: true, better: false, overfit: false };
+  expect(calibrationReasons({ verdict, gainR: -0.1, gainSeR: 0.01 })).toEqual([expect.stringContaining("хуже")]);
+  expect(calibrationReasons({ verdict, gainR: -0.01, gainSeR: 0.01 })).toEqual([expect.stringContaining("в пределах ошибки")]);
+  expect(calibrationReasons({ verdict, gainR: 0.2, gainSeR: null })).toEqual([expect.stringContaining("мало дней")]);
 });
 
 test("weights that held are applied only after a second press; then the page says that they are in use", async () => {
@@ -369,7 +378,7 @@ test("weights that held are applied only after a second press; then the page say
 
   onApply = () => {
     const { directionMode } = rating;
-    settings = { srWeights: rating.weights, directionMode, srCalibration: { runId: "r1", weights: rating.weights, thresholds, directionMode, deciles: rating.deciles } };
+    settings = { srWeights: rating.weights, directionMode, srCalibration: { runId: "r1", weights: rating.weights, thresholds, directionMode, feeBps: 4, impulseMode: defaultSettings().impulseMode, deciles: rating.deciles } };
     return Response.json({});
   };
   fireEvent.click(screen.getByRole("button", { name: "Применить веса и направление" }));

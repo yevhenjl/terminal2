@@ -48,6 +48,7 @@ export function BacktestPage() {
   const settingsChanged = () => fetchSettings().then(setSettings, () => {});
   const calibration = settings && activeCalibration({
     weights: settings.srWeights, thresholds: settings.srThresholds, takerFeeBps: settings.takerFeeBps, directionMode: settings.directionMode,
+    impulseMode: settings.impulseMode,
     calibration: settings.srCalibration,
   });
 

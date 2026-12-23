@@ -119,7 +119,8 @@ export interface BacktestDecile { decile: number; n: number; hitRate: number; ex
 /** Средний R входов после издержек (`avgR`) и до них (`grossR`) со стандартными ошибками. */
 export interface RatingCalibrationStats { n: number; hitRate: number; avgR: number; seR: number | null;
   grossR: number; grossSeR: number | null; }
-/** Подбор весов SR (12.4): всё, кроме `inSampleR`, посчитано на днях, которых подбор не видел. */
+/** Подбор весов SR (12.4). Кроме `inSampleR`, всё посчитано на неделях проверки, которых веса не видели; режим направления
+ *  выбран по этим же неделям. Сами `weights` предложения подобраны на последних 30 днях: проверен способ, а не они. */
 export interface RatingCalibration {
   directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights']; // предложение: режим и веса по последним 30 дням
   current: { directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights'] }; // какими они были в прогоне
@@ -130,6 +131,7 @@ export interface RatingCalibration {
   windows: { from: number; to: number; weights: Settings['srWeights']; inSampleR: number; outOfSampleR: number }[]; // from, to — неделя проверки
   inSampleR: number; outOfSampleR: number;    // топ-N подобранных весов на обучении и на проверке
   gainR: number; gainSeR: number | null;      // насколько подобранные лучше весов прогона в те же моменты
+  scale: { decile: number; from: number; to: number }[]; // границы децилей SR с предложенными весами на последних 30 днях
   deciles: BacktestDecile[]; currentDeciles: BacktestDecile[]; // подобранных весов и весов прогона
   verdict: { monotonic: boolean; topPositive: boolean; better: boolean; overfit: boolean };
   passed: boolean; }                          // можно применить: monotonic, topPositive и better
@@ -149,9 +151,10 @@ export interface BacktestReport { runId: string; params: BacktestParams;
 export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
   createdTs: number; n: number; }
 
-/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. */
+/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. `feeBps` и `impulseMode` — как в прогоне. */
 export interface SrCalibration { runId: string; weights: Settings['srWeights']; thresholds: Settings['srThresholds'];
-  directionMode: Settings['directionMode']; deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
+  directionMode: Settings['directionMode']; feeBps: number; impulseMode: Settings['impulseMode'];
+  deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
@@ -172,7 +175,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log';
   heatmap: Record<TF, boolean>; // 6: тепловая карта стакана по ТФ, клавиша T
-  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги и режим те же
+  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги, режимы и комиссия те же
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility';
   cvdAnchor: 'firstVisible' | 'utcDay'; }

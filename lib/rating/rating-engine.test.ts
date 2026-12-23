@@ -86,13 +86,15 @@ describe("RatingEngine", () => {
     const deciles = [
       { decile: 1, n: 300, hitRate: 0.4, expectancyR: -0.3, from: 5, to: 9.9 }, { decile: 2, n: 300, hitRate: 0.6, expectancyR: 0.2, from: 10, to: 99 },
     ];
-    const calibration = { runId: "r", weights: { ...weights }, thresholds: structuredClone(thresholds), directionMode: "momentum" as const, deciles };
-    const event = (over: Partial<RatingSettings>) => setup({ directionMode: "momentum", calibration, ...over }).engine.tick(ctx())!;
+    const calibration = { runId: "r", weights: { ...weights }, thresholds: structuredClone(thresholds), directionMode: "momentum" as const, feeBps: SETTINGS.takerFeeBps, impulseMode: "move" as const, deciles };
+    const event = (over: Partial<RatingSettings>) => setup({ directionMode: "momentum", impulseMode: "move", calibration, ...over }).engine.tick(ctx())!;
     const applied = event({});
     expect(applied.calibrated).toBe(true);
     for (const row of applied.rows) expect(row).toMatchObject({ calibrated: true, ...(row.sr >= 10 ? { expectancyR: 0.2, hitRate: 0.6 } : { expectancyR: -0.3, hitRate: 0.4 }) });
     expect(ratingEvent.parse(applied)).toEqual(applied);
-    for (const other of [{ weights: { ...weights, eff: 25 } }, { thresholds: { ...thresholds, chopThreshold: 50 } }, { directionMode: "meanReversion" as const }, { calibration: null }]) {
+    expect(event({ directionMode: "auto" }).calibrated).toBe(true); // works as momentum
+    for (const other of [{ weights: { ...weights, eff: 25 } }, { thresholds: { ...thresholds, chopThreshold: 50 } }, { directionMode: "meanReversion" as const }, { calibration: null },
+      { takerFeeBps: 4 }, { impulseMode: "volatility" as const }]) {
       const now = event(other);
       expect(now.calibrated).toBe(false);
       expect(now.rows.every((row) => row.expectancyR === null && row.hitRate === null && !row.calibrated)).toBe(true);

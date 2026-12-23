@@ -20,13 +20,14 @@ const KEYS: ComponentKey[] = ["eff", "act", "setup", "liq", "vol", "flow", "ind"
 const rating = backtestRequest.parse({ symbols: ["AUSDT"], from: FROM, to: FROM + DAY_MS }).rating;
 
 /** Made-up ratings: 7 coins at every 5m open, components at random, and what `chance` makes of them as the odds of a take. */
-function madeUp(days: number, chance: (c: Record<ComponentKey, number>, mode: Mode) => number, costR: (c: Record<ComponentKey, number>) => number) {
+function madeUp(days: number, chance: (c: Record<ComponentKey, number>, mode: Mode) => number, costR: (c: Record<ComponentKey, number>) => number, over: { listedDays?: number; onProgress?: (part: number) => void } = {}) {
   const random = seeded(7);
   const to = FROM + days * DAY_MS;
+  const end = FROM + (over.listedDays ?? days) * DAY_MS;
   const snapshots = new RatingSnapshots(FROM, to);
   for (let coin = 0; coin < 7; coin++) {
     const { add, done } = snapshots.coin(`C${coin}USDT`);
-    for (let t = FROM; t < to; t += BAR_MS) {
+    for (let t = FROM; t < end; t += BAR_MS) {
       const components = Object.fromEntries(KEYS.map((key) => [key, random()])) as Record<ComponentKey, number>;
       const cost = costR(components);
       const of = (mode: Mode) => {
@@ -37,7 +38,7 @@ function madeUp(days: number, chance: (c: Record<ComponentKey, number>, mode: Mo
     }
     done();
   }
-  return calibrate({ table: snapshots.table(), params: { from: FROM, to, horizonBars: 12, topN: 3, rating } })!;
+  return calibrate({ table: snapshots.table(), params: { from: FROM, to, horizonBars: 12, topN: 3, rating }, onProgress: over.onProgress });
 }
 
 test("the weights go onto the grid of 5 points, 100 together, whatever they add up to", () => {
@@ -61,7 +62,10 @@ test("walk-forward: whole windows only, one test after another, and no trade of 
 });
 
 test("a component that tells takes from stops gets the weight, in the mode where it does, and holds out of sample", () => {
-  const c = madeUp(8, ({ flow }, mode) => (mode === "meanReversion" ? 0.15 + 0.7 * flow : 0.5), () => 0.1);
+  const parts: number[] = [];
+  const c = madeUp(8, ({ flow }, mode) => (mode === "meanReversion" ? 0.15 + 0.7 * flow : 0.5), () => 0.1, { onProgress: (part) => parts.push(part) })!;
+  expect(parts).toEqual([...parts].sort((a, b) => a - b));
+  expect(parts.at(-1)).toBeCloseTo(1);
   expect(c.directionMode).toBe("meanReversion");
   expect(c.windows).toHaveLength(5);
   expect(c.weights.cost).toBe(15);
@@ -74,15 +78,20 @@ test("a component that tells takes from stops gets the weight, in the mode where
   expect(reversion.fitted.grossR - reversion.fitted.avgR).toBeCloseTo(0.1, 5);
   expect(Math.abs(momentum.fitted.grossR)).toBeLessThan(0.1);
   expect(c.gainR).toBeGreaterThan(0.1);
-  expect(c.verdict).toMatchObject({ topPositive: true, better: true, overfit: false });
+  expect(c.verdict).toEqual({ monotonic: true, topPositive: true, better: true, overfit: false });
+  expect(c.passed).toBe(true);
+  expect(c.scale.map((d) => d.decile)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   expect(c.deciles).toHaveLength(10);
   expect(c.deciles.reduce((sum, d) => sum + d.n, 0)).toBe(5 * 288 * 7);
   expect(c.deciles[9].hitRate).toBeGreaterThan(c.deciles[0].hitRate + 0.3);
-  expect(c.passed).toBe(c.verdict.monotonic);
+});
+
+test("nothing is proposed when the last 30 days have no ratings to fit to", () => {
+  expect(madeUp(8, () => 0.5, () => 0.1, { listedDays: 4.5 })).toBeNull();
 });
 
 test("where only the costs differ the weights learn the costs, and the calibration does not pass", () => {
-  const c = madeUp(8, () => 0.5, ({ vol }) => 0.8 - 0.6 * vol);
+  const c = madeUp(8, () => 0.5, ({ vol }) => 0.8 - 0.6 * vol)!;
   expect(c.weights.vol).toBe(Math.max(...Object.values(c.weights)));
   expect(c.weights.vol).toBeGreaterThanOrEqual(40);
   const chosen = c.modes.find((m) => m.directionMode === c.directionMode)!;

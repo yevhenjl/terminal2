@@ -30,11 +30,15 @@ function Average({ x, se }: { x: number; se: number | null }) {
 }
 
 /** What the walk-forward says of the weights it proposes (PRD §12.4), in words. */
-export function calibrationReasons({ verdict }: Pick<RatingCalibration, "verdict">): string[] {
+export function calibrationReasons({ verdict, gainR, gainSeR }: Pick<RatingCalibration, "verdict" | "gainR" | "gainSeR">): string[] {
+  const worse = gainSeR !== null && gainR < -2 * gainSeR;
   return [
     ...(verdict.monotonic ? [] : ["успех и средний R не растут от дециля к децилю"]),
     ...(verdict.topPositive ? [] : ["верхний дециль не зарабатывает после издержек"]),
-    ...(verdict.better ? [] : ["топ рейтинга не лучше, чем с весами прогона: разница в пределах ошибки"]),
+    ...(verdict.better ? [] : [
+      gainSeR === null ? "слишком мало дней, чтобы сравнить с весами прогона"
+        : worse ? "топ рейтинга хуже, чем с весами прогона" : "топ рейтинга не лучше, чем с весами прогона: разница в пределах ошибки",
+    ]),
   ];
 }
 
@@ -53,7 +57,7 @@ export function CalibrationView({ result, applied, onApplied }: {
       <h3 className="text-sm font-semibold">Подбор весов рейтинга</h3>
       <div className="flex flex-col gap-1 text-xs" data-testid="calibration-verdict">
         <p className={c.passed ? "text-emerald-400" : "text-yellow-500"}>
-          {c.passed ? "Подобранные веса прошли проверку на днях, которых подбор не видел." : `Применять подобранные веса не стоит: ${reasons.join("; ")}.`}
+          {c.passed ? "Подбор прошёл проверку: на неделях, которых веса не видели, они лучше весов прогона и верхний дециль зарабатывает." : `Применять подобранные веса не стоит: ${reasons.join("; ")}.`}
         </p>
         <p className="text-muted-foreground">
           Децили {c.verdict.monotonic ? "растут" : "не растут"}, верхний дециль {c.verdict.topPositive ? "в плюсе" : "не в плюсе"}. Топ-{topN} с подобранными весами: {signed(c.inSampleR)} R на обучении, {signed(c.outOfSampleR)} R на проверке. Разница с весами прогона: {signed(c.gainR)}{c.gainSeR !== null && ` ± ${(2 * c.gainSeR).toFixed(2)}`} R.
@@ -79,7 +83,7 @@ export function CalibrationView({ result, applied, onApplied }: {
           weightsRow(`Предложение (${MODE[c.directionMode]})`, c.weights),
           ...c.windows.map((w) => weightsRow(`${day(w.from)}–${day(w.to - 1)}`, w.weights, signed(w.inSampleR), signed(w.outOfSampleR))),
         ]}
-        note="Предложение подобрано по последним 30 дням. Ниже веса для каждой недели проверки: если они сильно меняются, устойчивой связи нет. «Вход» не подбирается: истории спреда нет."
+        note="Предложение подобрано по последним 30 дням, направление выбрано по неделям проверки. Ниже веса для каждой недели проверки: если они сильно меняются, устойчивой связи нет. «Вход» не подбирается: истории спреда нет."
       />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
