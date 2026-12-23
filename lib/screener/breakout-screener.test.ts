@@ -205,7 +205,7 @@ test("after a restart, a Breakout is on the stream ≤ 60 s later (500 symbols, 
   const engine = new ScreenerEngine({
     ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: marketServer.createSocket, log: quietLog }),
     loadListed: async () => symbols.map((s) => info(s)),
-    loadTickers: async () => symbols.map((symbol, i): Ticker24h => ({ symbol, last: 100, change24hPct: 0, quoteVolume24h: 1e9 - i * 1e6 })),
+    loadTickers: async () => symbols.map((symbol, i): Ticker24h => ({ symbol, last: 100, change24hPct: 0, high24h: 100, low24h: 100, quoteVolume24h: 1e9 - i * 1e6 })),
     now: () => Date.now(),
     breakout,
     journal: (entries) => journal.push(...entries),
@@ -263,7 +263,7 @@ test("a restart takes the open Breakouts back from the journal: same id at once,
     const engine = new ScreenerEngine({
       ws: new WsManager({ baseUrl: "wss://fake.test", createSocket: new FakeWsServer().createSocket, log: quietLog }),
       loadListed: async () => [info("AUSDT")],
-      loadTickers: async () => [{ symbol: "AUSDT", last: 101, change24hPct: 0, quoteVolume24h: 5e7 }],
+      loadTickers: async () => [{ symbol: "AUSDT", last: 101, change24hPct: 0, high24h: 101, low24h: 101, quoteVolume24h: 5e7 }],
       now: () => Date.now(), journal: (entries) => journal.record(entries), breakout, log: quietLog,
     });
     const signals: string[] = [];

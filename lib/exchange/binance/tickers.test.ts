@@ -4,10 +4,10 @@ import daily from "@/fixtures/binance/ticker24hr-trimmed.json";
 import { parseMiniTickerFrame, parseTicker24hr } from "./tickers";
 
 describe("!miniTicker@arr frame (PRD §2)", () => {
-  test("yields one entry per symbol with last price, 24h open and 24h turnover", () => {
+  test("yields one entry per symbol with last price, 24h open, high, low and turnover", () => {
     const sol = parseMiniTickerFrame(frames[0])?.find((t) => t.symbol === "SOLUSDT");
     expect(sol).toEqual({
-      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, quoteVolume24h: 1220178310.9844, ts: 1797494740224,
+      symbol: "SOLUSDT", last: 56.06, open24h: 55.7, high24h: 56.33, low24h: 52.91, quoteVolume24h: 1220178310.9844, ts: 1797494740224,
     });
   });
 
@@ -24,13 +24,15 @@ describe("!miniTicker@arr frame (PRD §2)", () => {
 });
 
 describe("/fapi/v1/ticker/24hr", () => {
-  test("keeps last price, 24h change in percent and 24h turnover", () => {
+  test("keeps last price, 24h change in percent, 24h high, low and turnover", () => {
     const eth = parseTicker24hr(daily).find((t) => t.symbol === "ETHUSDT");
     const raw = daily.find((t) => t.symbol === "ETHUSDT")!;
     expect(eth).toEqual({
       symbol: "ETHUSDT",
       last: Number(raw.lastPrice),
       change24hPct: Number(raw.priceChangePercent),
+      high24h: Number(raw.highPrice),
+      low24h: Number(raw.lowPrice),
       quoteVolume24h: Number(raw.quoteVolume),
     });
   });

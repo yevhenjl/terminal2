@@ -13,7 +13,7 @@ import { collectSse } from "./testing/collect-sse";
 // The browser half (event → row on screen) is e2e/impulse.spec.ts.
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
-const mini = (symbol: string, last: number) => ({ e: "24hrMiniTicker", E: 0, s: symbol, c: String(last), o: "100", q: "500000000" });
+const mini = (symbol: string, last: number) => ({ e: "24hrMiniTicker", E: 0, s: symbol, c: String(last), o: "100", h: String(Math.max(100, last)), l: String(Math.min(100, last)), q: "500000000" });
 
 // One frame a second: SOLUSDT flat at 100 for 90 s, then 105.5 (+5.5%), recorded at a known offset
 const PUMP_AT_MS = 90_000;

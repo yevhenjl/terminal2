@@ -326,6 +326,19 @@ export const DEFAULTS = {
     overscanRows: 12,
   },
 
+  // §10.8 «Монеты в игре»: the definition is the one tested on history (DECISIONS.md, 2026-12-23). A change of any number
+  // here makes the shares quoted above the list wrong
+  inPlay: {
+    showTop: 10,
+    minQuoteVol24h: 5_000_000,
+    minListingDays: 3,
+    // Gold, indices and currencies among the crypto perpetuals: they were not in the test
+    exclude: ["XAUTUSDT", "PAXGUSDT", "BTCDOMUSDT", "DEFIUSDT", "USDEXUSDT", "USDBRLUSDT"] as readonly string[],
+    recalcSec: 5,
+    // What the test gave: the share of hours after which price moved at least movePct up or down within hours
+    tested: { movePct: 12, hours: 4, topPct: 32, anyPct: 3.7 },
+  },
+
   candidates: {
     topSr: 30,
     // §10.3 OI fallback for Candidates (and Focus) without a Bybit contract: `openInterestHist` period=5m limit=13

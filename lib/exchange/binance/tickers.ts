@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { decimal } from "./zod";
 
-/** One symbol of an `!miniTicker@arr` frame: the 24h window's open, close and turnover (PRD §2). */
+/** One symbol of an `!miniTicker@arr` frame: the rolling 24h window's open, extremes, close and turnover (PRD §2). */
 export interface MiniTicker {
   symbol: string;
   last: number;
   open24h: number;
+  high24h: number;
+  low24h: number;
   quoteVolume24h: number;
   /** Event time (`E`), ms: a frame can come seconds after it. */
   ts: number;
@@ -17,6 +19,8 @@ const miniTicker = z.object({
   s: z.string(),
   c: decimal,
   o: decimal,
+  h: decimal,
+  l: decimal,
   q: decimal,
 });
 
@@ -31,8 +35,8 @@ export function parseMiniTickerFrame(raw: unknown): MiniTicker[] | null {
   for (const item of raw) {
     const parsed = miniTicker.safeParse(item);
     if (!parsed.success) continue;
-    const { E, s, c, o, q } = parsed.data;
-    out.push({ symbol: s, last: c, open24h: o, quoteVolume24h: q, ts: E });
+    const { E, s, c, o, h, l, q } = parsed.data;
+    out.push({ symbol: s, last: c, open24h: o, high24h: h, low24h: l, quoteVolume24h: q, ts: E });
   }
   return out;
 }
@@ -41,16 +45,23 @@ export interface Ticker24h {
   symbol: string;
   last: number;
   change24hPct: number;
+  high24h: number;
+  low24h: number;
   quoteVolume24h: number;
 }
 
 const ticker24hr = z.array(
-  z.object({ symbol: z.string(), lastPrice: decimal, priceChangePercent: decimal, quoteVolume: decimal }),
+  z.object({
+    symbol: z.string(), lastPrice: decimal, priceChangePercent: decimal, highPrice: decimal, lowPrice: decimal, quoteVolume: decimal,
+  }),
 );
 
 /** `GET /fapi/v1/ticker/24hr` without a symbol: the start-up numbers of the asset list (PRD §9). */
 export function parseTicker24hr(raw: unknown): Ticker24h[] {
   return ticker24hr
     .parse(raw)
-    .map((t) => ({ symbol: t.symbol, last: t.lastPrice, change24hPct: t.priceChangePercent, quoteVolume24h: t.quoteVolume }));
+    .map((t) => ({
+      symbol: t.symbol, last: t.lastPrice, change24hPct: t.priceChangePercent, high24h: t.highPrice, low24h: t.lowPrice,
+      quoteVolume24h: t.quoteVolume,
+    }));
 }

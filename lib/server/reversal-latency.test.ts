@@ -55,7 +55,7 @@ async function atTrigger() {
   const engine = new ScreenerEngine({
     ws: new WsManager({ baseUrl, createSocket: market.createSocket, log }), now: () => Date.now(), log,
     loadListed: async () => [SYMBOL, "BTCUSDT"].map((symbol) => ({ symbol, baseAsset: symbol, tickSize: "0.01", pricePrecision: 2, onboardDate: 0 })),
-    loadTickers: async () => [{ symbol: SYMBOL, last: 100, change24hPct: 0, quoteVolume24h: 5e6 }],
+    loadTickers: async () => [{ symbol: SYMBOL, last: 100, change24hPct: 0, high24h: 100, low24h: 100, quoteVolume24h: 5e6 }],
     hintJournal: (hints) => stored.push(...hints),
     focus: () => [SYMBOL, "GONEUSDT"],
     breakout: new BreakoutScreener({
