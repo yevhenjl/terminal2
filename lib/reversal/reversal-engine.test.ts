@@ -40,7 +40,11 @@ function setup(over: Partial<ReversalEngineOptions> = {}) {
     oiChangePct: () => null, spreadBps: () => 2, funding8hPct: () => null, riskUsdt: () => 10, takerFeeBps: () => 5, weights: () => DEFAULTS.reversal.weights, planHistory: () => null, now: () => Date.now(), log,
     journal: (entries) => journal.record(entries), loadLatest: (since) => journal.latest(since), ...over,
   });
+  // the server has run for a while: right after a start the state waits for the late components
+  const at = Date.now();
+  vi.setSystemTime(at - DEFAULTS.reversal.settleMin * MIN);
   engine.start();
+  vi.setSystemTime(at);
   const steps: ReversalStep[] = [];
   /** Once a second up to a minute of the pump. */
   const run = async (minute: number, focus: string[], candidates: string[], of: (symbol: string) => ReversalMarket | null = () => market()) => {

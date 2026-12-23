@@ -356,3 +356,38 @@ test("a Setup does not begin on a top older than 15 minutes", () => {
   const later = new Run({ replace: still }, (now) => (now < 30.1 ? null : {}));
   expect(later.to(40).story()).toEqual([]);
 });
+
+test("components that are late after a restart do not make an «Истощение», nor end one; the same E with all of them in does", () => {
+  const LEVELS = { zones: [], ph: 200, pl: null };
+  // nothing at the top but the stretch and the volume: the other components are known and give nothing
+  const known = (): Partial<ReversalInput> => ({ levels: LEVELS, oiChangeSince: () => 0, btcChg15mPct: 3 });
+  const late = (): Partial<ReversalInput> => ({ levels: null, oiChangeSince: () => null, btcChg15mPct: null });
+  const before = new Run({}, known).to(21);
+  const alive = before.row()!;
+  expect(alive.state).toBe("trendAlive");
+  expect(alive.e).toBeLessThan(60);
+
+  const last = before.lines.findLast((l) => l.type === "state")!;
+  const restart = (over: () => Partial<ReversalInput>) => {
+    const after = new Run({}, over);
+    after.now = 21;
+    after.tracker.restore([{ row: { ...last.row, b: alive.b }, memo: { ...last.memo, oiLegPct: null } }], PUMP_AT + 21 * MIN);
+    return after;
+  };
+  const after = restart(late).to(21.5);
+  expect(after.row()!.e).toBeGreaterThanOrEqual(60); // of what is known
+  expect(after.row()!.state).toBe("trendAlive");
+  after.over = known;
+  expect(after.to(21.6).story()).toEqual([]);
+
+  // an «Истощение» that was there stays while they are missing
+  const exhausted = new Run().to(21);
+  const line = exhausted.lines.findLast((l) => l.type === "state")!;
+  const weights = { ...DEFAULTS.reversal.weights, vwap: 5 };
+  const weak = new Run({}, () => ({ ...late(), weights, closed5m: candlesAt(PUMP_AT + 15 * MIN, 5, 130).closed }));
+  weak.now = 21;
+  weak.tracker.restore([{ row: line.row, memo: line.memo }], PUMP_AT + 21 * MIN);
+  weak.to(21.5);
+  expect(weak.row()!.e).toBeLessThan(40);
+  expect(weak.row()!.state).toBe("exhaustion");
+});

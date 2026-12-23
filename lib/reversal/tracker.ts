@@ -5,7 +5,7 @@ import type { HtfLevels } from "@/lib/levels/zones";
 import type { Candle, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
 import { PLAN_OUTCOMES, reversalRow, type EndedPlan, type OneMinuteState, type ReversalRow } from "./events";
 import {
-  exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type LiquidationPeak,
+  exhaustionBounds, exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type LiquidationPeak,
   type ReversalWeights,
 } from "./exhaustion";
 import { atr5, beyond, findMove, M5_MS, type ImpulseAt, type Move, type Point } from "./leg";
@@ -101,6 +101,8 @@ export class ReversalTracker {
   private readonly setups = new Map<string, Setup>();
   private readonly done = new Map<string, Done>();
   private readonly ended = new Map<string, EndedPlan>();
+  /** When the server started; the backtest never restores. */
+  private startedAt = -Infinity;
 
   /**
    * With `onBreak` it only looks: every break that would be a Trigger at some E is handed over, and the Setup goes on as if
@@ -127,6 +129,7 @@ export class ReversalTracker {
    * last journal line of each, oldest first; `outcome` set when it had ended.
    */
   restore(lines: readonly { row: ReversalRow; memo: ReversalMemo; outcome?: ReversalOutcome }[], nowMs: number): void {
+    this.startedAt = nowMs;
     for (const { row, memo, outcome } of lines) {
       const up = row.side === "short";
       if (outcome === "dropped") {
@@ -260,10 +263,11 @@ export class ReversalTracker {
     }
     const x = this.score(s, input, atr, nowMs);
     const fed = isTrendFed(x);
-    if (s.row.state === "trendAlive" && s.row.e >= CFG.exhaustionMin && !fed) {
+    const e = this.sureE(s, input, nowMs);
+    if (s.row.state === "trendAlive" && e.min >= CFG.exhaustionMin && !fed) {
       s.exhaustedSince = nowMs;
       this.change(s, "exhaustion", nowMs, out);
-    } else if (s.row.state === "exhaustion" && (s.row.e < CFG.trendAliveBelow || fed)) {
+    } else if (s.row.state === "exhaustion" && (e.max < CFG.trendAliveBelow || fed)) {
       s.exhaustedSince = null;
       this.change(s, "trendAlive", nowMs, out);
     }
@@ -272,7 +276,7 @@ export class ReversalTracker {
         s.announced = true;
         out.push({ type: "announce", row: s.row, memo: memoOf(s) });
       }
-      const entry = this.triggerClose(s, input, atr, nowMs);
+      const entry = e.min >= CFG.exhaustionMin ? this.triggerClose(s, input, atr, nowMs) : null;
       const plan = entry === null ? null : planOf(s, input, entry, atr, nowMs);
       if (plan) {
         s.atr = atr;
@@ -282,6 +286,18 @@ export class ReversalTracker {
       }
     }
     if (nowMs - Math.max(s.bAt, s.exhaustedSince ?? -Infinity) >= CFG.cancel.noTriggerMin * MIN_MS) this.cancel(s, s.row.b, atr, nowMs, out);
+  }
+
+  /**
+   * E as far as it is sure. Right after a start the levels, the OI and BTC's 15 minutes are not in yet, and the liquidations
+   * at an older B were not watched. E without them is not the E of before the start (47 became 67), so they decide nothing:
+   * a state changes only when it would with any value of theirs. Later a component without data has none, and leaves E.
+   */
+  private sureE({ row, liqFrom }: Setup, input: ReversalInput, nowMs: number): { min: number; max: number } {
+    const settled = nowMs - this.startedAt >= CFG.settleMin * MIN_MS;
+    // what is known only while B is made stays unknown for a Setup taken back, however long ago the start was
+    const pending = row.noData.filter((key) => !settled || ((key === "liq" || key === "oiFunding") && liqFrom === this.startedAt));
+    return pending.length === 0 ? { min: row.e, max: row.e } : exhaustionBounds(row.components, input.weights ?? CFG.weights, pending);
   }
 
   /** The state machine without its states: a break is told whatever E is; E is worked out only for those. */

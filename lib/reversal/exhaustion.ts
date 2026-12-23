@@ -78,6 +78,14 @@ export function exhaustionScore(components: Partial<ReversalComponents>, weights
   return total > 0 ? (sum / total) * 100 : 0;
 }
 
+/** Between what E may lie when some components are not in yet: with them at nothing and at their full weight. */
+export function exhaustionBounds(
+  components: Partial<ReversalComponents>, weights: ReversalWeights, pending: readonly ReversalComponentKey[],
+): { min: number; max: number } {
+  const all = (value: number) => exhaustionScore({ ...components, ...Object.fromEntries(pending.map((key) => [key, value])) }, weights);
+  return { min: all(0), max: all(1) };
+}
+
 /**
  * «Тренд жив» whatever E says (PRD §10.7, the table of states): the price is still making its extreme, the OI has grown
  * since A, and the CVD of the leg is at its own extreme. Closed candles only: the delta of a forming one changes its sign

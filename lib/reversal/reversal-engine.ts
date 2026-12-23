@@ -94,6 +94,7 @@ export class ReversalEngine {
         return [{ row, memo, ...(outcome !== undefined && { outcome }) }];
       }), now);
     } catch (error) {
+      this.tracker.restore([], this.opts.now());
       this.log.warn("reversal: journal unreadable, open Setups not taken back", { error: String(error) });
     }
   }
