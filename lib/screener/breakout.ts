@@ -117,6 +117,32 @@ export interface BreakoutInput {
   zones?: readonly ScoredZone[] | null;
 }
 
+/**
+ * The input of one second from the 15m candles of a symbol: `ctx` is the context of `closed`, the price is the forming
+ * candle's close, or `livePrice` until that candle's first update. Null without a price. Shared by the screener and the
+ * backtest.
+ */
+export function breakoutInput({ ctx, closed, forming, livePrice, oiChg3Pct, zones, nowMs }: {
+  ctx: BreakoutContext;
+  closed: readonly Candle[];
+  forming: Candle | null;
+  livePrice: number | null;
+  oiChg3Pct: number | null;
+  zones: readonly ScoredZone[] | null;
+  nowMs: number;
+}): BreakoutInput | null {
+  const live = forming && forming.t > ctx.t ? forming : null;
+  const price = live ? live.c : livePrice;
+  if (price === null) return null;
+  const n = CFG.rvolPeriod;
+  const last = closed.at(-1)!;
+  return {
+    ctx, forming: live, price, oiChg3Pct, zones,
+    rvol: live && candleRvol(live, ctx.volumes.slice(-n), nowMs),
+    lastClosed: { candle: last, rvol: candleRvol(last, closed.slice(-n - 1, -1).map((c) => c.qv), nowMs) },
+  };
+}
+
 /** What the tracker reports for the journal and the stream (same shape as the Impulse's). */
 export type BreakoutEvent =
   | { type: "raised"; row: BreakoutRow; signal: Signal; memo: BreakoutMemo }

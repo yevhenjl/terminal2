@@ -6,8 +6,12 @@ PRD: §12.2, §12.3 (base barriers), §12.4 metrics, §12.5 API. Original task: 
 
 **Blocked by:** 40 Historical archive loader; 12 Breakout 15m end-to-end
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 10 symbols × 30 days on 1m finishes ≤ 2 min on 4 cores
-- [ ] Same params → identical results
-- [ ] Live and backtest produce the same Signals on the same candles
+- [x] 10 symbols × 30 days on 1m finishes ≤ 2 min on 4 cores
+- [x] Same params → identical results
+- [x] Live and backtest produce the same Signals on the same candles
+
+## Comments
+
+- 2026-12-23 · Done on branch `claude/project-thread-b8hj9a`. `lib/backtest/`: `replay.ts` (the live state machines over 1m candles), `barriers.ts`, `metrics.ts`, `session.ts` + `worker.ts` (the thread), `run.ts` (one run), `runner.ts` + `store.ts` (the server's, migration 8), `scripts/backtest.ts`. 10 symbols × 30 days on real archives in the cloud (4 cores): 30 s with the download, 7–9 s from the cache; two runs gave byte-identical results, the same under bun and in the production server. Live against backtest: `replay.test.ts` compares every journal line of the whole `ScreenerEngine` with the replay on three made-up markets. Decisions are in `DECISIONS.md`.

@@ -58,7 +58,7 @@ export async function startDevServer(setup: DevServerSetup, env: Record<string, 
     env: {
       ...process.env, DB_PATH: setup.dbPath, NEXT_DIST_DIR: setup.distDir, NEXT_TSCONFIG: setup.tsconfig,
       FIXTURES: "1", FIXTURES_SPEED: "20", BINANCE_REST: "http://127.0.0.1:9", BINANCE_WS: "ws://127.0.0.1:9",
-      BYBIT_REST: "http://127.0.0.1:9", BYBIT_WS: "ws://127.0.0.1:9",
+      BYBIT_REST: "http://127.0.0.1:9", BYBIT_WS: "ws://127.0.0.1:9", BINANCE_ARCHIVE: "http://127.0.0.1:9",
       ...env,
     },
     stdio: ["ignore", openSync(setup.logPath, "a"), openSync(setup.logPath, "a")],

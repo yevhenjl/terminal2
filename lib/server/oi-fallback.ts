@@ -1,11 +1,11 @@
 import { DEFAULTS } from "@/config/defaults";
 import { tfMs } from "@/lib/chart/countdown";
+import { oiPointsChangePct } from "@/lib/indicators/oi";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { OIPoint } from "@/lib/types";
 import { FuturesDataQuota } from "./futures-data-quota";
 
 const CFG = DEFAULTS.candidates.oiFallback;
-const MIN = 60_000;
 
 export interface OiFallbackOptions {
   /** Focus and Candidates as of now, most important first (Focus leads): the symbols that deserve OI. */
@@ -71,14 +71,7 @@ export class OiFallback {
    * the newest point is stale (older than `maxAgeMin`), or the older point is missing (Binance skips periods without trades).
    */
   changePct(symbol: string, minutes: number, maxAgeMin: number = CFG.staleMin): number | null {
-    const points = this.points.get(symbol);
-    const last = points?.at(-1);
-    if (!points || !last) return null;
-    // the point at t is the value at the candle's close, t + period
-    if (this.opts.now() - (last.t + this.periodMs) > maxAgeMin * MIN) return null;
-    const before = points.find((p) => p.t === last.t - minutes * MIN);
-    if (!before || before.oi <= 0) return null;
-    return (last.oi / before.oi - 1) * 100;
+    return oiPointsChangePct(this.points.get(symbol) ?? [], minutes, { periodMs: this.periodMs, nowMs: this.opts.now(), maxAgeMin });
   }
 
   state(): OiFallbackState {

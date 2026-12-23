@@ -8,17 +8,17 @@ import { scoredZones } from "@/lib/levels/zones";
 import type { HtfLevels } from "@/lib/reversal/exhaustion";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import { BINANCE_PROTOCOL, type WsManager, type WsProtocol } from "@/lib/ws/ws-manager";
-import { BreakoutTracker, breakoutContext, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
+import { BreakoutTracker, breakoutContext, breakoutInput, candleRvol, TF15_MS, type BreakoutContext, type BreakoutEvent } from "./breakout";
 import { CandleSeries } from "./candle-series";
 import { breakoutRow, type BreakoutRow, type WarmupStatus } from "./events";
 import { z } from "zod";
+import { inUniverse } from "./universe";
 import { WarmupQueue } from "./warmup";
 
 const UNIVERSE = DEFAULTS.screener.universe;
 const BREAKOUT = DEFAULTS.screener.breakout;
 const LIMITS = DEFAULTS.warmup.limits;
 const TF5_MS = 5 * 60_000;
-const DAY_MS = 86_400_000;
 // PRD §5 step 6: after a reconnect the last 50 candles close the hole
 const REPAIR_LIMIT = DEFAULTS.ws.resyncCandles + 1;
 
@@ -208,9 +208,7 @@ export class BreakoutScreener {
     this.universeAt = nowMs;
     const next = new Set<string>();
     for (const s of listed) {
-      if (turnover(s.symbol) < UNIVERSE.minQuoteVol24h) continue;
-      if (s.onboardDate !== undefined && nowMs - s.onboardDate < UNIVERSE.minListingDays * DAY_MS) continue;
-      next.add(s.symbol);
+      if (inUniverse(turnover(s.symbol), s.onboardDate, nowMs)) next.add(s.symbol);
     }
     const wanted = new Set([...next, ...this.followed]);
     for (const symbol of this.data.keys()) if (!wanted.has(symbol) && !this.dropped.has(symbol)) this.dropped.set(symbol, nowMs);
@@ -263,24 +261,11 @@ export class BreakoutScreener {
       d.ctx = breakoutContext(d.m15.closed());
       d.ctxVersion = d.m15.version;
     }
-    const ctx = d.ctx;
-    if (!ctx) return null;
-    const forming = d.m15.forming();
-    const price = forming && forming.t > ctx.t ? forming.c : livePrice;
-    if (price === null) return null;
-    const closed = d.m15.closed();
-    const last = closed.at(-1)!;
-    const n = DEFAULTS.screener.breakout.rvolPeriod;
-    const formingRvol = forming && forming.t > ctx.t ? candleRvol(forming, ctx.volumes.slice(-n), nowMs) : null;
-    return {
-      ctx,
-      forming: forming && forming.t > ctx.t ? forming : null,
-      price,
-      rvol: formingRvol,
-      lastClosed: { candle: last, rvol: candleRvol(last, closed.slice(-n - 1, -1).map((c) => c.qv), nowMs) },
-      oiChg3Pct: this.oi(symbol),
-      zones: d.htf?.levels.zones ?? null,
-    };
+    if (!d.ctx) return null;
+    return breakoutInput({
+      ctx: d.ctx, closed: d.m15.closed(), forming: d.m15.forming(), livePrice, oiChg3Pct: this.oi(symbol),
+      zones: d.htf?.levels.zones ?? null, nowMs,
+    });
   }
 
   /**

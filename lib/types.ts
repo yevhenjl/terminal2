@@ -80,15 +80,32 @@ export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Si
 
 export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
   events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
-  horizonBars: number; feeBps: number; slippageBps: number; topN?: number;
+  horizonBars: number; feeBps: number; // комиссия одной стороны сделки
+  slippageBps: number;                 // проскальзывание на всю сделку: издержки c = 2·feeBps + slippageBps
+  topN?: number; impulseMode: Settings['impulseMode'];
   execution: 'takerTaker' | 'makerEntry'; baseline: boolean; }
-export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side;
-  entryTs: number; entry: number; exitTs: number; exit: number; outcome: 1 | 0 | -1; r: number; }
+/** event: 'impulse5m' или 'breakout15m:<состояние>'. signalTs — момент сигнала, exitTs — закрытие 1m-свечи выхода,
+ *  r — после издержек, в долях риска k_sl·ATR₅. */
+export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
+  entryTs: number; entry: number; exitTs: number; exit: number; atr: number; outcome: 1 | 0 | -1; r: number;
+  strength: number | null; } // сила пробоя в момент сигнала, null у импульса
+export interface BacktestMetrics { n: number; hitRate: number;
+  breakEvenHitRate: number;     // p*: доля +1, при которой издержки окупаются (12.3)
+  avgR: number; expectancy: number;
+  profitFactor: number | null;  // null — убыточных сделок не было
+  maxDdR: number; avgMinutes: number; }
+/** Дни подряд (UTC, включительно) без данных или с неполными данными. */
+export interface BacktestGap { symbol: string; series: '1m' | '1d' | 'metrics'; from: string; to: string;
+  reason: 'absent' | 'rejected' | 'partial'; }
 export interface BacktestReport { runId: string; params: BacktestParams;
-  status: 'queued'|'running'|'done'|'error'; progress: number;
-  metrics: Record<string, { n: number; hitRate: number; avgR: number; expectancy: number;
-    profitFactor: number; maxDdR: number }>;
+  symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
+  status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
+  metrics: Record<string, BacktestMetrics>;
   calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
+  disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
+  gaps: BacktestGap[];
+  skipped: { unfinished: number; hole: number; noAtr: number }; // сигналы без сделки: история кончилась раньше;
+                                // нет части минут; монета слишком новая для ATR₅
   warnings: string[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)

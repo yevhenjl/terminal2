@@ -25,6 +25,7 @@ import type { BreakoutScreener } from "./breakout-screener";
 import { impulseRow } from "./events";
 import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
+import { minutePath, MINUTE_SPAN } from "./minute-path";
 import { PriceRing } from "./price-ring";
 
 export interface ScreenerEngineOptions {
@@ -760,15 +761,10 @@ export class ScreenerEngine {
     const nowSec = Math.floor(this.opts.now() / 1000);
     for (const c of candles) {
       const start = Math.floor(c.t / 1000);
-      const span = Math.min(59, nowSec - 1 - start); // the forming candle only reaches up to now
+      const span = Math.min(MINUTE_SPAN, nowSec - 1 - start); // the forming candle only reaches up to now
       // a candle from the future (clock skew) or older than the ring (a stale answer) would plant wrong prices
-      if (span < 0 || start + 59 < nowSec - CFG.priceBufferSec) continue;
-      const [first, second] = c.c >= c.o ? [c.l, c.h] : [c.h, c.l];
-      const points = span >= 3 ? [c.o, first, second, c.c] : [c.c];
-      points.forEach((price, i) => {
-        const at = points.length === 1 ? start + span : start + Math.round((span * i) / (points.length - 1));
-        state.ring.backfill(at, price);
-      });
+      if (span < 0 || start + MINUTE_SPAN < nowSec - CFG.priceBufferSec) continue;
+      for (const { sec, price } of minutePath(c, span)) state.ring.backfill(start + sec, price);
     }
     state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
     this.impulses.release(symbol);

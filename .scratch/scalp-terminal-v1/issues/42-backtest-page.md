@@ -10,3 +10,11 @@ PRD: §12.5, §4 «Ссылка Бэктест». Original task: T20 (part).
 
 - [ ] e2e: run on fixture data shows progress then results
 - [ ] Trade row click opens the chart at that time
+
+## Notes from ticket 41
+
+- The engine has no way to cancel a run and no list of the latest runs. The page needs both: a `DELETE /api/backtest/{runId}` that ends the worker, and a list read from `backtest_runs`. Without the list a reload of the page loses the run.
+- The timeframe is fixed (entry on 5m, the path on 1m), the API has no parameter for it. Leave TF out of the form.
+- `?trades=1` gives the trades in the order of entry, `maxDdR` is counted in the order of exit. Sort by `exitTs` for the R curve, or its drawdown will not match the table.
+- «Нужно %» (`breakEvenHitRate`) is comparable with the hit rate only while few trades time out. Colour a row by its average R, not by hit rate against p*.
+- A second run gets 409 with the `runId` of the first: the page can show that one's progress.

@@ -855,13 +855,13 @@ SR = \max\!\left(0,\; 20 s_{eff} + 15 s_{cost} + 15 s_{act} + 15 s_{setup} + 10 
 ### 12.2. Движок
 
 - Запуск в `worker_threads` (`lib/backtest/runner.ts`), чтобы не блокировать сервер; прогресс отдаётся по SSE.
-- Прогон идёт по 1-минутным свечам (строим 5m/15m/1h агрегацией), чтобы точно знать, какой барьер коснулся первым. Если в одной 1m-свече задеты оба барьера, считаем худший исход (стоп).
+- Прогон идёт по 1-минутным свечам (строим 5m/15m/1h агрегацией), чтобы точно знать, какой барьер коснулся первым. Если в одной 1m-свече задеты оба барьера, считаем худший исход (стоп). Для сигналов цена проходит минуту по пути open → первый экстремум → второй → close (у растущей свечи сначала low), как при холодном старте Импульса; объём минуты прибавляется вместе с ней.
 - Те же функции, что в живом режиме (`lib/indicators`, `lib/screener`, `lib/hints`, `lib/rating`): ДОЛЖНЫ быть чистыми функциями от массива свечей, без обращения к сети. Это главное архитектурное требование, иначе бэктест не совпадёт с живыми сигналами.
 - Полный стакан и ликвидации на истории недоступны: правила H06, H07, H11, H13, H19, компоненты «Ликвидации шортов» и «Стакан» в E (10.7) и те части s\_liq/s\_flow в SR, для которых нет архива, отключаются; веса остальных перенормируются так же, как в живом режиме без данных. Отчёт показывает, что было отключено.
 
 ### 12.3. Оценка: тройной барьер
 
-Для каждого события (сигнал, подсказка или топ-N рейтинга в момент t) вход по цене open следующей 5m-свечи. Барьеры: тейк = вход ± k\_tp·ATR5, стоп = вход ∓ k\_sl·ATR5, время = T свечей 5m (по умолчанию k\_tp = k\_sl = 1, T = 12, то есть 1 час). Исход: +1 (тейк первым), −1 (стоп первым), 0 (истекло время, фиксируем PnL по close).
+Для каждого события (сигнал, подсказка или топ-N рейтинга в момент t) вход по цене open следующей 5m-свечи; для события ровно на границе свечей (подтверждение Пробоя закрытием) это свеча, которая в этот момент открывается. Пробой даёт события трёх состояний: «Готовится», «Пробой», «Подтверждён», каждое со своими метриками. Барьеры: тейк = вход ± k\_tp·ATR5, стоп = вход ∓ k\_sl·ATR5, время = T свечей 5m (по умолчанию k\_tp = k\_sl = 1, T = 12, то есть 1 час). Исход: +1 (тейк первым), −1 (стоп первым), 0 (истекло время, фиксируем PnL по close).
 
 Комиссии и проскальзывание: taker 0.05% на вход и выход (настраивается), проскальзывание 0.5·спреда + 1 б.п.; для монет без истории спреда 3 б.п.
 
@@ -885,7 +885,7 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 ### 12.5. Интерфейс и API
 
 - Страница `/backtest`: форма (символы или «топ-50 по объёму», период, ТФ, тип событий, k\_tp, k\_sl, T, комиссия), кнопка «Запустить», прогресс-бар, таблица метрик, график кривой R, таблица калибровки по децилям, список сделок с переходом на график к моменту сигнала.
-- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты; `GET /api/backtest/{runId}/stream` → SSE прогресс.
+- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты (`?trades=1` — и список сделок); `GET /api/backtest/{runId}/stream` → SSE прогресс.
 - Хранение: `backtest_runs` (параметры, метрики, статус), `backtest_trades` (событие, вход, выход, исход, R).
 - Приёмка: прогон 10 символов × 30 дней на 1m-свечах укладывается в 2 минуты на 4-ядерной машине; повторный запуск с теми же параметрами даёт идентичный результат.
 
@@ -1194,15 +1194,32 @@ export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Si
 
 export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
   events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
-  horizonBars: number; feeBps: number; slippageBps: number; topN?: number;
+  horizonBars: number; feeBps: number; // комиссия одной стороны сделки
+  slippageBps: number;                 // проскальзывание на всю сделку: издержки c = 2·feeBps + slippageBps
+  topN?: number; impulseMode: Settings['impulseMode'];
   execution: 'takerTaker' | 'makerEntry'; baseline: boolean; }
-export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side;
-  entryTs: number; entry: number; exitTs: number; exit: number; outcome: 1 | 0 | -1; r: number; }
+/** event: 'impulse5m' или 'breakout15m:<состояние>'. signalTs — момент сигнала, exitTs — закрытие 1m-свечи выхода,
+ *  r — после издержек, в долях риска k_sl·ATR₅. */
+export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
+  entryTs: number; entry: number; exitTs: number; exit: number; atr: number; outcome: 1 | 0 | -1; r: number;
+  strength: number | null; } // сила пробоя в момент сигнала, null у импульса
+export interface BacktestMetrics { n: number; hitRate: number;
+  breakEvenHitRate: number;     // p*: доля +1, при которой издержки окупаются (12.3)
+  avgR: number; expectancy: number;
+  profitFactor: number | null;  // null — убыточных сделок не было
+  maxDdR: number; avgMinutes: number; }
+/** Дни подряд (UTC, включительно) без данных или с неполными данными. */
+export interface BacktestGap { symbol: string; series: '1m' | '1d' | 'metrics'; from: string; to: string;
+  reason: 'absent' | 'rejected' | 'partial'; }
 export interface BacktestReport { runId: string; params: BacktestParams;
-  status: 'queued'|'running'|'done'|'error'; progress: number;
-  metrics: Record<string, { n: number; hitRate: number; avgR: number; expectancy: number;
-    profitFactor: number; maxDdR: number }>;
+  symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
+  status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
+  metrics: Record<string, BacktestMetrics>;
   calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
+  disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
+  gaps: BacktestGap[];
+  skipped: { unfinished: number; hole: number; noAtr: number }; // сигналы без сделки: история кончилась раньше;
+                                // нет части минут; монета слишком новая для ATR₅
   warnings: string[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
@@ -1289,6 +1306,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | backtest.feeBps | 5 на сторону (taker); вариант с входом maker: 2 + 5 | 12 |
 | backtest.slippageBps | 0.5 × спред + 1 (по умолчанию 3) | 12 |
 | backtest.walkForward | обучение 30 д, проверка 7 д | 12 |
+| backtest.limits | до 100 символов, 400 дней, 288 свечей в сделке | 12.5 |
+| backtest.leadDays | 3 дня истории до начала периода: прогрев и возраст листинга | 12.2 |
 | notify.browser.minSr | 70 | 13 |
 | notify.browser.volume | 0.6 (громкость звука сигналов 0..1; вкл/выкл — `notify.sound`, клавиша M) | 13 |
 | notify.telegram.minSr | 75, только critical | 13 |
@@ -1341,6 +1360,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | BINANCE\_REST | https://fapi.binance.com | база REST |
 | BINANCE\_WS | wss://fstream.binance.com | база WS (маршруты /public и /market) |
 | BINANCE\_ARCHIVE | https://data.binance.vision | архивы истории для бэктеста |
+| ARCHIVE\_DIR | ./data/archive | папка скачанной истории |
 | DB\_PATH | ./data/terminal.db | файл SQLite |
 | BASIC\_AUTH\_USER / BASIC\_AUTH\_PASS | — | если заданы, `proxy.ts` (замена middleware в Next.js 16) включает Basic Auth (терминал однопользовательский) |
 | TELEGRAM\_BOT\_TOKEN / TELEGRAM\_CHAT\_ID | — | уведомления в Telegram (раздел 13) |
@@ -1359,6 +1379,6 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | `bun run test` | Vitest: unit-тесты математики, стакана, правил, рейтинга, бэктеста (именно `bun run test`, а не `bun test` — это другой раннер) |
 | `bun run test:e2e` | Playwright на фикстурах (без сети) |
 | `bun run fixtures:record` | записать 30 мин живых WS-сообщений и REST-ответов в `fixtures/` |
-| `bun run backtest -- --symbols BTCUSDT,ETHUSDT --days 30` | бэктест из консоли (тот же движок, что `/backtest`) |
+| `bun run backtest -- --symbols BTCUSDT,ETHUSDT --days 30` | бэктест из консоли (тот же движок, что `/backtest`; в базу не пишет) |
 | `bun run archive --symbols BTCUSDT --days 30` | скачать историю для бэктеста в `data/archive`; `--check BTCUSDT` — что есть в архиве |
 | `docker build -t scalp-terminal . && docker run -p 3000:3000 -v $PWD/data:/app/data scalp-terminal` | запуск в Docker (M3, T30) |

@@ -25,6 +25,10 @@ import { LongShortRatios } from "./long-short";
 import { loadFundingInfo } from "./funding-info";
 import { AlertStore } from "@/lib/alerts/store";
 import { AlertWatcher } from "@/lib/alerts/watcher";
+import { ArchiveLoader } from "@/lib/backtest/archive/loader";
+import { BacktestRunner } from "@/lib/backtest/runner";
+import { BacktestStore } from "@/lib/backtest/store";
+import { topSymbols } from "@/lib/backtest/top-symbols";
 import { RatingEngine } from "@/lib/rating/rating-engine";
 import { ReversalJournal } from "@/lib/reversal/journal";
 import { ON_DEMAND_PROTOCOL, type OnDemandRoute } from "@/lib/reversal/one-minute-feed";
@@ -66,6 +70,7 @@ interface Runtime {
   liquidations: LiquidationStore | null;
   hints: HintJournal | null;
   alerts: AlertWatcher | null;
+  backtests: BacktestRunner | null;
   /** `startScreener` ran: its stop is registered for the shutdown. */
   stopRegistered: boolean;
 }
@@ -87,6 +92,7 @@ function runtime(): Runtime {
     liquidations: null,
     hints: null,
     alerts: null,
+    backtests: null,
     stopRegistered: false,
   });
 }
@@ -309,6 +315,21 @@ export function hintJournal(): HintJournal {
 export function alertWatcher(): AlertWatcher {
   screenerEngine();
   return runtime().alerts!;
+}
+
+/** Backtests (PRD §12.5), one at a time; one loader for all of them, because it paces its REST requests by itself. */
+export function backtestRunner(): BacktestRunner {
+  const rt = runtime();
+  if (!rt.backtests) {
+    const runner = new BacktestRunner({
+      store: () => new BacktestStore(settingsDb()),
+      loader: new ArchiveLoader({ cacheDir: process.env.ARCHIVE_DIR || undefined }),
+      topSymbols,
+    });
+    onShutdown(() => void runner.stop());
+    rt.backtests = runner;
+  }
+  return rt.backtests;
 }
 
 /** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */
