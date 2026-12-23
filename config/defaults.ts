@@ -704,6 +704,9 @@ export const DEFAULTS = {
     // slippage = spreadMult × spread + plusBps; defaultBps when there is no spread history
     slippageBps: { spreadMult: 0.5, plusBps: 1, defaultBps: 3 },
     walkForward: { trainDays: 30, testDays: 7 },
+    // The search over the SR weights moves this many points at a time; an average R that falls by more than `maxGap` from
+    // the training to the test is told as overfitting (PRD §12.4)
+    calibration: { step: 5, maxGap: 0.3 },
     // «топ-50 по объёму» (PRD §12.5)
     topSymbols: 50,
     // Trades the page loads at once: about 50 MB of JSON; a run of 50 coins may have millions

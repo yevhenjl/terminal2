@@ -879,13 +879,13 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 
 - По каждому типу события (все цифры — после издержек): число сделок, hit rate (доля +1) рядом с безубыточной долей p\*, средний R, expectancy = p·avgWin − (1−p)·avgLoss, profit factor, максимальная просадка по кривой R, среднее время в сделке, издержки в R, разница с базовой линией. У средних показана ошибка (±2 стандартные), сделки одного дня считаются зависимыми. Главная метрика — expectancy в R, а не hit rate: высокая доля успехов ниже p\* означает убыток.
 - Калибровка: делим все снимки рейтинга по децилям SR (и события `reversal` — по децилям E) и считаем в каждом долю +1 и ожидание в R после издержек. Ожидание: обе величины монотонно растут, а верхние децили дают ожидание > 0. Если нет, веса нужно перенастроить, а в интерфейсе остаётся метка «не откалиброван».
-- Подбор весов SR и E: координатный поиск по сетке (шаг 5 баллов, сумма 100) с целевой функцией = среднее ожидание в R после издержек у топ-5 (для E — у событий с E ≥ 60 и триггером). Вместе с весами выбирается режим направления d (`momentum` или `meanReversion`, 10.6). Схема walk-forward: обучение 30 дней, проверка следующих 7 дней, сдвиг на 7 дней; финальные веса только по out-of-sample результатам. Новые веса сохраняются в `settings` и применяются после подтверждения пользователем.
+- Подбор весов SR и E: координатный поиск по сетке (шаг 5 баллов, сумма 100) с целевой функцией = среднее ожидание в R после издержек у топ-5 (для E — у событий с E ≥ 60 и триггером). Вместе с весами выбирается режим направления d (`momentum` или `meanReversion`, 10.6). Схема walk-forward: обучение 30 дней, проверка следующих 7 дней, сдвиг на 7 дней; финальные веса только по out-of-sample результатам. Новые веса сохраняются в `settings` и применяются после подтверждения пользователем. Вес s\_cost не подбирается (истории спреда нет), он остаётся как в настройках, а остальные делят между собой оставшиеся баллы. Рядом с R после издержек отчёт показывает R до издержек: издержки в R меньше у волатильных монет, и без этого подбор выглядит полезным, даже если направление не угадано. Применить можно только веса, у которых вне выборки децили растут, верхний дециль > 0 и топ-5 лучше, чем с весами прогона (последние два — больше своей ошибки).
 - Защита от переобучения: минимум 200 событий на ячейку, отчёт показывает in-sample и out-of-sample рядом, разница > 30% помечается предупреждением.
 
 ### 12.5. Интерфейс и API
 
-- Страница `/backtest`: форма (символы или «топ-50 по объёму», период, тип событий, k\_tp, k\_sl, T, комиссия, проскальзывание, вход по рынку или лимитом; таймфрейм не выбирается: вход на 5m, путь цены по 1m), кнопка «Запустить», прогресс-бар с отменой, последние прогоны, таблица метрик, график кривой R (в порядке закрытия сделок), таблица калибровки по децилям (до калибровки SR — по силе Пробоя и по SR топа рейтинга), сетка барьеров выбранного события или лучшая ячейка каждого, список сделок с переходом на график к моменту сигнала (`/?symbol=…&t=…&side=…`).
-- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты (`?trades=1` — и список сделок, `event` и `limit` его сужают); `GET /api/backtest/{runId}/stream` → SSE прогресс; `DELETE /api/backtest/{runId}` → отмена идущего прогона (409, если он уже закончен: результат не удаляется); `GET /api/backtest` → последние прогоны.
+- Страница `/backtest`: форма (символы или «топ-50 по объёму», период, тип событий, k\_tp, k\_sl, T, комиссия, проскальзывание, вход по рынку или лимитом; таймфрейм не выбирается: вход на 5m, путь цены по 1m), кнопка «Запустить», прогресс-бар с отменой, последние прогоны, таблица метрик, график кривой R (в порядке закрытия сделок), таблица калибровки по децилям силы Пробоя и SR топа рейтинга, подбор весов SR (флажок в форме, период от 37 дней), сетка барьеров выбранного события или лучшая ячейка каждого, список сделок с переходом на график к моменту сигнала (`/?symbol=…&t=…&side=…`).
+- `POST /api/backtest` → `{ runId }`; `GET /api/backtest/{runId}` → статус и результаты (`?trades=1` — и список сделок, `event` и `limit` его сужают); `GET /api/backtest/{runId}/stream` → SSE прогресс; `DELETE /api/backtest/{runId}` → отмена идущего прогона (409, если он уже закончен: результат не удаляется); `POST /api/backtest/{runId}/calibration` → применить подобранные веса и режим (409, если проверка не пройдена); `GET /api/backtest` → последние прогоны.
 - Хранение: `backtest_runs` (параметры, метрики, статус), `backtest_trades` (событие, вход, выход, исход, R).
 - Приёмка: прогон 10 символов × 30 дней на 1m-свечах укладывается в 2 минуты на 4-ядерной машине; повторный запуск с теми же параметрами даёт идентичный результат.
 
@@ -1190,7 +1190,7 @@ export interface RatingRow { symbol: string; sr: number; srRaw: number; side: Si
   dSource: 'signal' | 'reversalSetup' | 'hourReturn';
   components: Record<'eff'|'cost'|'act'|'setup'|'liq'|'vol'|'flow'|'ind', number>;
   penalties: { code: string; points: number }[]; features: RatingFeatures;
-  reasons: string[]; expectancyR?: number; calibrated: boolean; }
+  reasons: string[]; expectancyR?: number; hitRate?: number; calibrated: boolean; }
 
 export interface BacktestParams { symbols: string[] | 'top50'; from: number; to: number;
   events: ('breakout15m'|'impulse5m'|'hint'|'ratingTop'|'reversal')[]; kTp: number; kSl: number;
@@ -1201,7 +1201,8 @@ export interface BacktestParams { symbols: string[] | 'top50'; from: number; to:
   rating: { weights: Settings['srWeights']; thresholds: Settings['srThresholds']; directionMode: Settings['directionMode'] };
   impulseMode: Settings['impulseMode'];
   execution: 'takerTaker' | 'makerEntry'; // исполнение сделок отчёта; в сетке всегда оба
-  baseline: boolean; }
+  baseline: boolean;
+  calibrate: boolean; } // подбор весов SR (12.4), только вместе с ratingTop
 /** event: 'impulse5m', 'breakout15m:<состояние>', 'hint:<правило>' или 'ratingTop'. signalTs — момент события, exitTs — закрытие 1m-свечи выхода,
  *  r — после издержек, в долях риска k_sl·ATR₅. */
 export interface BacktestTrade { runId: string; symbol: string; event: string; side: Side; signalTs: number;
@@ -1226,12 +1227,33 @@ export interface BacktestGridCell extends Pick<BacktestParams, 'execution' | 'kT
 /** Дни подряд (UTC, включительно) без данных или с неполными данными. */
 export interface BacktestGap { symbol: string; series: '1m' | '1h' | '1d' | 'metrics'; from: string; to: string;
   reason: 'absent' | 'rejected' | 'partial'; }
+/** Дециль оценки (12.4). R — после издержек, `grossR` — до них. `from`…`to` — границы SR в нём. */
+export interface BacktestDecile { decile: number; n: number; hitRate: number; expectancyR: number; seR: number | null;
+  grossR: number; grossSeR: number | null; from: number; to: number; }
+/** Средний R входов после издержек (`avgR`) и до них (`grossR`) со стандартными ошибками. */
+export interface RatingCalibrationStats { n: number; hitRate: number; avgR: number; seR: number | null;
+  grossR: number; grossSeR: number | null; }
+/** Подбор весов SR (12.4): всё, кроме `inSampleR`, посчитано на днях, которых подбор не видел. */
+export interface RatingCalibration {
+  directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights']; // предложение: режим и веса по последним 30 дням
+  current: { directionMode: 'momentum' | 'meanReversion'; weights: Settings['srWeights'] }; // какими они были в прогоне
+  /** Топ-N за все проверочные недели в каждом режиме: веса прогона, подобранные по R после издержек, подобранные по R до
+   *  издержек; `random` — все монеты с рейтингом. */
+  modes: { directionMode: 'momentum' | 'meanReversion'; current: RatingCalibrationStats; fitted: RatingCalibrationStats;
+    grossFitted: RatingCalibrationStats; random: RatingCalibrationStats }[];
+  windows: { from: number; to: number; weights: Settings['srWeights']; inSampleR: number; outOfSampleR: number }[]; // from, to — неделя проверки
+  inSampleR: number; outOfSampleR: number;    // топ-N подобранных весов на обучении и на проверке
+  gainR: number; gainSeR: number | null;      // насколько подобранные лучше весов прогона в те же моменты
+  deciles: BacktestDecile[]; currentDeciles: BacktestDecile[]; // подобранных весов и весов прогона
+  verdict: { monotonic: boolean; topPositive: boolean; better: boolean; overfit: boolean };
+  passed: boolean; }                          // можно применить: monotonic, topPositive и better
 export interface BacktestReport { runId: string; params: BacktestParams;
   symbols: string[];            // монеты прогона; у 'top50' — какими они были при запуске
   status: 'queued'|'running'|'done'|'error'; progress: number; error?: string;
   metrics: Record<string, BacktestMetrics>;
   grid: BacktestGridCell[];     // пусто у прогонов до задачи 43
-  calibration: { decile: number; n: number; hitRate: number; expectancyR: number }[];
+  calibration: BacktestDecile[]; // децили SR вне обучения; пусто, если веса не подбирали
+  rating: RatingCalibration | null; // подбор весов SR (12.4); null — не запускали или мало данных
   disabled: { component: string; effect: string }[]; // чего нет на истории и что из-за этого не считалось
   gaps: BacktestGap[];
   skipped: { unfinished: number; hole: number; noAtr: number; unfilled: number }; // события без сделки: история кончилась
@@ -1240,6 +1262,10 @@ export interface BacktestReport { runId: string; params: BacktestParams;
 /** Строка списка прогонов: `n` — сделок всего. */
 export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
   createdTs: number; n: number; }
+
+/** Калибровка SR, которую применил трейдер: чем посчитан SR и чего ждать от каждого дециля. */
+export interface SrCalibration { runId: string; weights: Settings['srWeights']; thresholds: Settings['srThresholds'];
+  directionMode: Settings['directionMode']; deciles: Pick<BacktestDecile, 'decile' | 'n' | 'hitRate' | 'expectancyR' | 'from' | 'to'>[]; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
@@ -1260,6 +1286,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   bookSource: BookSource; rpi: boolean;
   bookShow: boolean; bookScale: 'linear' | 'sqrt' | 'log'; // 6: B — полоса стакана; ширина полосы: линейная / корень / логарифм
   heatmap: Record<TF, boolean>; // 6: T — тепловая карта стакана для показанного ТФ; по умолчанию только 5m
+  srCalibration: SrCalibration | null; // 12.4: применённая калибровка; действует, пока веса, пороги и режим те же
   directionMode: 'momentum' | 'meanReversion' | 'auto'; reversalPlan: boolean; // 10.7: план разворота на графике, клавиша X
   impulseMode: 'move' | 'volatility'; // 10.2: «Волатильность» = 'volatility'
   cvdAnchor: 'firstVisible' | 'utcDay'; } // 8: начало CVD — первая видимая свеча или 00:00 UTC
@@ -1325,6 +1352,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | backtest.feeBps | 5 на сторону (taker); вариант с входом maker: 2 + 5 | 12 |
 | backtest.slippageBps | 0.5 × спред + 1 (по умолчанию 3) | 12 |
 | backtest.walkForward | обучение 30 д, проверка 7 д | 12 |
+| backtest.calibration | шаг весов 5 баллов; разница обучения и проверки > 30% — предупреждение | 12.4 |
 | backtest.limits | до 100 символов, 400 дней, 288 свечей в сделке | 12.5 |
 | backtest.leadDays | 3 дня истории до начала периода: прогрев и возраст листинга | 12.2 |
 | backtest.topN | 5 первых монет по SR каждые 5 минут (`ratingTop`), не больше 10 | 12.3 |

@@ -10,9 +10,10 @@ import { consoleLogger, type Logger } from "@/lib/log";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Candle, Settings, Side } from "@/lib/types";
 import type { WsManager } from "@/lib/ws/ws-manager";
+import { activeCalibration, decileOf } from "./calibration";
 import type { RatingEvent, RatingFeaturesWire, ScalpRatingRow } from "./events";
 import { RatingRanker } from "./ranking";
-import { direction, score, setupScore, type ComponentKey, type RatingSignal, type RatingThresholds, type RatingWeights, type Score } from "./score";
+import { direction, score, setupScore, type ComponentKey, type RatingInputs, type RatingSignal, type RatingThresholds, type RatingWeights, type Score } from "./score";
 import { SpreadMedian } from "./spread-median";
 
 const CFG = DEFAULTS.rating;
@@ -35,6 +36,8 @@ export interface RatingSettings {
   /** fee_taker of the cost ratio, in bps a side. */
   takerFeeBps: number;
   directionMode: Settings["directionMode"];
+  /** The calibration the trader applied; it counts only while the rest here is what it was made with. */
+  calibration?: Settings["srCalibration"];
 }
 
 export interface RatingEngineOptions {
@@ -259,14 +262,18 @@ export class RatingEngine {
     })));
     const scores: RatingEvent["scores"] = {};
     for (const r of ranked) scores[r.symbol] = { sr: round(r.sr, 1)!, side: byRaw.get(r.symbol)!.side };
-    const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => ({
-      ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)!,
-    }));
+    const calibration = activeCalibration(settings);
+    const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => {
+      const row = { ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)! };
+      if (!calibration) return row;
+      const { expectancyR, hitRate } = decileOf(calibration, row.sr);
+      return { ...row, expectancyR, hitRate, calibrated: true };
+    });
     // a feed that gives nothing for any symbol is said out loud: without it the rating quietly skips a filter
     const gaps: RatingEvent["gaps"] = [];
     if (scored.length > 0 && scored.every((s) => s.row.features.spreadBps === null)) gaps.push("spread");
     if (scored.length > 0 && scored.every((s) => s.row.features.funding8h === null)) gaps.push("funding");
-    return { ts: ctx.ts, rows, scores, betas, warmup: { ready, total: ctx.universe.size }, calibrated: false, gaps };
+    return { ts: ctx.ts, rows, scores, betas, warmup: { ready, total: ctx.universe.size }, calibrated: calibration !== null, gaps };
   }
 
   /** One symbol: null when it is excluded at step 1. */
@@ -332,6 +339,10 @@ export interface RatedSymbol {
   row: Omit<ScalpRatingRow, "rank" | "sr">;
   /** s_eff, the first tie-breaker. */
   eff: number;
+  /** What the components were made of, for the calibration: it needs those of the other side too. */
+  inputs: RatingInputs;
+  /** The components as SR has them, not rounded. */
+  components: Score["components"];
 }
 
 /**
@@ -366,11 +377,12 @@ export function rateSymbol(src: RatingSource, { weights, thresholds, takerFeeBps
   const er12 = efficiencyRatio(closes, CFG.erBars);
   const chop = choppiness(candles, CFG.chopPeriod);
 
-  const s = score({
+  const inputs: RatingInputs = {
     side: d.side, dSource: d.source, signal: d.source === "signal" ? signal : null,
     er12, costRatio: cr, rvol, quoteVol24h, natr5, oiChg1hPct: oiChg1h, cvd1h, rs1hPct: rs, stretchAtr,
     funding8hPct: funding8h, fundingInMin: src.fundingInMin, chop,
-  }, weights, thresholds);
+  };
+  const s = score(inputs, weights, thresholds);
 
   const features: RatingFeaturesWire = {
     er12: round(er12, 3), costRatio: round(cr, 3), natr5: round(natr5, 3), rvolTod1h: round(rvol, 2),
@@ -381,11 +393,11 @@ export function rateSymbol(src: RatingSource, { weights, thresholds, takerFeeBps
   };
   const sig = d.source === "signal" && signal ? signalBadge(signal) : null;
   return {
-    eff: s.components.eff ?? 0,
+    eff: s.components.eff ?? 0, inputs, components: s.components,
     row: {
       symbol, srRaw: round(s.sr, 1)!, side: d.side, dSource: d.source, signal: sig,
       components: roundAll(s.components, 3), points: roundAll(s.points, 1), penalties: s.penalties,
-      features, reasons: reasons(s, features, signal), expectancyR: null, calibrated: false,
+      features, reasons: reasons(s, features, signal), expectancyR: null, hitRate: null, calibrated: false,
     },
   };
 }

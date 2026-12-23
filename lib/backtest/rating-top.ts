@@ -1,9 +1,11 @@
 import { compare as byRank } from "@/lib/rating/ranking";
-import { rateSymbol } from "@/lib/rating/rating-engine";
+import { rateSymbol, type RatedSymbol } from "@/lib/rating/rating-engine";
+import { components } from "@/lib/rating/score";
 import { hourOfDayProfile } from "@/lib/indicators/scalp";
 import { DEFAULTS } from "@/config/defaults";
 import type { BacktestParams, Candle, Side } from "@/lib/types";
 import type { Benchmark } from "./benchmark";
+import type { Mode } from "./calibration";
 import type { BarMoment } from "./replay";
 
 const CFG = DEFAULTS.rating;
@@ -16,6 +18,14 @@ export interface Rated {
   eff: number;
   turnover: number;
   side: Side;
+}
+
+/** With what the calibration needs besides. */
+export interface RatedMoment extends Rated {
+  /** Points of the penalties together. */
+  penalty: number;
+  /** The components for each Direction Mode; the sides differ only when d comes from the last hour's return. */
+  modes: Record<Mode, { side: Side; components: RatedSymbol["components"] }>;
 }
 
 /**
@@ -32,7 +42,7 @@ export class SymbolRating {
   ) {}
 
   /** Null when the coin has no rating at that moment. */
-  at({ t, inUniverse, turnover, candles5m, signal, oiChangePct }: BarMoment): Rated | null {
+  at({ t, inUniverse, turnover, candles5m, signal, oiChangePct }: BarMoment): RatedMoment | null {
     if (!inUniverse || !candles5m) return null;
     const { rating, feeBps } = this.params;
     const rated = rateSymbol({
@@ -40,7 +50,20 @@ export class SymbolRating {
       todMean: (windowEnd) => this.hours(t)[new Date(windowEnd - HOUR_BARS_MS / 2).getUTCHours()],
       funding8hPct: null, fundingInMin: null, oiChangePct, benchByT: this.bench?.closes5m ?? null,
     }, { ...rating, takerFeeBps: feeBps });
-    return rated && { symbol: this.symbol, sr: rated.row.srRaw, eff: rated.eff, turnover, side: rated.row.side };
+    if (!rated) return null;
+    const { row, inputs } = rated;
+    const own = { side: row.side, components: rated.components };
+    const against = (): typeof own => {
+      const side = row.side === "long" ? "short" : "long";
+      return { side, components: components({ ...inputs, side }, rating.thresholds.natr5) };
+    };
+    const reverted = rating.directionMode === "meanReversion";
+    const other = row.dSource === "hourReturn" ? against() : own;
+    return {
+      symbol: this.symbol, sr: row.srRaw, eff: rated.eff, turnover, side: row.side,
+      penalty: row.penalties.reduce((sum, p) => sum + p.points, 0),
+      modes: { momentum: reverted ? other : own, meanReversion: reverted ? own : other },
+    };
   }
 
   /** The profile of the UTC day, from the 14 days before it: live it is loaded once a day. */

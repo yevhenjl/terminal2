@@ -25,8 +25,9 @@ export interface ScalpRatingRow {
   features: RatingFeaturesWire;
   /** Up to three «почему» chips: the components that add the most. */
   reasons: string[];
-  /** Mean R after costs of the SR decile in the last backtest; null until one ran. */
+  /** Mean R after costs of the row's SR decile in the calibration, and the share of takes; null without one. */
   expectancyR: number | null;
+  hitRate: number | null;
   calibrated: boolean;
 }
 
@@ -64,7 +65,7 @@ export interface RatingEvent {
   betas: Record<string, number>;
   /** Universe symbols with their 5m history vs all of them; the rest have no SR yet («прогрев»). */
   warmup: { ready: number; total: number };
-  /** False until a walk-forward backtest calibrated SR: the header says «не откалиброван». */
+  /** True while SR is made as in the calibration the trader applied; else the header says «не откалиброван». */
   calibrated: boolean;
   /**
    * Feeds with no data for any rated symbol: `spread` (`!bookTicker`: no spread filter, no s_cost), `funding`
@@ -101,6 +102,7 @@ export const scalpRatingRow = z.object({
   }),
   reasons: z.array(z.string()),
   expectancyR: num,
+  hitRate: num.default(null), // a server from before ticket 44 does not send it
   calibrated: z.boolean(),
 });
 

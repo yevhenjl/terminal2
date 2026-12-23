@@ -6,6 +6,7 @@ import { HINT_CATALOG } from "@/lib/hints/rules";
 import type { BacktestGridCell, BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
 import { HINT_SIDES, isHistoryHint } from "./hint-sides";
 import { byExit, byText } from "./order";
+import { calibrationProblem } from "./params";
 
 const DAY_MS = 86_400_000;
 
@@ -175,7 +176,7 @@ export function lastDays(days: number, nowMs: number): { first: string; last: st
 const LIMITS = DEFAULTS.backtest.limits;
 
 /** Why the form's symbols and period cannot be run, in words for the trader; null when they can. */
-export function formProblem(symbols: { symbols: string[]; bad: string[] } | "top50", period: ReturnType<typeof periodOf>, events: number): string | null {
+export function formProblem(symbols: { symbols: string[]; bad: string[] } | "top50", period: ReturnType<typeof periodOf>, events: number, calibrate = false): string | null {
   if (symbols !== "top50") {
     if (symbols.bad.length > 0) return `Не похоже на символ: ${symbols.bad.join(", ")}`;
     if (symbols.symbols.length === 0) return "Впишите хотя бы одну монету";
@@ -183,6 +184,8 @@ export function formProblem(symbols: { symbols: string[]; bad: string[] } | "top
   }
   if (!period) return "Начало периода должно быть не позже конца";
   if (period.to - period.from > LIMITS.days * DAY_MS) return `Не больше ${LIMITS.days} дней за прогон`;
+  const short = calibrationProblem({ calibrate, ...period });
+  if (short) return short;
   return events === 0 ? "Выберите хотя бы один тип событий" : null;
 }
 

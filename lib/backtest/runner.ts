@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
 import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
-import { finishedPeriod } from "./params";
+import { calibrationProblem, finishedPeriod } from "./params";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
 
@@ -59,6 +59,8 @@ export class BacktestRunner {
     if (this.current) throw new BusyError(this.current.progress.runId);
     const params = finishedPeriod(request, this.now());
     if (!params) throw new RangeError("За этот период ещё ни одна сделка не могла закрыться, нужен более ранний");
+    const problem = calibrationProblem(params);
+    if (problem) throw new RangeError(problem);
     const runId = randomUUID();
     this.store().create(runId, params, this.now());
     const abort = new AbortController();

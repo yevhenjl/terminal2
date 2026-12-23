@@ -49,20 +49,22 @@ export function RunForm({ settings, last, busy, onStart }: {
     fee: percent(last?.feeBps ?? settings.takerFeeBps), makerFee: percent(last?.makerFeeBps ?? CFG.feeBps.makerEntry.entry), slippage: percent(last?.slippageBps ?? CFG.slippageBps.defaultBps),
   }));
   const [execution, setExecution] = useState<BacktestParams["execution"]>(last?.execution ?? "takerTaker");
+  const [calibrate, setCalibrate] = useState(last?.calibrate ?? false);
+  const fits = calibrate && events.includes("ratingTop");
   const [problem, setProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
   const submit = async () => {
     const symbols = top ? "top50" as const : parseSymbols(typed);
     const period = periodOf(days.first, days.last);
-    const found = formProblem(symbols, period, events.length);
+    const found = formProblem(symbols, period, events.length, fits);
     setProblem(found);
     if (found || !period) return;
     setStarting(true);
     const bps = (pct: string) => Number((Number(pct) * 100).toFixed(6));
     await onStart({
       symbols: symbols === "top50" ? symbols : symbols.symbols, ...period, events: [...events], kTp: Number(numbers.kTp), kSl: Number(numbers.kSl),
-      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), makerFeeBps: bps(numbers.makerFee), slippageBps: bps(numbers.slippage), execution,
+      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), makerFeeBps: bps(numbers.makerFee), slippageBps: bps(numbers.slippage), execution, calibrate: fits,
     });
     setStarting(false);
   };
@@ -119,6 +121,13 @@ export function RunForm({ settings, last, busy, onStart }: {
             {label}
           </label>
         ))}
+        <label
+          className={`ml-5 flex items-center gap-2 text-sm ${events.includes("ratingTop") ? "" : "text-muted-foreground"}`}
+          title="Ищет веса рейтинга на 30 днях и проверяет их на следующих 7, затем сдвигается на неделю. Нужно не меньше 37 дней, прогон дольше. Настройки меняются, только если вы это подтвердите в отчёте"
+        >
+          <input type="checkbox" checked={fits} disabled={!events.includes("ratingTop")} onChange={(e) => setCalibrate(e.target.checked)} />
+          Подобрать веса рейтинга
+        </label>
       </fieldset>
 
       <div className="grid grid-cols-2 gap-2">

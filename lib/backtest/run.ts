@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { DEFAULTS } from "@/config/defaults";
-import type { BacktestGap, BacktestParams, BacktestReport, Candle, OIPoint } from "@/lib/types";
+import type { BacktestGap, BacktestParams, BacktestReport, Candle, OIPoint, RatingCalibration } from "@/lib/types";
 import { DAY_MS, dayName, dayStart } from "./archive/files";
 import type { ArchiveLoader, History, HistoryGap } from "./archive/loader";
 import type { ArchiveMetrics } from "./archive/parse";
@@ -38,7 +38,10 @@ export function startThread(): SessionThread {
   };
 }
 
-export type RunResult = Pick<BacktestReport, "metrics" | "grid" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
+export type RunResult = Pick<BacktestReport, "metrics" | "grid" | "calibration" | "rating" | "disabled" | "gaps" | "skipped" | "warnings"> & { trades: RunTrade[] };
+
+/** The calibration in the progress of a run: as much as this many loads or replays of a coin. */
+const CALIBRATION_WORK = 10;
 
 export interface RunOptions {
   params: BacktestParams;
@@ -70,9 +73,11 @@ export async function runBacktest({ params, symbols: chosen, loader, onProgress,
   let replayed = 0;
   let result: SessionResult | null = null;
   let answered = () => {};
-  const report = (part = 0) => onProgress?.((loaded + replayed + Math.min(1, part)) / (2 * symbols.length));
+  const total = 2 * symbols.length + (params.calibrate ? CALIBRATION_WORK : 0);
+  const report = (part = 0) => onProgress?.((loaded + replayed + Math.min(1, part)) / total);
   worker.listen((reply) => {
     if (reply.type === "progress") return report(reply.part);
+    if (reply.type === "calibrating") return onProgress?.((2 * symbols.length + CALIBRATION_WORK * reply.part) / total);
     if (reply.type === "result") result = reply.result;
     else {
       replayed++;
@@ -114,8 +119,11 @@ export async function runBacktest({ params, symbols: chosen, loader, onProgress,
     signal?.removeEventListener("abort", abort);
     worker.stop();
   }
-  const { trades, metrics, grid, skipped } = result!;
-  return { trades, metrics, grid, skipped, gaps, disabled: disabledFor(params), warnings: warningsOf(params, symbols, empty, gaps, skipped) };
+  const { trades, metrics, grid, skipped, rating } = result!;
+  return {
+    trades, metrics, grid, skipped, rating, calibration: rating?.deciles ?? [], gaps, disabled: disabledFor(params),
+    warnings: [...warningsOf(params, symbols, empty, gaps, skipped), ...calibrationWarnings(params, symbols.length - empty.length, rating)],
+  };
 }
 
 const historyFrom = (params: BacktestParams) => dayStart(params.from) - CFG.leadDays * DAY_MS;
@@ -164,6 +172,12 @@ export function ranges(symbol: string, series: BacktestGap["series"], gaps: read
     else out.push({ symbol, series, from: date, to: date, reason });
   }
   return out;
+}
+
+function calibrationWarnings({ calibrate, topN }: BacktestParams, coins: number, rating: RatingCalibration | null): string[] {
+  if (!calibrate) return [];
+  if (!rating) return ["Веса рейтинга не подобраны: ни в одной неделе нет " + CFG.minEvents + " сделок для обучения и для проверки"];
+  return coins < 2 * topN ? [`Веса рейтинга подобраны по ${coins} монетам: топ-${topN} это почти все они, и выбирать рейтингу не из чего`] : [];
 }
 
 function warningsOf(params: BacktestParams, symbols: readonly string[], empty: readonly string[], gaps: readonly BacktestGap[], skipped: BacktestReport["skipped"]): string[] {

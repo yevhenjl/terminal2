@@ -13,6 +13,22 @@ export function natrInOrder(t: Settings["srThresholds"]["natr5"]): boolean {
   return t.zeroBelowPct < t.fullFromPct && t.fullFromPct <= t.fullToPct && t.fullToPct < t.zeroAbovePct;
 }
 
+const directionMode = z.enum(["momentum", "meanReversion", "auto"]);
+const srWeights = z.object({
+  eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
+  liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
+}).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0");
+const srThresholds = z.object({
+  // the rating covers the screener's Universe: a lower floor would let nothing more in
+  minQuoteVol24h: finite.min(DEFAULTS.screener.universe.minQuoteVol24h),
+  maxSpreadBps: finite.positive(),
+  natr5: z.object({ zeroBelowPct: finite.min(0), fullFromPct: finite, fullToPct: finite, zeroAbovePct: finite })
+    .refine(natrInOrder, "NATR thresholds must grow from left to right"),
+  overheatAtr: finite.positive(), crowdedFunding8hPct: finite.positive(), fundingSoonMin: finite.min(0),
+  chopThreshold: finite.min(0).max(100),
+  penalties: z.object({ overheat: points, crowdedFunding: points, fundingSoon: points, chop: points }),
+});
+
 // One schema per top-level key: the API replaces a key as a whole, and a stored value that stops
 // fitting its schema (an older version of the app wrote it) falls back to that key's default alone.
 // `satisfies` keeps this in step with the App. A `Settings` type.
@@ -26,20 +42,8 @@ export const settingsSchema = {
   fibForming: z.boolean(),
   fibLevels: z.array(finite).refine((list) => new Set(list).size === list.length, "a level is listed twice"),
   hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),
-  srWeights: z.object({
-    eff: finite.min(0), cost: finite.min(0), act: finite.min(0), setup: finite.min(0),
-    liq: finite.min(0), vol: finite.min(0), flow: finite.min(0), ind: finite.min(0),
-  }).refine((w) => Object.values(w).some((x) => x > 0), "at least one weight must be above 0"),
-  srThresholds: z.object({
-    // the rating covers the screener's Universe: a lower floor would let nothing more in
-    minQuoteVol24h: finite.min(DEFAULTS.screener.universe.minQuoteVol24h),
-    maxSpreadBps: finite.positive(),
-    natr5: z.object({ zeroBelowPct: finite.min(0), fullFromPct: finite, fullToPct: finite, zeroAbovePct: finite })
-      .refine(natrInOrder, "NATR thresholds must grow from left to right"),
-    overheatAtr: finite.positive(), crowdedFunding8hPct: finite.positive(), fundingSoonMin: finite.min(0),
-    chopThreshold: finite.min(0).max(100),
-    penalties: z.object({ overheat: points, crowdedFunding: points, fundingSoon: points, chop: points }),
-  }),
+  srWeights,
+  srThresholds,
   takerFeeBps: finite.min(0).max(100),
   notify: z.object({
     browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
@@ -58,7 +62,13 @@ export const settingsSchema = {
   bookShow: z.boolean(),
   bookScale: z.enum(["linear", "sqrt", "log"]),
   heatmap: z.object({ "1m": z.boolean(), "5m": z.boolean(), "15m": z.boolean(), "1h": z.boolean() }),
-  directionMode: z.enum(["momentum", "meanReversion", "auto"]),
+  srCalibration: z.object({
+    runId: z.string(), weights: srWeights, thresholds: srThresholds, directionMode,
+    deciles: z.array(z.object({
+      decile: z.number().int().min(1).max(10), n: z.number().int().min(0), hitRate: finite, expectancyR: finite, from: finite, to: finite,
+    })).min(1),
+  }).nullable(),
+  directionMode,
   reversalPlan: z.boolean(),
   impulseMode: z.enum(["move", "volatility"]),
   cvdAnchor: z.enum(["firstVisible", "utcDay"]),
@@ -102,6 +112,7 @@ export function defaultSettings(): Settings {
     bookShow: true, // PRD §6: the strip is part of the main chart; `B` hides it
     bookScale: DEFAULTS.book.strip.scale,
     heatmap: { ...DEFAULTS.book.heatmap.tfs }, // PRD §6: on by default for 5m; `T` switches it for the shown timeframe
+    srCalibration: null,
     directionMode: DEFAULTS.rating.directionMode,
     reversalPlan: true, // PRD §1: the verdict and the plan at a glance; `X` hides the plan
     impulseMode: DEFAULTS.screener.impulse.mode,

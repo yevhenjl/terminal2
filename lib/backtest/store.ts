@@ -15,9 +15,9 @@ interface RunRow {
 }
 
 /** What is written once a run is over. */
-export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "grid" | "disabled" | "gaps" | "skipped" | "warnings">;
+export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "grid" | "calibration" | "rating" | "disabled" | "gaps" | "skipped" | "warnings">;
 
-const EMPTY: StoredReport = { symbols: [], metrics: {}, grid: [], disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] };
+const EMPTY: StoredReport = { symbols: [], metrics: {}, grid: [], calibration: [], rating: null, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0, unfilled: 0 }, warnings: [] };
 
 /** `backtest_runs` and `backtest_trades` (PRD §12.5). */
 export class BacktestStore {
@@ -59,7 +59,7 @@ export class BacktestStore {
     if (!row) return null;
     return {
       runId: row.id, params: JSON.parse(row.params) as BacktestParams, status: row.status, progress: row.status === "done" ? 1 : 0,
-      ...(row.error !== null && { error: row.error }), calibration: [],
+      ...(row.error !== null && { error: row.error }),
       // the reports of older versions lack what was added since
       ...EMPTY, ...(row.report !== null && (JSON.parse(row.report) as Partial<StoredReport>)),
     };

@@ -80,6 +80,8 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect((await post({ ...body, kTp: -1 })).status).toBe(400);
     expect((await fetch(`${api}/nothing`)).status).toBe(404);
     expect((await fetch(`${api}/nothing/stream`)).status).toBe(404);
+    expect((await post({ ...body, calibrate: true })).status).toBe(400); // three days are no training
+    expect((await fetch(`${api}/nothing/calibration`, { method: "POST" })).status).toBe(404);
 
     const run = async () => {
       server.shut();
@@ -108,6 +110,11 @@ test("a backtest over the API: progress on the stream, a report with trades, the
 
     const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
     expect(some.trades).toEqual(report.trades.filter((t) => t.event === "ratingTop").slice(0, 7));
+
+    // a run without a calibration has nothing to apply, and the settings stay
+    const settings = async () => (await fetch(`${server.origin}/api/settings`)).json() as Promise<Settings>;
+    expect((await fetch(`${api}/${report.runId}/calibration`, { method: "POST" })).status).toBe(409);
+    expect(await settings()).toMatchObject({ srWeights, srCalibration: null });
 
     const again = (await run()).report;
     const bare = (r: typeof report) => ({ ...r, runId: "", trades: r.trades.map((t) => ({ ...t, runId: "" })) });

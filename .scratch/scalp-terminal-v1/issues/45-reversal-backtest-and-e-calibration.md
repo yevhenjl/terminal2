@@ -15,3 +15,8 @@ PRD: §10.7 «Проверка бэктестом», §12.3 reversal, §12.4. Or
 
 - `Baseline` and `compare` take any `Outcomes`; a plan with its own barriers needs its own simulator, and the baseline then has to use the same distances in ATR₅ on the other coins.
 - `HINT_SIDES` leaves out H23–H25; `disabled.ts` says they come with this ticket.
+
+## Notes from ticket 44
+
+- `lib/backtest/calibration.ts` has what the search over E needs: `walkForward`, the search by steps of 5, `judgeDeciles`, `Stats` with R before and after costs. Its table is made for one rating per coin and 5m open; reversal events are far fewer, so check the 200 events per cell first.
+- Show R before costs here too: on SR the search with costs alone looked like a gain of 0.09 R that was all volatility.
