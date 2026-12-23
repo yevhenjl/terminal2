@@ -15,4 +15,4 @@ PRD: §5–9, §10.6, §11, §13.4, §15. ADR-0003. Original task: T24b.
 ## Comments
 
 - 2026-12-22 · Smoke (`e2e/m2-smoke.spec.ts`), `bun run soak` with the M2 features, worker memory, FPS and book checks, `docs/m2-acceptance.md`. The 24 h run and the live checks on the Mac come next; results go to `docs/m2-acceptance.md`.
-- 2026-12-23 · The 24 h run ended: 10 checks of 11 passed, the server's memory reached 317 MB against 300 MB. Likely cause: V8's new space, which grows to 134 MB on Node 24; `bun run start` now caps it. The run has to be repeated on that build.
+- 2026-12-23 · The 24 h run ended: 10 checks of 11 passed, the server's memory reached 317 MB against 300 MB. Where that memory was is not known; `bun run start` now caps V8's new space (a hypothesis), and the soak records the parts of the memory. The run has to be repeated on that build.

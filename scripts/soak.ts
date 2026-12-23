@@ -17,6 +17,7 @@
 // symbol and timeframe stay where the run left them.
 // Uses the installed Google Chrome; set PW_BUNDLED_CHROMIUM=1 for Playwright's own Chromium.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { settingsToPutBack } from "../lib/soak/settings";
@@ -140,7 +141,7 @@ async function tabHeap({ cdp, workers }: Tab, bookLive: boolean): Promise<{ tota
 
 interface HealthPart {
   status?: string;
-  memory?: { rssMb?: number; heapUsedMb?: number };
+  memory?: { rssMb?: number; heapUsedMb?: number; heapTotalMb?: number; newSpaceMb?: number; externalMb?: number };
   rest?: { peakUsedWeight1m?: number; weightLimit1m?: number; bans418?: number; rateLimited429?: number };
   ws?: { drops?: number }[];
   clock?: { offsetMs?: number | null; rttMs?: number | null };
@@ -369,6 +370,10 @@ async function run(browser: Browser): Promise<void> {
       workerHeapMb: heap?.workers ?? null,
       serverRssMb: h?.memory?.rssMb ?? null,
       serverHeapMb: h?.memory?.heapUsedMb ?? null,
+      serverHeapTotalMb: h?.memory?.heapTotalMb ?? null,
+      serverNewSpaceMb: h?.memory?.newSpaceMb ?? null,
+      serverExternalMb: h?.memory?.externalMb ?? null,
+      load1: Math.round(loadavg()[0] * 10) / 10,
       peakUsedWeight1m: h?.rest?.peakUsedWeight1m ?? null,
       weightLimit1m: h?.rest?.weightLimit1m ?? null,
       bans418: h?.rest?.bans418 ?? null,

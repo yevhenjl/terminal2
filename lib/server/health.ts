@@ -26,7 +26,8 @@ export interface HealthInput {
   rest: RestState;
   clock: ClockState;
   screener: ScreenerStats;
-  memory: { rss: number; heapUsed: number };
+  /** Bytes. `heapTotal` is what V8 holds for the heap, `newSpace` its part for new objects, `external` buffers outside it. */
+  memory: { rss: number; heapUsed: number; heapTotal: number; newSpace: number; external: number };
 }
 
 export interface Health {
@@ -36,11 +37,11 @@ export interface Health {
   rest: RestState;
   clock: ClockState;
   screener: ScreenerStats;
-  memory: { rssMb: number; heapUsedMb: number };
+  memory: { rssMb: number; heapUsedMb: number; heapTotalMb: number; newSpaceMb: number; externalMb: number };
   warnings: string[];
 }
 
-const MB = 1024 * 1024;
+const toMb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 /** Payload of `GET /api/health` (PRD §15 «Наблюдаемость»), assembled from plain state snapshots. */
 export function buildHealth({ now, ws, rest, clock, screener, memory }: HealthInput): Health {
@@ -57,7 +58,13 @@ export function buildHealth({ now, ws, rest, clock, screener, memory }: HealthIn
     rest,
     clock,
     screener,
-    memory: { rssMb: Math.round(memory.rss / MB), heapUsedMb: Math.round(memory.heapUsed / MB) },
+    memory: {
+      rssMb: toMb(memory.rss),
+      heapUsedMb: toMb(memory.heapUsed),
+      heapTotalMb: toMb(memory.heapTotal),
+      newSpaceMb: toMb(memory.newSpace),
+      externalMb: toMb(memory.external),
+    },
     warnings,
   };
 }
