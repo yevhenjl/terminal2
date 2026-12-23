@@ -155,4 +155,4 @@ export function calculatorPlan({ entry, sl, market }: CalculatorState, { riskUsd
 
 /** The plan as the chart draws it and lets its lines be dragged, like the one of a Trigger. */
 export const calculatorRow = ({ id, entry }: CalculatorState, { plan }: ManualPlan): ChartPlan =>
-  ({ id, symbol: entry.symbol, state: "trigger", plan, level: null, b: plan.anchorB, manual: true });
+  ({ id, symbol: entry.symbol, state: "trigger", plan, level: null, b: plan.anchorB, tp1At: null, manual: true });

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { ReversalRow } from "../../lib/reversal/events";
+import type { EndedPlan, ReversalRow } from "../../lib/reversal/events";
 import { candlesAt, MIN, priceAt, PUMP_AT } from "../../lib/reversal/testing/pump-fade";
 import { ReversalTracker } from "../../lib/reversal/tracker";
 import type { ReversalState, TF } from "../../lib/types";
@@ -34,7 +34,7 @@ function serverRows(): Record<ReversalState, ReversalRow> {
 
 /** The fixture moved to the present by whole 5m candles. */
 function shiftTimes<T>(value: T, by: number): T {
-  const times = new Set(["t", "ts", "since", "entryT"]);
+  const times = new Set(["t", "ts", "since", "entryT", "tp1At"]);
   return JSON.parse(JSON.stringify(value), (key, v: unknown) => (times.has(key) && typeof v === "number" ? v + by : v)) as T;
 }
 
@@ -44,7 +44,7 @@ export interface PumpFade {
   backend: Backend;
   rows: Record<ReversalState, ReversalRow>;
   /** What the server says from now on; the page hears it within a second. Null: no Setup any more. */
-  say: (row: ReversalRow | null) => void;
+  say: (row: ReversalRow | null, ended?: EndedPlan) => void;
 }
 
 /** The chart of the pump-and-fade fixture (1m and 5m: the time shift does not keep longer candles whole), and a server whose Reversal Setup the test moves from state to state. */
@@ -68,12 +68,13 @@ export async function mockPumpFade(page: Page, opts: BackendOptions = {}): Promi
     route.fulfill({ json: { symbols: symbols.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }));
   // the page connects again right after every answer
   let row: ReversalRow | null = null;
+  let endedPlans: EndedPlan[] = [];
   const tickers = symbols.map((symbol, i) => ({ symbol, last: 100, change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 / (i + 1) }));
   await page.route("**/api/stream", (route) => {
     const now = Date.now();
     const impulses = [{ id: "i1", symbol: PUMP, side: "long", state: "active", m5Pct: 5.6, r5Pct: 5.1, since: now - 60_000, tailSince: null, oiChg15mPct: null }];
-    const body = `retry: 300\n${sse("snapshot", { ts: now, tickers, impulses, reversals: row ? [row] : [] })}`;
+    const body = `retry: 300\n${sse("snapshot", { ts: now, tickers, impulses, reversals: row ? [row] : [], endedPlans })}`;
     return route.fulfill({ status: 200, contentType: "text/event-stream", body });
   });
-  return { backend, rows, say: (next) => { row = next; } };
+  return { backend, rows, say: (next, ended) => { row = next; endedPlans = ended ? [ended] : []; } };
 }

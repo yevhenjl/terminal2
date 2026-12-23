@@ -10,15 +10,16 @@ export function useServerStream() {
   return stream;
 }
 
-/** The «Рекомендуемые» data: Impulse and Breakout rows, the Reversal Setups, the Universe warm-up and the new-Signal counter. */
+/** The «Рекомендуемые» data: Impulse and Breakout rows, the Reversal Setups and the plans that just ended, the Universe warm-up and the new-Signal counter. */
 export function useSignals() {
   const { signals } = useServerStream();
   const impulses = useSyncExternalStore(signals.subscribe, signals.getImpulses, signals.getImpulses);
   const breakouts = useSyncExternalStore(signals.subscribe, signals.getBreakouts, signals.getBreakouts);
   const reversals = useSyncExternalStore(signals.subscribe, signals.getReversals, signals.getReversals);
+  const endedPlans = useSyncExternalStore(signals.subscribe, signals.getEndedPlans, signals.getEndedPlans);
   const warmup = useSyncExternalStore(signals.subscribe, signals.getWarmup, signals.getWarmup);
   const pulse = useSyncExternalStore(signals.subscribe, signals.getPulse, signals.getPulse);
-  return { impulses, breakouts, reversals, warmup, pulse };
+  return { impulses, breakouts, reversals, endedPlans, warmup, pulse };
 }
 
 /** «Топ для скальпа»: the last Scalp Rating recalculation. */

@@ -44,11 +44,11 @@ export function CalculatorCard({ view: { state, result, row }, edits, depositUsd
           Esc ×
         </button>
       </header>
-      {plan && result
+      {row && plan && result
         ? (
           <>
             <PlanNumbers
-              plan={plan} symbol={state.entry.symbol} level={null} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
+              plan={plan} row={row} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
               onReset={levels ? () => edits.set(state.id, null) : null}
             />
             <p className="text-muted-foreground" data-testid="calculator-takes">{takesNote(result, state)}</p>

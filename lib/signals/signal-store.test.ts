@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import type { ReversalRow } from "@/lib/reversal/events";
+import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { activeCount, minutesAgo, signalBadges, SignalStore, sortBreakouts, sortImpulses } from "./signal-store";
 
@@ -107,4 +107,16 @@ test("Reversal Setups: the snapshot sets them, `reversal` changes them, one per 
   expect(store.getImpulses()).toBe(impulses);
   store.applySnapshot({ impulses: [] });
   expect(store.getReversals()).toEqual([]);
+});
+
+test("ended plans: `reversal` sends the whole list when it changed, and says nothing of it otherwise", () => {
+  const store = new SignalStore();
+  const ended = (id: string) => ({ id, symbol: id }) as EndedPlan;
+  store.applySnapshot({ impulses: [], endedPlans: [ended("A")] });
+  store.applyReversals({ rows: [], removed: [] });
+  expect(store.getEndedPlans()).toEqual([ended("A")]);
+  store.applyReversals({ rows: [], removed: [], endedPlans: [ended("B")] });
+  expect(store.getEndedPlans()).toEqual([ended("B")]);
+  store.applySnapshot({ impulses: [] });
+  expect(store.getEndedPlans()).toEqual([]);
 });

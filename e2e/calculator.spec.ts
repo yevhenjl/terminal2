@@ -179,3 +179,19 @@ test("over a Trigger its plan stands in for the server's one, and Esc brings tha
   await expect(chart(page)).toHaveAttribute("data-plan", SERVER_PLAN);
   await expect(page.getByTestId("reversal-card")).toBeVisible();
 });
+
+test("over a plan that ended it stands alone too: the reason stays, the grey plan comes back after Esc", async ({ page }) => {
+  const { start, rows, say } = await open(page);
+  say(null, { id: rows.trigger.id, symbol: rows.trigger.symbol, ts: Date.now(), outcome: "tp3", plan: rows.trigger.plan! });
+  const { x, toY } = await start();
+  await expect(chart(page)).toHaveAttribute("data-plan", / ended$/);
+  await shiftClick(page, x, toY(104.2));
+  await expect(chart(page)).toHaveAttribute("data-plan", "");
+  await expect(page.getByTestId("reversal-ended")).toBeVisible();
+  await page.mouse.click(x, toY(104.7));
+  await expect(chart(page)).toHaveAttribute("data-plan", /^short 104\.[12]/);
+  await expect(chart(page)).not.toHaveAttribute("data-plan", / ended$/);
+  await expect(page.getByTestId("plan-tp1")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(chart(page)).toHaveAttribute("data-plan", / ended$/);
+});

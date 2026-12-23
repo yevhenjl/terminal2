@@ -161,13 +161,19 @@ test("the same leg starts again only after a minute and a new extreme", () => {
 test("a plan ends at TP3", () => {
   const run = new Run().to(38);
   expect(run.story()[3]).toMatch(/^36\.\d\d tp3$/); // minute 36 goes down to 102.15
+  // the fade is a leg of its own: its Setup has the row already, the plan and its reason stay beside it for 5 minutes
+  expect(run.row()).toMatchObject({ side: "long", state: "trendAlive", tp1At: null });
+  const at = run.lines.find((l) => l.type === "ended")!.at;
+  expect(run.tracker.endedPlans()).toEqual([expect.objectContaining({ symbol: "XUSDT", outcome: "tp3", ts: PUMP_AT + at * MIN, plan: expect.objectContaining({ entry: 104.8 }) })]);
+  expect(run.to(at + 4.9).tracker.endedPlans()).toHaveLength(1);
+  expect(run.to(at + 5.1).tracker.endedPlans()).toEqual([]);
 });
 
 test("after TP1 the rest leaves at break-even, once the price is back at the entry less the costs", () => {
   const run = new Run().to(24.5);
   run.price(103.66); // TP1 103.67
   run.price(104.6); // break-even is 104.80 − 0.0014 · 104.80 = 104.653
-  expect(run.row()!.state).toBe("trigger");
+  expect(run.row()).toMatchObject({ state: "trigger", tp1At: PUMP_AT + 24.5 * MIN });
   run.price(104.66);
   expect(run.story().at(-1)).toBe("24.50 breakEven");
 });
@@ -176,6 +182,7 @@ test("the time stop: no TP1 within 6 candles", () => {
   const still = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [i + 25, [104.6, 104.65, 104.55, 104.6, 40, 0.4] as [number, number, number, number, number, number]]));
   const run = new Run({ replace: still }).to(55);
   expect(run.story().at(3)).toBe("54.00 timeStop");
+  expect(run.tracker.endedPlans()).toMatchObject([{ outcome: "timeStop" }]);
 });
 
 test("a symbol nobody follows keeps its Setup for 5 minutes, a plan until its end", () => {
@@ -186,10 +193,28 @@ test("a symbol nobody follows keeps its Setup for 5 minutes, a plan until its en
   expect(waiting.row()!.state).toBe("exhaustion");
   waiting.to(26);
   expect(waiting.story().at(-1)).toMatch(/^25\.\d\d dropped$/);
+  expect(waiting.tracker.endedPlans()).toEqual([]); // there was no plan
 
   const planned = new Run().to(24.5);
   planned.followed = false;
   expect(planned.to(38).story().at(-1)).toMatch(/tp3$/);
+});
+
+test("a plan without data for 5 minutes ends, and says so", () => {
+  const run = new Run().to(24.5);
+  run.over = () => null;
+  run.to(30);
+  expect(run.row()).toBeNull();
+  expect(run.tracker.symbols()).toEqual(["XUSDT"]);
+  expect(run.tracker.endedPlans()).toMatchObject([{ outcome: "dropped" }]);
+  run.to(35);
+  expect(run.tracker.symbols()).toEqual([]);
+});
+
+test("a cancelled plan is a row, not an ended plan", () => {
+  const run = new Run().to(24.5);
+  run.price(106.2);
+  expect(run.tracker.endedPlans()).toEqual([]);
 });
 
 test("a gap in the data waits: the Setup goes on when it comes back within 5 minutes", () => {
@@ -273,7 +298,7 @@ test("TP1 taken before a restart, or in the minutes of it, is not forgotten", ()
   const before = new Run().to(24.5);
   before.price(103.6);
   const last = before.lines.at(-1)!;
-  expect(last).toMatchObject({ type: "tp1", memo: { tp1At: expect.any(Number) } });
+  expect(last).toMatchObject({ type: "tp1", row: { tp1At: expect.any(Number) } });
   const after = new Run();
   after.now = 24.6;
   if (last.type !== "tp1") throw new Error("no TP1");

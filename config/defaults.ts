@@ -490,7 +490,8 @@ export const DEFAULTS = {
     triggerTf: "1m" as TF,
     trigger: { minPullbackAtr: 0.3, straightBars: 3, structureBars: 300, closeFreshSec: 10 },
     // «Отмена»: B passed by this much ATR₅ after the Trigger, or so many minutes in «Истощение» (since the last new B) without
-    // one. The row stays showMin; the same leg may start a new Setup reraiseSec after it, once it has gone past B again
+    // one. The row stays showMin, and so does a plan that ended in another way; the same leg may start a new Setup
+    // reraiseSec after it, once it has gone past B again
     cancel: { newExtremeAtr: 0.2, noTriggerMin: 30, showMin: 5, reraiseSec: 60 },
     // A symbol that is no longer in Focus or a Candidate, or has no candles, keeps its Setup this long
     keepMin: 5,

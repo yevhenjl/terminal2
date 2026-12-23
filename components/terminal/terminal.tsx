@@ -93,7 +93,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
-  const { impulses, breakouts, reversals, warmup, pulse } = useSignals();
+  const { impulses, breakouts, reversals, endedPlans, warmup, pulse } = useSignals();
   const rating = useRating();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
   // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
@@ -250,13 +250,14 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     if (!planShowRef.current) togglePlan();
   };
   const reversalRow = reversals.find((r) => r.symbol === symbol) ?? null;
+  const endedPlan = endedPlans.find((p) => p.symbol === symbol) ?? null;
   const [planEdits] = useState(() => new PlanEdits());
   // The manual position calculator (PRD §10.7, `Shift+click`): its plan stands in the place of the Setup's until Esc
   const { calculator, view: manual } = useCalculator({ symbol, edits: planEdits, riskUsdt: settings.riskUsdt, takerFeeBps: settings.takerFeeBps });
   const reversal = useMemo(() => {
-    if (!manual) return { row: reversalRow, show: settings.reversalPlan, edits: planEdits };
-    return { row: manual.row, entry: manual.row ? null : manual.state.entry, show: true, edits: planEdits };
-  }, [manual, reversalRow, settings.reversalPlan, planEdits]);
+    if (!manual) return { row: reversalRow, ended: endedPlan, show: settings.reversalPlan, edits: planEdits };
+    return { row: manual.row, ended: null, entry: manual.row ? null : manual.state.entry, show: true, edits: planEdits };
+  }, [manual, reversalRow, endedPlan, settings.reversalPlan, planEdits]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -400,7 +401,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel
-              row={reversalRow} show={settings.reversalPlan} replaced={manual !== null} onToggle={togglePlan} edits={planEdits}
+              row={reversalRow} ended={endedPlan} show={settings.reversalPlan} replaced={manual !== null} onToggle={togglePlan} edits={planEdits}
               depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
             />
             {manual && (

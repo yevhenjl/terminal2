@@ -20,8 +20,9 @@ const GAP_PX = 6;
 const LABEL_ROOM_PX = 200;
 
 export interface PlanFrame {
-  /** «Триггер»: the plan with the trader's own stop and takes; in «Отмена» the one that was cancelled. */
+  /** «Триггер»: the plan with the trader's own stop and takes; in «Отмена» the one that was cancelled, after its end the one that is over. */
   plan: ReversalPlan | null;
+  /** It stands no more: grey, without labels on the axis, and its lines cannot be dragged. */
   cancelled: boolean;
   /** «Истощение»: what a 1m close has to break, drawn from the candle of B on. */
   trigger: { price: number; fromT: number } | null;

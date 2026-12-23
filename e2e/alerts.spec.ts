@@ -47,7 +47,9 @@ test("`A` at the cursor, right click, drag, the menu, delete", async ({ page }) 
   // Drag the upper line down: the price follows, the chart does not pan
   const timeAxis = async () => {
     await page.mouse.move(box.x + 2, box.y - 5); // no crosshair label on it
-    return (await page.screenshot({ clip: { x: box.x, y: box.y + box.height - 20, width: 500, height: 18 } })).toString("base64");
+    // the badge of the dev server («Compiling…») comes and goes over the axis
+    const style = "nextjs-portal { display: none !important; }";
+    return (await page.screenshot({ style, clip: { x: box.x, y: box.y + box.height - 20, width: 500, height: 18 } })).toString("base64");
   };
   const axis = await timeAxis();
   await page.mouse.move(x, upper);
