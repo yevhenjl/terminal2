@@ -1,0 +1,131 @@
+import { expect, test, vi } from "vitest";
+import { openDb } from "@/lib/db/open";
+import { DAY_MS, dayName, INTERVAL_MS } from "./archive/files";
+import type { HistoryGap } from "./archive/loader";
+import { backtestRequest } from "./params";
+import { ranges, type RunOptions } from "./run";
+import { BacktestRunner, BusyError, type BacktestProgress } from "./runner";
+import { BacktestStore } from "./store";
+import { localThread } from "./testing/local-thread";
+import { aggregate, madeUpMinutes } from "./testing/market";
+
+const FROM = Date.parse("2026-11-10T00:00:00Z");
+const NOW = FROM + 40 * DAY_MS;
+const quiet = { info: vi.fn(), warn: vi.fn() };
+const request = (over: object = {}) => backtestRequest.parse({ symbols: ["AUSDT", "BUSDT"], from: FROM, to: FROM + 2 * DAY_MS, ...over });
+
+/** History made up from the symbol's name; `delayMs` lets a symbol come late. */
+function loader(over: { delayMs?: (symbol: string) => number; gaps?: HistoryGap[]; fail?: string } = {}): RunOptions["loader"] {
+  return {
+    klines: async ({ symbol, interval, from, to }) => {
+      await new Promise((done) => setTimeout(done, over.delayMs?.(symbol) ?? 0));
+      if (over.fail === symbol) throw new Error("the archive does not answer");
+      if (symbol === "NONEUSDT") return { rows: [], gaps: [{ date: dayName(from), reason: "absent" }] };
+      if (interval === "1d") return { rows: aggregate(madeUpMinutes(from, (to - from) / 60_000 / 60, 5), INTERVAL_MS["1h"]).map((c, i) => ({ ...c, t: from + i * DAY_MS })), gaps: [] };
+      return { rows: madeUpMinutes(from, (to - from) / 60_000, symbol.charCodeAt(0)), gaps: over.gaps ?? [] };
+    },
+    metrics: async ({ from, to }) => ({
+      rows: Array.from({ length: (to - from) / 300_000 }, (_, i) => ({
+        t: from + i * 300_000, oi: 1000 + (i % 17), oiUsdt: 1, topAccountsRatio: null, topPositionsRatio: null, longShortRatio: null, takerRatio: null,
+      })),
+      gaps: [],
+    }),
+  };
+}
+
+function setup(over: Partial<ConstructorParameters<typeof BacktestRunner>[0]> = {}) {
+  const store = new BacktestStore(openDb(":memory:"));
+  const runner = new BacktestRunner({ store: () => store, loader: loader(), topSymbols: async () => ["BUSDT"], thread: localThread, now: () => NOW, log: quiet, ...over });
+  const seen: BacktestProgress[] = [];
+  runner.onProgress((p) => seen.push(p));
+  const finished = async (runId: string) => {
+    await vi.waitFor(() => expect(["done", "error"]).toContain(runner.progress(runId)!.status), { timeout: 15_000, interval: 5 });
+    return { report: runner.report(runId)!, trades: runner.trades(runId) };
+  };
+  return { store, runner, seen, over: finished };
+}
+
+test("the same parameters give the identical result, whatever comes first from the network", async () => {
+  const first = setup();
+  const one = await first.over(first.runner.start(request()));
+  const again = await first.over(first.runner.start(request()));
+  const late = setup({ loader: loader({ delayMs: (symbol) => (symbol === "AUSDT" ? 30 : 0) }) });
+  const other = await late.over(late.runner.start(request({ symbols: ["BUSDT", "AUSDT"] })));
+  const bare = ({ report, trades }: typeof one) => ({ report: { ...report, runId: "" }, trades: trades.map((t) => ({ ...t, runId: "" })) });
+  expect(one.trades.length).toBeGreaterThan(30);
+  expect(new Set(one.trades.map((t) => t.symbol))).toEqual(new Set(["AUSDT", "BUSDT"]));
+  expect(bare(again)).toEqual(bare(one));
+  expect(bare(other)).toEqual(bare(one));
+});
+
+test("the report: metrics by event, what was off, the Signals of the period only", async () => {
+  const { runner, over, seen } = setup();
+  const runId = runner.start(request());
+  const { report, trades } = await over(runId);
+  expect(report).toMatchObject({ runId, status: "done", progress: 1, symbols: ["AUSDT", "BUSDT"], calibration: [], gaps: [], params: request() });
+  expect(Object.keys(report.metrics)).toEqual(expect.arrayContaining(["breakout15m:breaking", "breakout15m:preparing"]));
+  expect(Object.values(report.metrics).reduce((sum, m) => sum + m.n, 0)).toBe(trades.length);
+  expect(report.disabled.map((d) => d.component)).toEqual(expect.arrayContaining(["Стакан", "Ликвидации"]));
+  for (const trade of trades) {
+    expect(trade.signalTs).toBeGreaterThanOrEqual(FROM);
+    expect(trade.signalTs).toBeLessThan(FROM + 2 * DAY_MS);
+  }
+  const progress = seen.map((p) => p.progress);
+  expect(progress).toEqual([...progress].sort((a, b) => a - b));
+  expect(progress.length).toBeGreaterThan(6);
+  expect(seen.filter((p) => p.status !== "running")).toEqual([{ runId, status: "done", progress: 1 }]);
+});
+
+test("one run at a time; the next may start once it is over", async () => {
+  const { runner, over } = setup();
+  const runId = runner.start(request());
+  expect(() => runner.start(request())).toThrow(BusyError);
+  expect(runner.report(runId)).toMatchObject({ status: "running", metrics: {} });
+  await over(runId);
+  await over(runner.start(request({ symbols: ["AUSDT"] })));
+});
+
+test("a failed load ends the run with its reason; so does a stop of the server; nothing of it stays", async () => {
+  const broken = setup({ loader: loader({ fail: "BUSDT" }) });
+  const failed = await broken.over(broken.runner.start(request()));
+  expect(failed).toMatchObject({ report: { status: "error", error: "the archive does not answer" }, trades: [] });
+
+  const { runner, seen, over } = setup({ loader: loader({ delayMs: () => 60_000 }) });
+  const runId = runner.start(request());
+  await runner.stop();
+  expect((await over(runId)).report).toMatchObject({ status: "error", error: "Прогон прерван остановкой сервера" });
+  expect(seen.at(-1)).toMatchObject({ runId, status: "error" });
+});
+
+test("a run that was going when the process died is an error at the next start", () => {
+  const db = openDb(":memory:");
+  new BacktestStore(db).create("r", request(), NOW);
+  expect(new BacktestStore(db).report("r")).toMatchObject({ status: "error", progress: 0, error: "Прогон прерван остановкой сервера" });
+  expect(new BacktestStore(db).report("other")).toBeNull();
+});
+
+test("top50 is what it was at the start, with a warning; a coin without candles and signals too late are told", async () => {
+  const top = setup();
+  const { report } = await top.over(top.runner.start(request({ symbols: "top50" })));
+  expect(report).toMatchObject({ symbols: ["BUSDT"], params: { symbols: "top50" } });
+  expect(report.warnings[0]).toContain("Топ-50");
+  const none = setup();
+  expect((await none.over(none.runner.start(request({ symbols: ["NONEUSDT"] })))).report).toMatchObject({
+    status: "done", metrics: {}, gaps: [{ symbol: "NONEUSDT", series: "1m", reason: "absent" }], warnings: ["Нет свечей за период: NONEUSDT"],
+  });
+});
+
+test("the end of the period is not later than now; a period to come is refused", async () => {
+  const { runner, over } = setup({ now: () => FROM + DAY_MS + 61_000 });
+  expect((await over(runner.start(request({ symbols: ["AUSDT"] })))).report.params.to).toBe(FROM + DAY_MS);
+  expect(() => runner.start(request({ from: FROM + 3 * DAY_MS, to: FROM + 4 * DAY_MS }))).toThrow(RangeError);
+});
+
+test("days in a row of one reason are one gap", () => {
+  const day = (d: number, reason: HistoryGap["reason"]): HistoryGap => ({ date: `2026-11-${String(d).padStart(2, "0")}`, reason });
+  expect(ranges("A", "1m", [day(1, "absent"), day(2, "absent"), day(3, "partial"), day(5, "partial")])).toEqual([
+    { symbol: "A", series: "1m", from: "2026-11-01", to: "2026-11-02", reason: "absent" },
+    { symbol: "A", series: "1m", from: "2026-11-03", to: "2026-11-03", reason: "partial" },
+    { symbol: "A", series: "1m", from: "2026-11-05", to: "2026-11-05", reason: "partial" },
+  ]);
+});

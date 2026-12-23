@@ -48,10 +48,12 @@ export function archivePath(symbol: string, series: ArchiveSeries, period: strin
   return ["data", "futures", "um", span, ...folder, `${archiveName(symbol, series, period)}.zip`].map(encodeURIComponent).join("/");
 }
 
+// `turbopackIgnore`: or the build takes the whole downloaded history for files of the app
+
 /** `data/archive/{symbol}/{interval}/{date}.csv` (PRD §12.1); the metrics are in the folder `metrics`. */
 export const cachePath = (root: string, symbol: string, series: ArchiveSeries, date: string): string =>
-  join(root, symbol, series, `${date}.csv`);
+  join(/* turbopackIgnore: true */ root, symbol, series, `${date}.csv`);
 
 /** The mark that a monthly file was cut into the days of the cache: its SHA-256, next to them. */
 export const monthMarkPath = (root: string, symbol: string, series: ArchiveSeries, month: string): string =>
-  join(root, symbol, series, `${month}.sha256`);
+  join(/* turbopackIgnore: true */ root, symbol, series, `${month}.sha256`);

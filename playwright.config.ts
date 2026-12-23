@@ -46,6 +46,7 @@ export default defineConfig({
       // Bybit stays off with FIXTURES=1; a dead port all the same, should that ever change
       BYBIT_REST: "http://127.0.0.1:9",
       BYBIT_WS: "ws://127.0.0.1:9",
+      BINANCE_ARCHIVE: "http://127.0.0.1:9",
     },
   },
 });

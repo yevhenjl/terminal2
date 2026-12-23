@@ -8,6 +8,7 @@
 
 import type {
   BookSource,
+  BreakoutState,
   HtfTF,
   RatingRow,
   ReversalComponents,
@@ -699,6 +700,15 @@ export const DEFAULTS = {
     // slippage = spreadMult × spread + plusBps; defaultBps when there is no spread history
     slippageBps: { spreadMult: 0.5, plusBps: 1, defaultBps: 3 },
     walkForward: { trainDays: 30, testDays: 7 },
+    // «топ-50 по объёму» (PRD §12.5)
+    topSymbols: 50,
+    // What one run may ask for
+    limits: { symbols: 100, days: 400, horizonBars: 288 },
+    // History loaded before the period: the 200 closed 15m candles of the warm-up (50 h), and long enough to tell that a
+    // coin was listed for the Universe's 3 days
+    leadDays: 3,
+    // Signals by which a trade is opened: the states of a Breakout a trader may act on
+    breakoutStates: ["preparing", "breaking", "confirmed"] as readonly BreakoutState[],
     // History from data.binance.vision (PRD §12.1)
     archive: {
       cacheDir: "data/archive",

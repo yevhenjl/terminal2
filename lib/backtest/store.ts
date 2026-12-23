@@ -1,0 +1,70 @@
+import { setImmediate } from "node:timers/promises";
+import type Database from "better-sqlite3";
+import type { BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
+import type { RunTrade } from "./session";
+
+// Trades written in one transaction; between two of them the screener, on the same thread, gets its turn
+const CHUNK = 5000;
+
+interface RunRow {
+  id: string;
+  status: BacktestReport["status"];
+  params: string;
+  report: string | null;
+  error: string | null;
+}
+
+/** What is written once a run is over. */
+export type StoredReport = Pick<BacktestReport, "symbols" | "metrics" | "disabled" | "gaps" | "skipped" | "warnings">;
+
+const EMPTY: StoredReport = { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0 }, warnings: [] };
+
+/** `backtest_runs` and `backtest_trades` (PRD §12.5). */
+export class BacktestStore {
+  constructor(private readonly db: Database.Database) {
+    // a run lives in its process: what the last one left unfinished will not go on
+    db.exec("DELETE FROM backtest_trades WHERE run_id IN (SELECT id FROM backtest_runs WHERE status IN ('queued', 'running'))");
+    db.prepare("UPDATE backtest_runs SET status = 'error', error = ? WHERE status IN ('queued', 'running')")
+      .run("Прогон прерван остановкой сервера");
+  }
+
+  create(id: string, params: BacktestParams, ts: number): void {
+    this.db.prepare("INSERT INTO backtest_runs (id, created_ts, status, params) VALUES (?, ?, 'running', ?)").run(id, ts, JSON.stringify(params));
+  }
+
+  async finish(id: string, report: StoredReport, trades: readonly RunTrade[], ts: number): Promise<void> {
+    const insert = this.db.prepare(`INSERT INTO backtest_trades
+      (run_id, seq, symbol, event, side, signal_ts, entry_ts, entry, exit_ts, exit, atr, outcome, r)
+      VALUES (@runId, @seq, @symbol, @event, @side, @signalTs, @entryTs, @entry, @exitTs, @exit, @atr, @outcome, @r)`);
+    const write = this.db.transaction((from: number) => {
+      for (let seq = from; seq < Math.min(from + CHUNK, trades.length); seq++) insert.run({ ...trades[seq], runId: id, seq });
+    });
+    for (let from = 0; from < trades.length; from += CHUNK) {
+      write(from);
+      await setImmediate();
+    }
+    this.db.prepare("UPDATE backtest_runs SET status = 'done', finished_ts = ?, report = ? WHERE id = ?").run(ts, JSON.stringify(report), id);
+  }
+
+  fail(id: string, error: string, ts: number): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM backtest_trades WHERE run_id = ?").run(id);
+      this.db.prepare("UPDATE backtest_runs SET status = 'error', finished_ts = ?, error = ? WHERE id = ?").run(ts, error, id);
+    })();
+  }
+
+  /** The report of a run; `progress` is 1 when it is done and 0 otherwise, the runner knows better. */
+  report(id: string): BacktestReport | null {
+    const row = this.db.prepare("SELECT id, status, params, report, error FROM backtest_runs WHERE id = ?").get(id) as RunRow | undefined;
+    if (!row) return null;
+    return {
+      runId: row.id, params: JSON.parse(row.params) as BacktestParams, status: row.status, progress: row.status === "done" ? 1 : 0,
+      ...(row.error !== null && { error: row.error }), calibration: [], ...(row.report ? (JSON.parse(row.report) as StoredReport) : EMPTY),
+    };
+  }
+
+  trades(id: string): BacktestTrade[] {
+    return this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
+      exit_ts AS exitTs, exit, atr, outcome, r FROM backtest_trades WHERE run_id = ? ORDER BY seq`).all(id) as BacktestTrade[];
+  }
+}

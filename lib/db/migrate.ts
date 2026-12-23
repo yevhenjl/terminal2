@@ -130,6 +130,37 @@ export const MIGRATIONS: readonly Migration[] = [
     CREATE INDEX reversals_symbol_ts ON reversals (symbol, ts);
     CREATE INDEX reversals_reversal_id ON reversals (reversal_id)`,
   },
+  {
+    id: 8,
+    // Backtests (PRD §12.5, T20): a run with its parameters and, once it is over, its report without the trades (JSON);
+    // `status` as in `BacktestReport`. The trades of a run in the order of their entries.
+    sql: `CREATE TABLE backtest_runs (
+      id          TEXT PRIMARY KEY,
+      created_ts  INTEGER NOT NULL,
+      finished_ts INTEGER,
+      status      TEXT NOT NULL,
+      params      TEXT NOT NULL,
+      report      TEXT,
+      error       TEXT
+    );
+    CREATE INDEX backtest_runs_created_ts ON backtest_runs (created_ts);
+    CREATE TABLE backtest_trades (
+      run_id    TEXT NOT NULL,
+      seq       INTEGER NOT NULL,
+      symbol    TEXT NOT NULL,
+      event     TEXT NOT NULL,
+      side      TEXT NOT NULL,
+      signal_ts INTEGER NOT NULL,
+      entry_ts  INTEGER NOT NULL,
+      entry     REAL NOT NULL,
+      exit_ts   INTEGER NOT NULL,
+      exit      REAL NOT NULL,
+      atr       REAL NOT NULL,
+      outcome   INTEGER NOT NULL,
+      r         REAL NOT NULL,
+      PRIMARY KEY (run_id, seq)
+    ) WITHOUT ROWID`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

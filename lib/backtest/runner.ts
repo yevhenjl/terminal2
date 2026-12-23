@@ -1,0 +1,125 @@
+import { randomUUID } from "node:crypto";
+import { consoleLogger, type Logger } from "@/lib/log";
+import type { BacktestParams, BacktestReport } from "@/lib/types";
+import { BAR_MS } from "./params";
+import { runBacktest, type RunOptions } from "./run";
+import type { BacktestStore } from "./store";
+
+/** What the progress stream sends (PRD §12.5); after `done` or `error` nothing follows. */
+export type BacktestProgress = Pick<BacktestReport, "runId" | "status" | "progress" | "error">;
+
+export class BusyError extends Error {
+  constructor(readonly runId: string) {
+    super("a backtest is already running");
+  }
+}
+
+export interface BacktestRunnerOptions {
+  /** Opened with the first use. */
+  store: () => BacktestStore;
+  loader: RunOptions["loader"];
+  topSymbols: () => Promise<string[]>;
+  thread?: RunOptions["thread"];
+  now?: () => number;
+  log?: Logger;
+}
+
+interface Current {
+  progress: BacktestProgress;
+  abort: AbortController;
+  finished: Promise<void>;
+}
+
+/** The backtests of the server: at most one at a time (PRD §3), each kept in SQLite. */
+export class BacktestRunner {
+  private current: Current | null = null;
+  private opened: BacktestStore | null = null;
+  private readonly listeners = new Set<(progress: BacktestProgress) => void>();
+  private readonly now: () => number;
+  private readonly log: Logger;
+
+  constructor(private readonly opts: BacktestRunnerOptions) {
+    this.now = opts.now ?? Date.now;
+    this.log = opts.log ?? consoleLogger;
+  }
+
+  /** Starts a run and returns its id at once. Throws {@link BusyError} while another one is going. */
+  start(request: BacktestParams): string {
+    if (this.current) throw new BusyError(this.current.progress.runId);
+    // candles that are still to come cannot be asked for, and a repeat with the stored parameters gives the same result
+    const params = { ...request, to: Math.min(request.to, Math.floor(this.now() / BAR_MS) * BAR_MS) };
+    if (params.from >= params.to) throw new RangeError("the period has not begun yet");
+    const runId = randomUUID();
+    this.store().create(runId, params, this.now());
+    const abort = new AbortController();
+    this.current = { progress: { runId, status: "running", progress: 0 }, abort, finished: Promise.resolve() };
+    this.current.finished = this.run(runId, params, abort.signal);
+    return runId;
+  }
+
+  progress(runId: string): BacktestProgress | null {
+    if (this.current?.progress.runId === runId) return this.current.progress;
+    const report = this.store().report(runId);
+    return report && { runId, status: report.status, progress: report.progress, ...(report.error !== undefined && { error: report.error }) };
+  }
+
+  report(runId: string): BacktestReport | null {
+    const report = this.store().report(runId);
+    return report && { ...report, ...this.progress(runId) };
+  }
+
+  trades(runId: string) {
+    return this.store().trades(runId);
+  }
+
+  /** Progress of every run from now on; returns the unsubscribe function. */
+  onProgress(listener: (progress: BacktestProgress) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Ends the run that is going (the server stops). */
+  async stop(): Promise<void> {
+    this.current?.abort.abort(new Error("Прогон прерван остановкой сервера"));
+    await this.current?.finished;
+  }
+
+  private store(): BacktestStore {
+    return (this.opened ??= this.opts.store());
+  }
+
+  private async run(runId: string, params: BacktestParams, signal: AbortSignal): Promise<void> {
+    const started = this.now();
+    let last: BacktestProgress;
+    try {
+      const symbols = params.symbols === "top50" ? await this.opts.topSymbols() : params.symbols;
+      const { trades, ...result } = await runBacktest({
+        params, symbols, signal, loader: this.opts.loader, thread: this.opts.thread,
+        onProgress: (progress) => this.publish({ runId, status: "running", progress }),
+      });
+      await this.store().finish(runId, { symbols, ...result }, trades, this.now());
+      last = { runId, status: "done", progress: 1 };
+      this.log.info("backtest: done", { runId, symbols: symbols.length, trades: trades.length, ms: this.now() - started });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.log.warn("backtest: failed", { runId, error: message });
+      last = { runId, status: "error", progress: 0, error: message };
+      try {
+        this.store().fail(runId, message, this.now());
+      } catch (storeError) {
+        this.log.warn("backtest: the failure was not stored", { runId, error: String(storeError) });
+      }
+    }
+    this.current = null;
+    this.tell(last);
+  }
+
+  private publish(progress: BacktestProgress): void {
+    if (this.current) this.current.progress = progress;
+    this.tell(progress);
+  }
+
+  private tell(progress: BacktestProgress): void {
+    for (const listener of [...this.listeners]) listener(progress);
+  }
+}
