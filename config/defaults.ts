@@ -647,6 +647,8 @@ export const DEFAULTS = {
     autoHideSec: { info: 15, warning: 30 } satisfies Partial<Record<Severity, number>>,
     // Hysteresis (§11.2, 10–20%): a condition that holds is let go only this far below its threshold
     hysteresisFrac: 0.15,
+    // H24 and H25 of a plan marked «не окупает издержки» are shown without a sound; true: they sound like the others
+    soundUnpaidPlans: false,
     // H16: a book that lost its sync gets this long to come back (a normal resync takes well under a second)
     bookDesyncSec: 2,
     // Server rules (§11.3). H09 / H10: price and OI over the same `bybit.oiChangeMin` minutes, both magnitudes in %

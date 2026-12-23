@@ -18,7 +18,7 @@ import type { ChartReader } from "./chart-reading";
 import { HintCenter, type HintView } from "./center";
 import { ClientHintRunner } from "./client-runner";
 import { HintOutbox } from "./outbox";
-import { hintRuleSettings, type ClientHintContext } from "./rules";
+import { hintRuleSettings, hintSounds, type ClientHintContext } from "./rules";
 import { SpreadWatch } from "./spread-watch";
 
 export interface UseHintsOptions {
@@ -80,7 +80,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
 
   useEffect(() => center.onNew((hint) => {
     const { settings: { hints, notify }, player: sounds } = latest.current;
-    if (notify.sound && hintRuleSettings(hints, hint.ruleId).sound) sounds.play(hintSound(hint.severity), notify.volume);
+    if (notify.sound && hintSounds(hints, hint)) sounds.play(hintSound(hint.severity), notify.volume);
   }), [center]);
   useEffect(() => hub.subscribe({ onHint: (hint) => center.add(hint), onEnded: (id) => center.end(id) }), [hub, center]);
   useEffect(

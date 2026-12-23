@@ -87,7 +87,7 @@ export const HINT_CATALOG = {
   H22: { severity: "warning", scope: "client", title: "Снятие ликвидности", sound: true },
   H23: { severity: "warning", scope: "server", title: "Истощение движения", sound: true },
   // raised as info until the backtest has shown an expectation above 0 (PRD §11.3); it sounds all the same, H23 told to wait for it
-  H24: { severity: "critical", scope: "server", title: "Триггер разворота", sound: true },
+  H24: { severity: "critical", scope: "server", title: "Триггер разворота (звук у окупаемых планов)", sound: true },
   H25: { severity: "warning", scope: "server", title: "План разворота отменён", sound: true },
   H26: { severity: "info", scope: "client", title: "Цена далеко от VWAP (при включённом VWAP)", sound: false },
   // the alert itself has a sound
@@ -106,6 +106,10 @@ export const severityRank = (severity: Severity): number => SEVERITIES.indexOf(s
 export function hintRuleSettings(settings: Settings["hints"], id: string): Settings["hints"][string] {
   return settings[id] ?? { enabled: true, sound: isHintRuleId(id) && HINT_CATALOG[id].sound, minSeverity: "info" };
 }
+
+/** Whether a new Hint makes a sound: its rule's switch, and for a Trade Plan (H24, H25) that it pays its costs. */
+export const hintSounds = (settings: Settings["hints"], { ruleId, payload }: Pick<Hint, "ruleId" | "payload">): boolean =>
+  hintRuleSettings(settings, ruleId).sound && (payload.unpaid === undefined || CFG.soundUnpaidPlans);
 
 /** `value > threshold`, let go only `hysteresisFrac` below it once the condition holds (PRD §11.2). */
 export const above = (value: number, threshold: number, active: boolean): boolean =>

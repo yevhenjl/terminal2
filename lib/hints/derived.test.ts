@@ -4,13 +4,14 @@ import { openDb } from "@/lib/db/open";
 import { KLINE_PROTOCOL, BreakoutScreener, type KlineRoute } from "@/lib/screener/breakout-screener";
 import { ScreenerEngine } from "@/lib/screener/engine";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
-import type { Candle, Hint, HtfTF, Signal, TF } from "@/lib/types";
+import type { Candle, Hint, HtfTF, ReversalPlan, Signal, TF } from "@/lib/types";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
 import type { ReversalRow } from "@/lib/reversal/events";
 import type { ReversalMemo } from "@/lib/reversal/tracker";
 import { breakoutHint, derivedHolds, impulseHint, reversalHint } from "./derived";
 import { HintJournal } from "./journal";
+import { hintSounds } from "./rules";
 
 const MIN = 60_000;
 const log = { info: vi.fn(), warn: vi.fn() };
@@ -184,4 +185,15 @@ test("H24 is critical once the backtest has confirmed the module, and then holds
   expect(derivedHolds(h24, [], [], [row])).toBe(true);
   expect(derivedHolds(h24, [], [], [{ ...row, state: "cancelled" }])).toBe(false);
   expect(derivedHolds(h24, [], [], [])).toBe(false);
+});
+
+test("a plan that does not pay its costs is told without a sound, at the Trigger and at its «Отмена»", () => {
+  const paid: ReversalPlan = { ...plan, rrNet: [1, 1.5, 2] };
+  const sounds = (state: "trigger" | "cancelled", of: ReversalPlan, settings = {}) =>
+    hintSounds(settings, reversalHint(changed(reversal({ state, plan: of })), 1)!);
+  expect([sounds("trigger", plan), sounds("cancelled", plan)]).toEqual([false, false]);
+  expect([sounds("trigger", paid), sounds("cancelled", paid)]).toEqual([true, true]);
+  expect(sounds("trigger", { ...paid, rrNet: [1, 1.49, 2] })).toBe(false);
+  // the trader's own switch still rules
+  expect(sounds("trigger", paid, { H24: { enabled: true, sound: false, minSeverity: "info" } })).toBe(false);
 });
