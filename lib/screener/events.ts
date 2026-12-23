@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { reversalRow, type ReversalRow } from "@/lib/reversal/events";
+import { endedPlan, reversalRow, type EndedPlan, type ReversalRow } from "@/lib/reversal/events";
 import { alertsSnapshot, type AlertFiring } from "@/lib/alerts/events";
 import { ratingEvent, type RatingEvent } from "@/lib/rating/events";
 import type { BreakoutState, PriceAlert, Side, Signal } from "@/lib/types";
@@ -101,6 +101,7 @@ export interface SnapshotEvent extends TickersEvent {
   rating: RatingEvent | null;
   /** The Reversal Setups (PRD §10.7). */
   reversals: ReversalRow[];
+  endedPlans: EndedPlan[];
   /** The active Price Alerts (PRD §13.4), and what fired in the last hours, for a page that was closed. */
   alerts: PriceAlert[];
   firings: AlertFiring[];
@@ -167,6 +168,7 @@ export const snapshotEvent = tickersEvent.extend({
   rating: ratingEvent.nullable().default(null),
   // a server from before ticket 37 sends no Reversal Setups
   reversals: z.array(reversalRow).default([]),
+  endedPlans: z.array(endedPlan).default([]),
   // a server from before ticket 34 sends no alerts
   ...alertsSnapshot,
 });

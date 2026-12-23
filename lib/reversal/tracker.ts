@@ -3,7 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { utcDayStart, vwapFrom } from "@/lib/indicators/vwap";
 import { approximatePoc } from "@/lib/levels/period";
 import type { Candle, ReversalComponents, ReversalPlan, Side } from "@/lib/types";
-import { reversalRow, type OneMinuteState, type ReversalRow } from "./events";
+import { PLAN_OUTCOMES, reversalRow, type EndedPlan, type OneMinuteState, type ReversalRow } from "./events";
 import {
   exhaustionComponents, exhaustionScore, isTrendFed, REVERSAL_COMPONENTS, type ExhaustionInput, type HtfLevels, type LiquidationPeak,
 } from "./exhaustion";
@@ -39,7 +39,7 @@ export interface ReversalInput {
 }
 
 /** Why a Setup left without «Отмена»; goes to the journal. */
-const OUTCOMES = ["tp3", "breakEven", "timeStop", "expired", "newLeg", "dropped"] as const;
+const OUTCOMES = [...PLAN_OUTCOMES, "newLeg"] as const;
 export type ReversalOutcome = (typeof OUTCOMES)[number];
 
 export type ReversalChange =
@@ -48,7 +48,7 @@ export type ReversalChange =
   | { type: "ended"; row: ReversalRow; memo: ReversalMemo; outcome: ReversalOutcome }
   /** «Истощение» with the level to watch, or without one when the 1m candles did not come: time for H23. */
   | { type: "announce"; row: ReversalRow; memo: ReversalMemo }
-  /** The price reached TP1: nothing to tell, but a restart has to know. */
+  /** The price reached TP1: no Hint, but the plan card and a restart have to know. */
   | { type: "tp1"; row: ReversalRow; memo: ReversalMemo };
 
 /** What a restart needs beyond the row. */
@@ -59,7 +59,6 @@ const memoSchema = z.object({
   oiLegPct: z.number().nullable(),
   /** ATR₅ at the Trigger: the «отмена» of the plan stands on it. */
   atr: z.number().nullable(),
-  tp1At: z.number().nullable(),
   announced: z.boolean(),
 });
 export type ReversalMemo = z.infer<typeof memoSchema>;
@@ -90,10 +89,16 @@ interface Done { up: boolean; b: Point; atr: number; at: number }
 export class ReversalTracker {
   private readonly setups = new Map<string, Setup>();
   private readonly done = new Map<string, Done>();
+  private readonly ended = new Map<string, EndedPlan>();
 
   /** Every Setup, a cancelled one while it is on show. */
   rows(): ReversalRow[] {
     return [...this.setups.values()].map((s) => s.row);
+  }
+
+  /** The plans that ended in the last minutes, one per symbol. */
+  endedPlans(): EndedPlan[] {
+    return [...this.ended.values()];
   }
 
   row(symbol: string): ReversalRow | null {
@@ -167,11 +172,11 @@ export class ReversalTracker {
     this.done.delete(symbol);
     const row: ReversalRow = {
       id: `reversal-${symbol}-${move.up ? "short" : "long"}-${nowMs}`, ts: nowMs, symbol, state: "trendAlive", e: 0, components: {}, reasons: [],
-      calibrated: false, side: move.up ? "short" : "long", a: move.a, b: move.b, level: null, oneMinute: input.oneMinute, noData: [], since: nowMs,
+      calibrated: false, side: move.up ? "short" : "long", a: move.a, b: move.b, level: null, oneMinute: input.oneMinute, noData: [], since: nowMs, tp1At: null,
     };
     const setup: Setup = {
       row, up: move.up, bAt: Math.min(nowMs, move.b.t + M5_MS), prev: move.prev, exhaustedSince: null, oiLegPct: null, atr: null,
-      tp1At: null, announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs,
+      announced: false, liqFrom: nowMs, liqPeak: null, judged1m: -Infinity, judged5m: -Infinity, seenAt: nowMs,
     };
     this.setups.set(symbol, setup);
     this.score(setup, input, atr, nowMs);
@@ -316,14 +321,15 @@ export class ReversalTracker {
     if (reached(plan.tp[2])) return this.end(s, "tp3", nowMs, out);
     // a TP1 nearer than the costs does not arm the stop at break-even until the price is past that too
     const even = breakEven(plan);
-    if (s.tp1At === null && reached(plan.tp[0]) && reached(even)) {
-      s.tp1At = nowMs;
+    const { tp1At } = s.row;
+    if (tp1At === null && reached(plan.tp[0]) && reached(even)) {
+      s.row = { ...s.row, tp1At: nowMs };
       out.push({ type: "tp1", row: s.row, memo: memoOf(s) });
     }
     // after TP1 the stop stands at break-even; a range may be from before TP1, the price now is not
-    else if (s.tp1At !== null && !beyond(!s.up, price, even)) return this.end(s, "breakEven", nowMs, out);
+    else if (tp1At !== null && !beyond(!s.up, price, even)) return this.end(s, "breakEven", nowMs, out);
     const bars = (nowMs - s.row.ts) / M5_MS;
-    if (s.tp1At === null && bars >= CFG.timeStopBars) this.end(s, "timeStop", nowMs, out);
+    if (s.row.tp1At === null && bars >= CFG.timeStopBars) this.end(s, "timeStop", nowMs, out);
     else if (bars >= CFG.maxPlanBars) this.end(s, "expired", nowMs, out);
   }
 
@@ -341,27 +347,31 @@ export class ReversalTracker {
   private end(s: Setup, outcome: ReversalOutcome, nowMs: number, out: ReversalChange[]): void {
     this.setups.delete(s.row.symbol);
     if (outcome !== "dropped") this.done.set(s.row.symbol, { up: s.up, b: s.row.b, atr: s.atr ?? 0, at: nowMs });
+    const { id, symbol, plan } = s.row;
+    if (plan && outcome !== "newLeg") this.ended.set(symbol, { id, symbol, ts: nowMs, outcome, plan });
     out.push({ type: "ended", row: s.row, memo: memoOf(s), outcome });
   }
 
-  /** A cancelled Setup leaves after `showMin`, one nobody follows after `keepMin`; an old leg is forgotten. */
+  /** A cancelled Setup and an ended plan leave after `showMin`, one nobody follows after `keepMin`; an old leg is forgotten. */
   private expire(symbol: string, nowMs: number, out: ReversalChange[]): void {
     const setup = this.setups.get(symbol);
     if (setup?.row.state === "cancelled") {
       if (nowMs - setup.row.ts >= CFG.cancel.showMin * MIN_MS) this.setups.delete(symbol);
     } else if (setup && nowMs - setup.seenAt >= CFG.keepMin * MIN_MS) this.end(setup, "dropped", nowMs, out);
+    const ended = this.ended.get(symbol);
+    if (ended && nowMs - ended.ts >= CFG.cancel.showMin * MIN_MS) this.ended.delete(symbol);
     const done = this.done.get(symbol);
     if (done && nowMs - done.at >= CFG.restoreLookbackMin * MIN_MS) this.done.delete(symbol);
   }
 
-  /** Symbols with a Setup, on show or not over yet. */
+  /** Symbols with a Setup or an ended plan, on show or not over yet. */
   symbols(): string[] {
-    return [...this.setups.keys()];
+    return [...new Set([...this.setups.keys(), ...this.ended.keys()])];
   }
 }
 
-const memoOf = ({ bAt, prev, exhaustedSince, oiLegPct, atr, tp1At, announced }: Setup): ReversalMemo =>
-  ({ bAt, prev, exhaustedSince, oiLegPct, atr, tp1At, announced });
+const memoOf = ({ bAt, prev, exhaustedSince, oiLegPct, atr, announced }: Setup): ReversalMemo =>
+  ({ bAt, prev, exhaustedSince, oiLegPct, atr, announced });
 
 const round = (x: number, digits: number) => Number(x.toFixed(digits));
 

@@ -90,7 +90,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
-  const { impulses, breakouts, reversals, warmup, pulse } = useSignals();
+  const { impulses, breakouts, reversals, endedPlans, warmup, pulse } = useSignals();
   const rating = useRating();
   const badges = useMemo(() => signalBadges(impulses, breakouts), [impulses, breakouts]);
   // The Breakout the trader opened from «Рекомендуемые» (PRD §10.4): its level is drawn dashed while its symbol is
@@ -247,8 +247,9 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     if (!planShowRef.current) togglePlan();
   };
   const reversalRow = reversals.find((r) => r.symbol === symbol) ?? null;
+  const endedPlan = endedPlans.find((p) => p.symbol === symbol) ?? null;
   const [planEdits] = useState(() => new PlanEdits());
-  const reversal = useMemo(() => ({ row: reversalRow, show: settings.reversalPlan, edits: planEdits }), [reversalRow, settings.reversalPlan, planEdits]);
+  const reversal = useMemo(() => ({ row: reversalRow, ended: endedPlan, show: settings.reversalPlan, edits: planEdits }), [reversalRow, endedPlan, settings.reversalPlan, planEdits]);
   // Book Source switch in the strip header (PRD §6), saved in settings
   const setBookSource = useCallback((bookSource: Settings["bookSource"]) => update({ bookSource }), [update]);
   const book = useMemo(
@@ -381,7 +382,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel
-              row={reversalRow} show={settings.reversalPlan} onToggle={togglePlan} edits={planEdits}
+              row={reversalRow} ended={endedPlan} show={settings.reversalPlan} onToggle={togglePlan} edits={planEdits}
               depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
             />
             <HintToasts toasts={hints.toasts} onDismiss={hints.dismiss} />

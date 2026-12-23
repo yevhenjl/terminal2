@@ -117,10 +117,28 @@ test("rows are sent when they change, a symbol without a Setup as removed; every
   const lines = journal.latest(0);
   expect(lines.map((l) => [l.side, l.state])).toEqual([["short", "ended"], ["long", expect.any(String)]]);
   expect(lines[0].payload).toMatchObject({ outcome: "tp3", plan: { entry: 104.8 } });
+  // told in the second it ended, and once more when it goes off the show
+  const told = () => steps.flatMap((s) => s.event.endedPlans ? [s.event.endedPlans.map((p) => p.outcome)] : []);
+  expect(told()).toEqual([["tp3"]]);
+  expect(engine.endedPlans()).toHaveLength(1);
   // the fade began a Setup of its own; nobody looks at the symbol any more
   expect(steps.flatMap((s) => s.event.removed)).toEqual([]);
   await run(44, [], []);
   expect(steps.flatMap((s) => s.event.removed)).toEqual(["XUSDT"]);
+  expect(told()).toEqual([["tp3"], []]);
+});
+
+test("TP1 and the end of a plan are told at the very trade", async () => {
+  const { engine, run } = setup();
+  await run(24.5, ["XUSDT"], []);
+  const heard: ReversalStep[] = [];
+  engine.listen((step) => heard.push(step));
+  engine.onPrice("XUSDT", 103.6);
+  engine.onPrice("XUSDT", 103.6);
+  expect(heard).toEqual([{ event: { ts: Date.now(), rows: [expect.objectContaining({ state: "trigger", tp1At: Date.now() })], removed: [] }, hints: [] }]);
+  engine.onPrice("XUSDT", 104.7);
+  expect(heard).toHaveLength(2);
+  expect(heard[1].event).toMatchObject({ rows: [], removed: ["XUSDT"], endedPlans: [{ symbol: "XUSDT", outcome: "breakEven" }] });
 });
 
 test("a restart goes on with the open plan, and does not tell it again", async () => {

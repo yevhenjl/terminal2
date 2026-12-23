@@ -242,7 +242,7 @@ test("the breakdown opens from the keyboard too, and a feed with no data at all 
 test("the Impulse tab shows the state of the Reversal Setup and its E; the reasons are in the tooltip", () => {
   const reversal = (symbol: string, over: Partial<ReversalRow>): ReversalRow => ({
     id: symbol, ts: 1, symbol, state: "exhaustion", e: 78.6, components: {}, reasons: ["у PDH"], calibrated: false, side: "short",
-    a: { t: 0, price: 99 }, b: { t: 1, price: 106 }, level: null, oneMinute: "ok", noData: [], since: 1, ...over,
+    a: { t: 0, price: 99 }, b: { t: 1, price: 106 }, level: null, oneMinute: "ok", noData: [], since: 1, tp1At: null, ...over,
   });
   const symbols = ["AUSDT", "BUSDT", "CUSDT", "DUSDT", "EUSDT"];
   render(

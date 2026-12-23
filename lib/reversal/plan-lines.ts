@@ -4,10 +4,11 @@
 
 import { DEFAULTS } from "@/config/defaults";
 import type { Wall } from "@/lib/book/walls";
+import { plainPrice } from "@/lib/chart/price-format";
 import { roundToTick } from "@/lib/fib/levels";
 import type { ReversalPlan, Side } from "@/lib/types";
 import type { Point } from "./leg";
-import { replan } from "./plan";
+import { breakEven, replan } from "./plan";
 
 const CFG = DEFAULTS.reversal;
 const MIN_MS = 60_000;
@@ -63,6 +64,12 @@ export function limitEntry(plan: ReversalPlan, level: number | null): { plan: Re
   const better = (plan.side === "short" ? 1 : -1) * (level - plan.entry);
   if (better <= 0 || better > CFG.limitEntry.maxAtr * plan.atr || better >= Math.abs(plan.sl - plan.entry)) return null;
   return { plan: replan(plan, { entry: level }), until: plan.entryT + CFG.limitEntry.bars * MIN_MS };
+}
+
+/** Where the stop goes after TP1, with as many decimals as the plan's own prices. */
+export function breakEvenPrice(plan: ReversalPlan): number {
+  const digits = Math.max(...[plan.entry, plan.sl, ...plan.tp].map((p) => (plainPrice(p).split(".")[1] ?? "").length));
+  return Number(breakEven(plan).toFixed(digits));
 }
 
 /** The least whole leverage that lets the deposit carry the position; null without a deposit. */
