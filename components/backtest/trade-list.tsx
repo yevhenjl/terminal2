@@ -16,11 +16,13 @@ const SORTS: [TradeSort, string][] = [["newest", "Сначала новые"], [
 const price = (x: number) => Number(x.toPrecision(6)).toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 });
 
 /** The trades of a run; a click opens the terminal at the moment of the Signal (PRD §12.5). */
-export function TradeList({ trades, sort, opened, onSort, onOpen }: {
+export function TradeList({ trades, sort, opened, note, onSort, onOpen }: {
   trades: readonly ListedTrade[];
   sort: TradeSort;
   /** The trade whose chart was opened last: the list comes back to it. */
   opened: number | null;
+  /** What the list leaves out. */
+  note?: string;
   onSort: (sort: TradeSort) => void;
   onOpen: (index: number) => void;
 }) {
@@ -51,7 +53,7 @@ export function TradeList({ trades, sort, opened, onSort, onOpen }: {
             </button>
           ))}
         </div>
-        <span className="text-muted-foreground">Клик открывает график на моменте сигнала</span>
+        <span className="text-muted-foreground">Клик открывает график на моменте сигнала{note && `. ${note}`}</span>
       </header>
       <div className="rounded-md border border-border text-xs">
         <div className={`${COLUMNS} h-7 border-b border-border text-muted-foreground`}>

@@ -106,7 +106,7 @@ function byDefinition(): Told[] {
           oiChg15mPct: before ? (last.oi / before.oi - 1) * 100 : null,
           priceChg15mPct: i >= 15 ? (price / minutes[i - 15].o - 1) * 100 : null,
           liquidations: { long: 0, short: 0 }, cascadeUsdt: null, funding8hPct: null,
-          longShortRatio: ratios.filter((r) => r.t <= ts).at(-1)!.ratio,
+          longShortRatio: ratios.filter((r) => r.t + 10_000 <= ts).at(-1)?.ratio ?? null, // it is out 10 s after its time
           btcChg5mPct: btcBefore === null ? null : (btcNow / btcBefore - 1) * 100,
           // the screener has a β for the coins of the Universe only
           beta: turnoverBefore(i) >= 20_000_000 && i >= 50 * 60 && beta !== null ? Math.round(beta * 100) / 100 : null,

@@ -46,7 +46,7 @@ export function RunForm({ settings, last, busy, onStart }: {
   const [events, setEvents] = useState<readonly EventOption[]>(() => EVENT_OPTIONS.map(([event]) => event).filter((event) => last?.events.includes(event) ?? true));
   const [numbers, setNumbers] = useState(() => ({
     kTp: String(last?.kTp ?? CFG.kTp), kSl: String(last?.kSl ?? CFG.kSl), horizonBars: String(last?.horizonBars ?? CFG.horizonBars),
-    fee: percent(last?.feeBps ?? settings.takerFeeBps), slippage: percent(last?.slippageBps ?? CFG.slippageBps.defaultBps),
+    fee: percent(last?.feeBps ?? settings.takerFeeBps), makerFee: percent(last?.makerFeeBps ?? CFG.feeBps.makerEntry.entry), slippage: percent(last?.slippageBps ?? CFG.slippageBps.defaultBps),
   }));
   const [execution, setExecution] = useState<BacktestParams["execution"]>(last?.execution ?? "takerTaker");
   const [problem, setProblem] = useState<string | null>(null);
@@ -62,7 +62,7 @@ export function RunForm({ settings, last, busy, onStart }: {
     const bps = (pct: string) => Number((Number(pct) * 100).toFixed(6));
     await onStart({
       symbols: symbols === "top50" ? symbols : symbols.symbols, ...period, events: [...events], kTp: Number(numbers.kTp), kSl: Number(numbers.kSl),
-      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), slippageBps: bps(numbers.slippage), execution,
+      horizonBars: Number(numbers.horizonBars), feeBps: bps(numbers.fee), makerFeeBps: bps(numbers.makerFee), slippageBps: bps(numbers.slippage), execution,
     });
     setStarting(false);
   };
@@ -131,7 +131,8 @@ export function RunForm({ settings, last, busy, onStart }: {
             <option value="makerEntry">Лимитом</option>
           </select>
         </Labelled>
-        {number("fee", "Комиссия стороны, %", { min: 0, max: 1 }, `По рынку. Берётся дважды: на входе и на выходе; за вход лимитом ${percent(CFG.feeBps.makerEntry.entry)}%`)}
+        {number("fee", "Комиссия стороны, %", { min: 0, max: 1 }, "По рынку. Берётся дважды: на входе и на выходе")}
+        {number("makerFee", "Комиссия лимита, %", { min: 0, max: 1 }, "За вход лимитом вместо комиссии по рынку. Нужна и при входе по рынку: сетка считает оба входа")}
         {number("slippage", "Проскальзывание, %", { min: 0, max: 1 }, "На всю сделку")}
       </div>
 

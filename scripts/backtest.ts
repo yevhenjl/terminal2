@@ -1,6 +1,6 @@
 // Backtest of the Signals, the Hints and the Scalp Rating (PRD §12) from the console, with the engine of `POST /api/backtest`:
 //   bun run backtest --symbols BTCUSDT,ETHUSDT [--days 30] [--until 2026-12-21] [--events breakout15m,impulse5m,hint,ratingTop]
-//                    [--tp 1] [--sl 1] [--bars 12] [--fee 5] [--slippage 3] [--mode move|volatility] [--top 5]
+//                    [--tp 1] [--sl 1] [--bars 12] [--fee 5] [--maker-fee 2] [--slippage 3] [--mode move|volatility] [--top 5]
 //                    [--execution takerTaker|makerEntry] [--json]
 // `--symbols top50` takes the largest by today's turnover. History: data/archive, see scripts/archive.ts.
 import { DAY_MS, dayName, dayStart } from "../lib/backtest/archive/files";
@@ -9,7 +9,7 @@ import { backtestRequest, finishedPeriod } from "../lib/backtest/params";
 import { runBacktest } from "../lib/backtest/run";
 import { topSymbols } from "../lib/backtest/top-symbols";
 
-const FLAGS = ["symbols", "days", "until", "events", "tp", "sl", "bars", "fee", "slippage", "mode", "top", "execution"];
+const FLAGS = ["symbols", "days", "until", "events", "tp", "sl", "bars", "fee", "maker-fee", "slippage", "mode", "top", "execution"];
 const USAGE = `usage: bun run backtest --symbols BTCUSDT,ETHUSDT|top50 [--days 30] [--until YYYY-MM-DD] ${FLAGS.slice(3).map((f) => `[--${f} …]`).join(" ")} [--json]`;
 
 function fail(message: string): never {
@@ -42,7 +42,7 @@ const request = backtestRequest.safeParse({
   symbols: symbols === "top50" ? symbols : symbols.split(","),
   from: last + DAY_MS - days * DAY_MS, to: last + DAY_MS,
   events: list("events"), kTp: number("tp"), kSl: number("sl"), horizonBars: number("bars"),
-  feeBps: number("fee"), slippageBps: number("slippage"), impulseMode: flags.get("mode"), topN: number("top"),
+  feeBps: number("fee"), makerFeeBps: number("maker-fee"), slippageBps: number("slippage"), impulseMode: flags.get("mode"), topN: number("top"),
   execution: flags.get("execution"),
 });
 if (!request.success) fail(request.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n"));

@@ -30,6 +30,13 @@ test("the baseline of an event: the average of the other coins at that moment, o
   });
 });
 
+test("a coin outside the Universe is compared with all that were in it, and nothing of its own is taken off", () => {
+  const baseline = new Baseline(FROM, FROM + DAY, 1);
+  baseline.add(FROM, "long", outcomes(1));
+  baseline.add(FROM, "long", outcomes(0.5));
+  expect(compare([sample(FROM, [-1], { inBaseline: false })], 0, baseline)!.baseline).toMatchObject({ n: 1, avgR: expect.closeTo(0.75), edgeR: expect.closeTo(-1.75) });
+});
+
 test("an order that was not filled is no trade of that variant; no trade, no line; no baseline asked for, none given", () => {
   const list = [sample(FROM, [1, NaN]), sample(FROM, [-0.5, NaN])];
   expect(compare(list, 0, null)).toEqual({ n: 2, hitRate: 0.5, avgR: 0.25, seR: null, baseline: null });

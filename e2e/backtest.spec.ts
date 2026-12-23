@@ -106,6 +106,9 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect(report.grid).toHaveLength(36 * Object.keys(report.metrics).length);
     expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07 и H13 отключены");
 
+    const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
+    expect(some.trades).toEqual(report.trades.filter((t) => t.event === "ratingTop").slice(0, 7));
+
     const again = (await run()).report;
     const bare = (r: typeof report) => ({ ...r, runId: "", trades: r.trades.map((t) => ({ ...t, runId: "" })) });
     expect(bare(again)).toEqual(bare(report));
@@ -119,6 +122,7 @@ test("the page: a run shows its progress, then its results; a click on a trade o
   const server = await startServer();
   try {
     await mockBackend(page, { settings: { lastSymbol: "BTCUSDT", defaultTf: "1h", ...BOOK_OFF } }); // the chart's side; `/api/backtest` is real
+    await page.setViewportSize({ width: 1280, height: 900 }); // at 720 the badge of the dev server lies on «Запустить»
     await page.goto(`${server.origin}/backtest`);
     await expect(page.getByTestId("backtest-empty")).toBeVisible({ timeout: 60_000 });
     await page.getByLabel("Монеты через запятую").fill("made");

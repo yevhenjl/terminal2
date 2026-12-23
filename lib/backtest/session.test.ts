@@ -13,6 +13,11 @@ const DAYS = 6;
 const COINS = ["AUSDT", "BUSDT", "CUSDT"];
 const minutesOf = Object.fromEntries(COINS.map((symbol, i) => [symbol, madeUpMinutes(FROM - LEAD * DAY_MS, (LEAD + DAYS) * 1440 + 200, i + 2)])) as Record<string, Candle[]>;
 
+/** From the middle of the period on this coin trades so little that it leaves the Universe (20M), but not the Impulse's floor (10M). */
+const THIN = "THINUSDT";
+minutesOf[THIN] = madeUpMinutes(FROM - LEAD * DAY_MS, (LEAD + DAYS) * 1440 + 200, 3)
+  .map((m) => (m.t < FROM + 2 * DAY_MS ? m : { ...m, qv: m.qv * 0.24, v: m.v * 0.24, takerBuyQv: m.takerBuyQv * 0.24 }));
+
 function historyOf(symbol: string): SymbolHistory {
   const from = FROM - LEAD * DAY_MS;
   return {
@@ -109,4 +114,30 @@ test("only the events asked for are traded; «Ложный пробой» counts
   const failed = { kind: "breakout15m", ts: 1, event: { type: "state", row: { state: "failed", side: "long", strength: 60 } } } as never;
   expect(entryOf(failed, ["hint"])).toEqual({ event: "hint:H04", side: "short", signalTs: 1, strength: null });
   expect(entryOf(failed, ["breakout15m"])).toBeNull();
+});
+
+test("a coin outside the Universe is in no baseline and raises no Hints; its Impulses are still compared with the coins inside", () => {
+  const params = paramsOf({ events: ["impulse5m", "hint"] });
+  const { trades, metrics } = run(params, ["AUSDT", "BUSDT", THIN]);
+  const inUniverse = (symbol: string, t: number) => {
+    const at = (t - minutesOf[symbol][0].t) / MIN_MS;
+    return minutesOf[symbol].slice(at - 1440, at).reduce((sum, m) => sum + m.qv, 0) >= 20_000_000;
+  };
+  const minuteOf = (t: number) => Math.floor(t / MIN_MS) * MIN_MS;
+  const outside = trades.filter((t) => t.symbol === THIN && !inUniverse(THIN, minuteOf(t.signalTs)));
+  expect(new Set(outside.map((t) => t.event))).toEqual(new Set(["impulse5m"]));
+  expect(trades.some((t) => t.symbol === THIN && t.event === "hint:H12")).toBe(true);
+
+  const coins = ["AUSDT", "BUSDT", THIN].map((symbol) => ({ symbol, simulator: new BarrierSimulator(packMinutes(minutesOf[symbol]), [params]) }));
+  for (const event of ["impulse5m", "hint:H12"]) {
+    const others = trades.filter((t) => t.event === event).map(({ symbol, side, entryTs }) => {
+      const rs = coins.filter((c) => c.symbol !== symbol && inUniverse(c.symbol, entryTs)).map((c) => {
+        const trade = c.simulator.trade(c.symbol, { event, side, signalTs: entryTs, strength: null });
+        if (typeof trade === "string") throw new Error(trade);
+        return trade.r;
+      });
+      return rs.reduce((a, b) => a + b, 0) / rs.length;
+    });
+    expect(metrics[event].baseline).toMatchObject({ n: others.length, avgR: expect.closeTo(others.reduce((a, b) => a + b, 0) / others.length, 5) });
+  }
 });

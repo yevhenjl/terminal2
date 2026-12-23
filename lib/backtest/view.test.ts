@@ -4,7 +4,7 @@ import type { BacktestGridCell, BacktestTrade } from "@/lib/types";
 import type { Barriers } from "./barriers";
 import { metricsByEvent } from "./metrics";
 import { backtestRequest, GRID } from "./params";
-import { bestCells, curveEvents, eventLabel, eventsOf, eventTrade, formProblem, GRID_COLUMNS, gridRows, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, strengthDeciles, type PageView } from "./view";
+import { bestCells, eventLabel, eventsOf, eventTrade, formProblem, GRID_COLUMNS, gridRows, lastDays, listTrades, pageSearch, paramsText, parseSymbols, periodOf, rCurve, readPageView, shownEvents, strengthDeciles, type PageView } from "./view";
 
 const MIN = 60_000;
 const BARRIERS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, execution: "takerTaker", feeBps: 5, makerFeeBps: 2, slippageBps: 3 };
@@ -91,10 +91,10 @@ test("Hints and the rating: their place, their names and the trade behind each",
   expect(eventLabel("hint:H99")).toBe("hint:H99");
   expect(sorted.map(eventTrade)).toEqual([null, null, null, "против ложного пробоя", "по направлению свечи"]);
   // tens of thousands of trades would flatten the curves of the Signals
-  expect(curveEvents(sorted, null)).toEqual(["impulse5m", "breakout15m:confirmed"]);
-  expect(curveEvents(sorted, "hint:H04")).toEqual(["hint:H04"]);
-  expect(curveEvents(["ratingTop"], null)).toEqual(["ratingTop"]);
-  expect(curveEvents(["hint:H04", "hint:H12"], null)).toEqual([]);
+  expect(shownEvents(sorted, null)).toEqual(["impulse5m", "breakout15m:confirmed"]);
+  expect(shownEvents(sorted, "hint:H04")).toEqual(["hint:H04"]);
+  expect(shownEvents(["ratingTop"], null)).toEqual(["ratingTop"]);
+  expect(shownEvents(["hint:H04", "hint:H12"], null)).toEqual([]);
 });
 
 test("the grid as a table, and the best cell of each event that has enough trades", () => {

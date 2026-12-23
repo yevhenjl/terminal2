@@ -21,7 +21,7 @@ const HTF = "1d";
 const OI_MIN = DEFAULTS.bybit.oiChangeMin;
 const LEVELS = DEFAULTS.levels;
 const [ZONE_FROM, ZONE_TO] = DEFAULTS.fib.zones.highlight;
-const RATIO_AGE_MS = DEFAULTS.candidates.longShort.staleMin * MIN_MS;
+const { staleMin: RATIO_AGE_MIN, publishDelaySec: RATIO_DELAY_SEC } = DEFAULTS.candidates.longShort;
 const NO_LIQUIDATIONS = { long: 0, short: 0 };
 
 export interface RaisedHint {
@@ -175,12 +175,12 @@ export class HintReplay {
     };
   }
 
-  /** Accounts long / short, as of the last point that was out by `ts`. */
+  /** Accounts long / short, as of the last point that was out by `ts`: live a point comes some seconds after its time. */
   private ratio(ts: number): number | null {
     const { ratios } = this.history;
-    while (this.ratioAt < ratios.length && ratios[this.ratioAt].t <= ts) this.ratioAt++;
+    while (this.ratioAt < ratios.length && ratios[this.ratioAt].t + RATIO_DELAY_SEC * 1000 <= ts) this.ratioAt++;
     const last = ratios[this.ratioAt - 1];
-    return last && ts - last.t <= RATIO_AGE_MS ? last.ratio : null;
+    return last && ts - last.t <= RATIO_AGE_MIN * MIN_MS ? last.ratio : null;
   }
 
   /** β as the rating has it; the same for the whole 5m candle. */

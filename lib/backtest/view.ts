@@ -39,8 +39,11 @@ export const eventTrade = (event: string): string | null => {
 };
 const isSignal = (event: string) => event === "impulse5m" || event.startsWith("breakout15m");
 
-/** What the R curve draws: the chosen event, else the Signals. The Hints and the rating have so many trades that next to them the rest is a flat line. */
-export function curveEvents(events: readonly string[], chosen: string | null): string[] {
+/**
+ * The events whose trades are shown below the table: the chosen one, else the Signals. The Hints and the rating have so many
+ * trades that the browser should not load them all, and next to them the R curve of the rest is a flat line.
+ */
+export function shownEvents(events: readonly string[], chosen: string | null): string[] {
   if (chosen !== null) return [chosen];
   const signals = events.filter(isSignal);
   return signals.length > 0 || events.length !== 1 ? signals : [...events];

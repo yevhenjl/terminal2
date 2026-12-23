@@ -76,14 +76,15 @@ export class BacktestStore {
     }));
   }
 
-  /** The trades of a run in the order of their entries, a chunk at a time: a run may have hundreds of thousands. */
-  *trades(id: string): Generator<BacktestTrade[]> {
+  /** The trades of a run in the order of their entries, a chunk at a time: a run may have millions. Of all events or of `events` only. */
+  *trades(id: string, events: readonly string[] | null = null): Generator<BacktestTrade[]> {
+    const { count } = this.db.prepare("SELECT COALESCE(MAX(seq) + 1, 0) AS count FROM backtest_trades WHERE run_id = ?").get(id) as { count: number };
     const chunk = this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
-      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ? ORDER BY seq`);
-    for (let from = 0; ; from += CHUNK) {
-      const trades = chunk.all(id, from, from + CHUNK) as BacktestTrade[];
+      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ?
+      ${events ? "AND event IN (SELECT value FROM json_each(?))" : ""} ORDER BY seq`);
+    for (let from = 0; from < count; from += CHUNK) {
+      const trades = chunk.all(id, from, from + CHUNK, ...(events ? [JSON.stringify(events)] : [])) as BacktestTrade[];
       if (trades.length > 0) yield trades;
-      if (trades.length < CHUNK) return;
     }
   }
 }

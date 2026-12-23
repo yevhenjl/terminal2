@@ -706,6 +706,8 @@ export const DEFAULTS = {
     walkForward: { trainDays: 30, testDays: 7 },
     // «топ-50 по объёму» (PRD §12.5)
     topSymbols: 50,
+    // Trades the page loads at once: about 50 MB of JSON; a run of 50 coins may have millions
+    shownTrades: 200_000,
     // Runs in the list of the page (PRD §12.5)
     listedRuns: 20,
     // What one run may ask for

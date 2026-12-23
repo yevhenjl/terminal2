@@ -3,14 +3,14 @@
 import { useMemo } from "react";
 import { RCurveChart } from "@/components/backtest/r-curve-chart";
 import { TradeList } from "@/components/backtest/trade-list";
-import type { BacktestResult } from "@/lib/backtest/client";
+import { useTrades } from "@/lib/backtest/use-run";
 import {
-  bestCells, curveEvents, eventColor, eventLabel, eventsOf, eventTrade, EXECUTION, GRID_COLUMNS, gridRows, listTrades, margin, paramsText, rCurve, strengthDeciles,
+  bestCells, eventColor, eventLabel, eventsOf, eventTrade, EXECUTION, GRID_COLUMNS, gridRows, listTrades, margin, paramsText, rCurve, shownEvents, strengthDeciles,
   symbolsText, type DecileRow, type PageView,
 } from "@/lib/backtest/view";
 import { DEFAULTS } from "@/config/defaults";
 import { tickerOf } from "@/lib/assets/search";
-import type { BacktestGap, BacktestGridCell } from "@/lib/types";
+import type { BacktestGap, BacktestGridCell, BacktestReport } from "@/lib/types";
 
 const percent = (bps: number) => Number((bps / 100).toFixed(8));
 const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
@@ -24,21 +24,19 @@ const SERIES: Record<BacktestGap["series"], string> = { "1m": "свечи 1m", "
 const MIN_EVENTS = DEFAULTS.backtest.minEvents;
 
 /** The report of a run that is done (PRD §12.5). The event picked in the table cuts everything below it. */
-export function ReportView({ result, view, onView }: { result: BacktestResult; view: PageView; onView: (patch: Partial<PageView>) => void }) {
-  const { params, metrics, trades, warnings, disabled, gaps, symbols, grid } = result;
+export function ReportView({ result, view, onView }: { result: BacktestReport; view: PageView; onView: (patch: Partial<PageView>) => void }) {
+  const { runId, params, metrics, warnings, disabled, gaps, symbols, grid } = result;
   const events = eventsOf(metrics);
   const event = view.event !== null && events.includes(view.event) ? view.event : null;
+  const shown = shownEvents(events, event);
+  const { trades, error } = useTrades(runId, shown);
+  const total = shown.reduce((sum, e) => sum + metrics[e].n, 0);
   const curves = useMemo(
-    () => curveEvents(eventsOf(metrics), event)
-      .map((e) => ({ event: e, points: rCurve(trades.filter((t) => t.event === e), params.from) })),
+    () => (trades ? shownEvents(eventsOf(metrics), event).map((e) => ({ event: e, points: rCurve(trades.filter((t) => t.event === e), params.from) })) : []),
     [metrics, trades, event, params.from],
   );
-  const listed = useMemo(() => listTrades(trades, event, view.sort), [trades, event, view.sort]);
-  // two scores: neither says anything of the other's trades
-  const [strength, rating] = useMemo(() => {
-    const top = (e: string) => e === "ratingTop";
-    return [strengthDeciles(listed.filter((t) => !top(t.event))), strengthDeciles(listed.filter((t) => top(t.event)))];
-  }, [listed]);
+  const listed = useMemo(() => listTrades(trades ?? [], event, view.sort), [trades, event, view.sort]);
+  const deciles = useMemo(() => strengthDeciles(listed), [listed]);
   const compared = events.some((e) => metrics[e].baseline);
   const pick = (e: string) => onView({ event: e === event ? null : e, trade: null });
 
@@ -47,7 +45,7 @@ export function ReportView({ result, view, onView }: { result: BacktestResult; v
       <section className="flex flex-col gap-1 text-xs text-muted-foreground">
         <h2 className="text-sm font-semibold text-foreground" title={symbols.map(tickerOf).join(", ")}>{symbolsText(params.symbols)}</h2>
         <p>
-          {paramsText(params)} · комиссия {percent(params.feeBps)}% на сторону · проскальзывание {percent(params.slippageBps)}% · вход {EXECUTION[params.execution]}
+          {paramsText(params)} · комиссия {params.execution === "makerEntry" ? `${percent(params.makerFeeBps)}% вход и ${percent(params.feeBps)}% выход` : `${percent(params.feeBps)}% на сторону`} · проскальзывание {percent(params.slippageBps)}% · вход {EXECUTION[params.execution]}
           {params.events.includes("impulse5m") && ` · импульс: ${params.impulseMode === "move" ? "движение от экстремума" : "размах"}`}
         </p>
         {warnings.map((warning) => <p key={warning} className="text-yellow-500" data-testid="backtest-warning">{warning}</p>)}
@@ -81,7 +79,7 @@ export function ReportView({ result, view, onView }: { result: BacktestResult; v
                 {compared && (
                   <>
                     <th className={HEAD} title="Тот же вход в ту же сторону в тот же момент на остальных монетах прогона, в среднем">Случайная монета</th>
-                    <th className={HEAD} title="Насколько событие лучше входа на случайной монете. Серая разница меньше своей ошибки: её могло дать и везение. Разницу дают и сами издержки: на подвижных монетах они меньше в долях ATR. Угадано ли направление, покажет прогон с нулевыми издержками">Разница</th>
+                    <th className={HEAD} title="Насколько событие лучше входа на случайной монете. Серая разница меньше своей ошибки: её могло дать и везение. Разницу дают и сами издержки: на подвижных монетах они меньше в долях ATR. Угадано ли направление, покажет прогон, где обе комиссии и проскальзывание равны нулю">Разница</th>
                   </>
                 )}
                 <th className={HEAD} title="Прибыль всех прибыльных сделок / убыток всех убыточных">Профит-фактор</th>
@@ -126,22 +124,35 @@ export function ReportView({ result, view, onView }: { result: BacktestResult; v
             </tbody>
           </table>
 
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-            {curves.length > 0 ? <RCurveChart curves={curves} /> : (
-              <p className="text-xs text-muted-foreground" data-testid="r-curve-empty">Кривая R: выберите событие в таблице.</p>
-            )}
-            <div className="flex flex-col gap-4">
-              {result.calibration.length > 0 && <DecileTable title="По децилям SR" rows={result.calibration} />}
-              {rating.length > 0 && <DecileTable title="Топ рейтинга по децилям SR" rows={rating} />}
-              {(strength.length > 0 || rating.length === 0) && (
-                <DecileTable title="По децилям силы Пробоя" rows={strength} empty={event === null || event.startsWith("breakout") ? "Нет сделок по Пробою." : "Сила есть только у Пробоя."} />
-              )}
+          {error && <p className="text-xs text-yellow-500" data-testid="backtest-trades-failed">Сделки не загружены: {error}. Пробую ещё раз…</p>}
+          {trades === null && !error && <p className="text-xs text-muted-foreground" data-testid="backtest-trades-loading">Загружаю сделки: {total}</p>}
+          {trades && trades.length < total && (
+            <p className="text-xs text-yellow-500" data-testid="backtest-trades-cut">
+              Сделок {total}, загружены первые {trades.length}. Кривая, децили и список только по ним, таблицы метрик и сетки по всем.
+            </p>
+          )}
+          {shown.length === 0 && <p className="text-xs text-muted-foreground" data-testid="backtest-pick">Выберите событие в таблице, чтобы увидеть его сделки и кривую R.</p>}
+          {trades && shown.length > 0 && (
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+              <RCurveChart curves={curves} />
+              <div className="flex flex-col gap-4">
+                {result.calibration.length > 0 && <DecileTable title="По децилям SR" rows={result.calibration} />}
+                <DecileTable
+                  title={event === "ratingTop" ? "Топ рейтинга по децилям SR" : "По децилям силы Пробоя"} rows={deciles}
+                  empty={event === null || event.startsWith("breakout") ? "Нет сделок по Пробою." : "Сила есть только у Пробоя."}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {grid.length > 0 && (event !== null ? <EventGrid grid={grid} event={event} /> : <BestCells grid={grid} events={events} />)}
 
-          <TradeList trades={listed} sort={view.sort} opened={view.trade} onSort={(sort) => onView({ sort, trade: null })} onOpen={(trade) => onView({ trade })} />
+          {trades && shown.length > 0 && (
+            <TradeList
+              trades={listed} sort={view.sort} opened={view.trade} onSort={(sort) => onView({ sort, trade: null })} onOpen={(trade) => onView({ trade })}
+              note={event === null && shown.length < events.length ? "Сделки подсказок и рейтинга: выберите событие в таблице" : undefined}
+            />
+          )}
         </>
       )}
     </div>
