@@ -107,6 +107,9 @@ export interface BacktestReport { runId: string; params: BacktestParams;
   skipped: { unfinished: number; hole: number; noAtr: number }; // сигналы без сделки: история кончилась раньше;
                                 // нет части минут; монета слишком новая для ATR₅
   warnings: string[]; }
+/** Строка списка прогонов: `n` — сделок всего. */
+export interface BacktestRunSummary extends Pick<BacktestReport, 'runId' | 'params' | 'status' | 'progress' | 'error'> {
+  createdTs: number; n: number; }
 
 // Хранится в SQLite `settings` на сервере (единственный источник истины)
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];

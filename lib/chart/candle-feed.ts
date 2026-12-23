@@ -5,6 +5,10 @@ import type { Candle, HtfTF, TF } from "@/lib/types";
 import { backoffDelayMs, type WsManager } from "@/lib/ws/ws-manager";
 import { mergeHistoryWithBuffer, mergeRepair, upsertCandle } from "./merge-candles";
 
+const TF_MS: Record<TF | HtfTF, number> = {
+  "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000, "1w": 604_800_000,
+};
+
 /**
  * What the header indicator shows: `live` green; `connecting` / `reconnecting` yellow; `disconnected`
  * (the socket keeps failing) and `error` (history cannot be loaded) red.
@@ -93,31 +97,48 @@ export class CandleFeed {
    * Scroll-left paging (PRD §5 step 5): loads `chart.olderPageBars` candles ending right before the
    * oldest loaded one. One request at a time; a short page means the start of trading and stops
    * further requests; a failed one is retried after a backoff pause, so a held scroll does not hammer REST.
+   *
+   * With `until` (ms) it loads everything back to that moment: larger pages, several at a time, added in one piece, because
+   * a month of 5m candles would otherwise be 17 requests and redraws in a row. Resolves to whether nothing older exists.
    */
-  async loadOlder(): Promise<void> {
+  async loadOlder(until?: number): Promise<boolean> {
     const first = this.series?.[0];
-    if (!first || this.loadingOlder || this.olderExhausted || this.stopped || Date.now() < this.olderRetryAt) return;
+    if (!first || this.loadingOlder || this.olderExhausted || this.stopped || Date.now() < this.olderRetryAt) return this.olderExhausted;
     this.loadingOlder = true;
-    const limit = DEFAULTS.chart.olderPageBars;
+    const { olderPageBars, jumpPageBars, jumpParallel } = DEFAULTS.chart;
+    const limit = until === undefined ? olderPageBars : jumpPageBars;
+    const pages: Candle[][] = [];
     try {
-      const page = await this.opts.fetchHistory(limit, first.t - 1);
-      if (this.stopped || this.series === null) return;
+      if (until === undefined) pages.push(await this.opts.fetchHistory(limit, first.t - 1));
+      else {
+        const step = TF_MS[this.opts.tf];
+        for (let end = first.t - 1, short = false; !short && end >= until;) {
+          const ends: number[] = [];
+          for (; ends.length < jumpParallel && end >= until; end -= limit * step) ends.push(end);
+          const answers = await Promise.all(ends.map((t) => this.opts.fetchHistory(limit, t)));
+          if (this.stopped) return false;
+          pages.push(...answers);
+          short = answers.some((page) => page.length < limit);
+        }
+      }
+      if (this.stopped || this.series === null) return false;
       this.olderFailures = 0;
-      if (page.length < limit) this.olderExhausted = true;
+      if (pages.some((page) => page.length < limit)) this.olderExhausted = true;
       // The series may have been repaired meanwhile; its oldest candle is the boundary now
       const boundary = this.series[0].t;
-      const older = [...new Map(page.filter((c) => c.t < boundary).map((c) => [c.t, c])).values()]
+      const older = [...new Map(pages.flat().filter((c) => c.t < boundary).map((c) => [c.t, c])).values()]
         .sort((a, b) => a.t - b.t);
-      if (older.length === 0) return;
+      if (older.length === 0) return this.olderExhausted;
       this.series = [...older, ...this.series];
       this.opts.onOlder(this.series, older.length);
     } catch (error) {
-      if (this.stopped) return;
+      if (this.stopped) return false;
       this.log.warn("candles: older history request failed", { symbol: this.opts.symbol, error: String(error) });
       this.olderRetryAt = Date.now() + backoffDelayMs(this.olderFailures++);
     } finally {
       this.loadingOlder = false;
     }
+    return this.olderExhausted;
   }
 
   stop(): void {

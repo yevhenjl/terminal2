@@ -115,6 +115,19 @@ test("a real day of BTCUSDT: verified, parsed into candles, and the next load re
   expect(rest).not.toHaveBeenCalled();
 });
 
+test("a load that is called off asks for no more files", async () => {
+  const { site, loader } = setup();
+  const abort = new AbortController();
+  site.addFixture("BTCUSDT-1m-2026-12-21");
+  const loading = loader.klines({ symbol: "BTCUSDT", interval: "1m", from: at("2026-12-01"), to: at("2026-12-22"), signal: abort.signal });
+  abort.abort(new Error("called off"));
+  await expect(loading).rejects.toThrow("called off");
+  const asked = site.asked.length;
+  await new Promise((done) => setTimeout(done, 20));
+  expect(site.asked.length).toBe(asked);
+  expect(asked).toBeLessThan(10);
+});
+
 test("the archive's candles are those of REST, field by field", async () => {
   const { site, loader } = setup();
   site.addFixture("BTCUSDT-5m-2026-12-17");

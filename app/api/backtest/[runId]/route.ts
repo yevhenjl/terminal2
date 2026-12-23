@@ -10,3 +10,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ runI
   const trades = new URL(request.url).searchParams.get("trades") === "1" ? { trades: backtestRunner().trades(runId) } : {};
   return Response.json({ ...report, ...trades }, { headers: { "Cache-Control": "no-store" } });
 }
+
+/** Cancels the run that is going → its last `progress` (PRD §12.5). 409 for one that is over: its result stays. */
+export async function DELETE(_: Request, { params }: { params: Promise<{ runId: string }> }) {
+  await connection();
+  const { runId } = await params;
+  const runner = backtestRunner();
+  const ended = await runner.cancel(runId);
+  if (ended) return Response.json(ended);
+  const progress = runner.progress(runId);
+  return progress ? Response.json({ error: "the backtest is over", ...progress }, { status: 409 }) : Response.json({ error: "no such backtest" }, { status: 404 });
+}

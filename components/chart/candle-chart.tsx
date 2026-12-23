@@ -56,6 +56,7 @@ import { HintMarkerTooltip } from "@/components/hints/hint-marker-tooltip";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { ChartReader } from "@/lib/hints/chart-reading";
 import { HintHoverStore } from "@/lib/hints/marker-hover";
+import { momentMarker, type ChartMoment } from "@/lib/chart/moment";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
 import { usePlanLines, type ChartReversal } from "@/components/chart/use-plan-lines";
@@ -120,6 +121,8 @@ export interface CandleChartProps {
   calculator?: ChartCalculator;
   /** Scroll the chart to the candle of this moment (ms) of this symbol; a new object scrolls again. */
   scrollTo?: { symbol: string; t: number } | null;
+  /** The Signal of a backtest's trade the chart was opened at (PRD §12.5): marked on its candle. */
+  moment?: ChartMoment | null;
   /** Status of the shown order book, by symbol and source; a null key while the strip is hidden. */
   onBookStatus?: (key: string | null, status: BookStatus) => void;
   /** Every frame of the shown order book, for the book Hints; null when the strip shows none. */
@@ -131,6 +134,10 @@ export interface CandleChartProps {
 }
 
 const NO_HINTS: readonly Hint[] = [];
+
+// A scroll to an old candle whose history could not be loaded is tried again for 30 s
+const SCROLL_RETRY_MS = 1000;
+const SCROLL_RETRIES = 30;
 
 export interface BookSettings {
   show: boolean;
@@ -176,7 +183,7 @@ const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
   symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts, reversal, calculator,
-  hints = NO_HINTS, scrollTo = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
+  hints = NO_HINTS, scrollTo = null, moment = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -197,11 +204,12 @@ export function CandleChart({
   const drawMarkersRef = useRef<() => void>(() => {});
   const hintsRef = useRef<readonly Hint[]>(hints);
   const hintMarksRef = useRef<HintMark[]>([]);
+  const momentRef = useRef<ChartMoment | null>(moment);
   const [hintHover] = useState(() => new HintHoverStore());
   // A scroll asked for and not done yet: the candles of its symbol may still be loading
   const scrollRef = useRef<{ symbol: string; t: number } | null>(null);
   const applyScrollRef = useRef<() => void>(() => {});
-  const loadOlderRef = useRef<() => Promise<void>>(async () => {});
+  const loadOlderRef = useRef<(until?: number) => Promise<boolean>>(async () => false);
   // the tape of the shown symbol, read by the book frame handler for the Walls' fills
   const tapeRef = useRef<TapeStore | undefined>(tape);
   // the Fib 1.414–1.618 zone while the grid is shown: a confluence for the HTF Zone Strength (PRD §5 Layer 2)
@@ -441,18 +449,20 @@ export function CandleChart({
       // after a switch the shown candles are the previous symbol's until the new ones arrive
       const candles = container.dataset.key === `${symbol}|${tf}` ? shownRef.current : [];
       // called on every kline event: nothing to do unless a candle, a liquidation or a hint was added
-      const state = `${feed.version()}:${inputId(hintsRef.current)}:${candles.length}:${candles[0]?.t}:${candles.at(-1)?.t}`;
+      const state = `${feed.version()}:${inputId(hintsRef.current)}:${momentRef.current?.t}:${candles.length}:${candles[0]?.t}:${candles.at(-1)?.t}`;
       if (state === drawn) return;
       drawn = state;
       const sums = candleLiquidations(feed.minutes(), candles, candleMs);
       const marks = hintMarks(hintsRef.current, symbol, candles, candleMs);
       hintMarksRef.current = marks;
+      const signalMarker = momentMarker(momentRef.current, symbol, candles, candleMs);
       // the library wants them in time order; the sort is stable, so a candle's liquidations stay next to it
       markersRef.current?.setMarkers(
-        [...liquidationMarkers(sums), ...hintMarkers(marks)].sort((a, b) => (a.time as number) - (b.time as number)),
+        [...liquidationMarkers(sums), ...hintMarkers(marks), ...signalMarker].sort((a, b) => (a.time as number) - (b.time as number)),
       );
       // Read by the e2e tests: the markers themselves are drawn on the canvas
       container.dataset.liquidations = sums.map((s) => `${s.t}:${s.side}:${Math.round(s.usdt)}:${s.tier}`).join(" ");
+      container.dataset.moment = signalMarker.length > 0 ? String((signalMarker[0].time as number) * 1000) : "";
       container.dataset.hints = marks.map((m) => `${m.t}:${m.ruleId}`).join(" ");
     };
     drawMarkersRef.current = draw;
@@ -464,8 +474,9 @@ export function CandleChart({
 
   useEffect(() => {
     hintsRef.current = hints;
+    momentRef.current = moment;
     drawMarkersRef.current();
-  }, [hints]);
+  }, [hints, moment]);
 
   // Hover over a hint marker shows its text (PRD §11.1)
   useEffect(() => {
@@ -498,8 +509,11 @@ export function CandleChart({
     return () => callbacks.current.onChartReader?.(null);
   }, [symbol, tf]);
 
-  // Scroll to the candle of a hint picked in the history (PRD §11.1): at once, or when the symbol's candles arrive
+  // Scroll to the candle of a hint picked in the history (PRD §11.1) or of a backtest's trade (§12.5): at once, or when the
+  // symbol's candles arrive
   useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
     const apply = (nothingOlder = false) => {
       const target = scrollRef.current;
       const container = containerRef.current;
@@ -509,20 +523,29 @@ export function CandleChart({
       if (container.dataset.key !== `${symbol}|${tf}` || container.dataset.source !== "network" || target.symbol !== symbol) return;
       const oldest = shownRef.current[0];
       if (oldest && oldest.t > target.t && !nothingOlder) {
-        // older than what is loaded: page back until its candle is there, or no more come
-        void loadOlderRef.current().then(() => {
-          if (scrollRef.current === target && applyScrollRef.current === apply) apply(shownRef.current[0]?.t === oldest.t);
+        // older than what is loaded: everything up to a screen before it, or no more comes
+        void loadOlderRef.current(target.t - DEFAULTS.chart.visibleBars * tfMs(tf)).then((exhausted) => {
+          if (scrollRef.current !== target || applyScrollRef.current !== apply) return;
+          if (exhausted || (shownRef.current[0]?.t ?? Infinity) <= target.t) return apply(true);
+          // the request failed, or another page is on its way: again soon, but the view must not jump long after the click
+          clearTimeout(retry);
+          if (++retries <= SCROLL_RETRIES) retry = setTimeout(apply, SCROLL_RETRY_MS);
+          else scrollRef.current = null;
         });
         return;
       }
       scrollRef.current = null;
+      retries = 0;
       const index = Math.max(0, shownRef.current.findLastIndex((c) => c.t <= target.t));
       const half = (range.to - range.from) / 2;
       timeScale.setVisibleLogicalRange({ from: index - half, to: index + half });
       container.dataset.scrolledTo = String(shownRef.current[index]?.t ?? "");
     };
     applyScrollRef.current = apply;
-    return () => { applyScrollRef.current = () => {}; };
+    return () => {
+      clearTimeout(retry);
+      applyScrollRef.current = () => {};
+    };
   }, [symbol, tf]);
   useEffect(() => {
     scrollRef.current = scrollTo;
@@ -1269,10 +1292,10 @@ export function CandleChart({
       if (range && range.from < DEFAULTS.chart.olderTriggerBars) void feed.loadOlder();
     };
     timeScale.subscribeVisibleLogicalRangeChange(onRange);
-    loadOlderRef.current = () => feed.loadOlder();
+    loadOlderRef.current = (until) => feed.loadOlder(until);
     feed.start();
     return () => {
-      loadOlderRef.current = async () => {};
+      loadOlderRef.current = async () => false;
       timeScale.unsubscribeVisibleLogicalRangeChange(onRange);
       const candles = feed.candles();
       if (candles) cache.put(symbol, tf, candles);

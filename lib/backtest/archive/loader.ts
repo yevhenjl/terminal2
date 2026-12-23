@@ -35,6 +35,8 @@ export interface HistoryRange {
   /** UTC ms, half-open `[from, to)`, by the open time: with a `to` off the grid the last candle closes after it. */
   from: number;
   to: number;
+  /** Stops the load before its next file. */
+  signal?: AbortSignal;
 }
 
 export interface ArchiveLoaderOptions extends DownloadOptions {
@@ -98,12 +100,12 @@ export class ArchiveLoader {
     return this.load(range, { symbol: range.symbol, name: "metrics", format: METRICS_FORMAT, perDay: 288, monthly: false });
   }
 
-  private async load<T extends { t: number }>({ from, to }: HistoryRange, series: Series<T>): Promise<History<T>> {
+  private async load<T extends { t: number }>({ from, to, signal }: HistoryRange, series: Series<T>): Promise<History<T>> {
     symbolSchema.parse(series.symbol); // it becomes a folder name
     const days = daysOf(from, Math.min(to, this.now()));
-    if (series.monthly) await this.cacheMonths(series, days);
-    const loaded = await mapLimit(days, CFG.concurrency, (day) => this.day(series, day));
-    await this.fillOverRest(series, loaded);
+    if (series.monthly) await this.cacheMonths(series, days, signal);
+    const loaded = await mapLimit(days, CFG.concurrency, (day) => this.day(series, day, signal));
+    await this.fillOverRest(series, loaded, signal);
     const today = dayStart(this.now());
     const history: History<T> = { rows: [], gaps: [] };
     for (const { day, rows, gap } of loaded) {
@@ -117,8 +119,9 @@ export class ArchiveLoader {
   }
 
   /** One day from the cache or the archive. */
-  private async day<T extends { t: number }>(series: Series<T>, day: number): Promise<Day<T>> {
+  private async day<T extends { t: number }>(series: Series<T>, day: number, signal?: AbortSignal): Promise<Day<T>> {
     await setImmediate(); // the screener lives on this thread too: reading a cached day takes a few ms
+    signal?.throwIfAborted();
     const cached = this.readCache(series, day);
     if (cached) return { day, rows: cached };
     const gap: HistoryGap = { date: dayName(day), reason: "absent" };
@@ -134,13 +137,14 @@ export class ArchiveLoader {
    * Young days the archive could not give, newest first. A day without candles before a day with some is before the
    * coin's listing, and so are all the days before it: they are not asked for.
    */
-  private async fillOverRest<T extends { t: number }>(series: Series<T>, loaded: Day<T>[]): Promise<void> {
+  private async fillOverRest<T extends { t: number }>(series: Series<T>, loaded: Day<T>[], signal?: AbortSignal): Promise<void> {
     if (!series.rest) return;
     const oldest = dayStart(this.now()) - CFG.restDays * DAY_MS;
     let traded = false;
     for (const entry of loaded.toReversed()) {
       if (entry.day < oldest) return;
       if (entry.gap) {
+        signal?.throwIfAborted();
         const rows = await series.rest(entry.day);
         if (rows.length === 0 && traded) return;
         if (rows.length > 0) {
@@ -153,7 +157,7 @@ export class ArchiveLoader {
   }
 
   /** Fills the cache from monthly files where they save requests: two instead of up to 62. */
-  private async cacheMonths<T extends { t: number }>(series: Series<T>, days: number[]): Promise<void> {
+  private async cacheMonths<T extends { t: number }>(series: Series<T>, days: number[], signal?: AbortSignal): Promise<void> {
     const missing = new Map<string, number[]>();
     for (const day of days) {
       if (monthEnd(monthName(day)) > this.now() || existsSync(this.path(series, day))) continue;
@@ -163,6 +167,7 @@ export class ArchiveLoader {
     }
     const months = [...missing].filter(([, absent]) => absent.length >= CFG.monthlyMinDays);
     await mapLimit(months, CFG.concurrency, async ([month]) => {
+      signal?.throwIfAborted();
       const file = await this.fetch(series, month);
       if (!file.rows || file.rows.length === 0) return; // not out yet, or rejected: the daily files are asked for
       const byDay = new Map<number, ArchiveRow<T>[]>();

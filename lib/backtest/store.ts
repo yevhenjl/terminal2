@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import type Database from "better-sqlite3";
-import type { BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
+import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import type { RunTrade } from "./session";
 
 // Trades written in one transaction; between two of them the screener, on the same thread, gets its turn
@@ -61,6 +61,17 @@ export class BacktestStore {
       runId: row.id, params: JSON.parse(row.params) as BacktestParams, status: row.status, progress: row.status === "done" ? 1 : 0,
       ...(row.error !== null && { error: row.error }), calibration: [], ...(row.report ? (JSON.parse(row.report) as StoredReport) : EMPTY),
     };
+  }
+
+  /** The latest runs, newest first. */
+  list(limit: number): BacktestRunSummary[] {
+    const rows = this.db.prepare(`SELECT id, created_ts AS createdTs, status, params, error, json_extract(report, '$.metrics') AS metrics
+      FROM backtest_runs ORDER BY created_ts DESC, rowid DESC LIMIT ?`).all(limit) as (Omit<RunRow, "report"> & { createdTs: number; metrics: string | null })[];
+    return rows.map(({ id, createdTs, status, params, error, metrics }) => ({
+      runId: id, createdTs, status, progress: status === "done" ? 1 : 0, ...(error !== null && { error }),
+      params: JSON.parse(params) as BacktestParams,
+      n: metrics === null ? 0 : Object.values(JSON.parse(metrics) as Record<string, BacktestMetrics>).reduce((sum, m) => sum + m.n, 0),
+    }));
   }
 
   trades(id: string): BacktestTrade[] {

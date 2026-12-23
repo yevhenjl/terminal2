@@ -6,7 +6,8 @@ import { expect, test } from "@playwright/test";
 import { cachePath, DAY_MS, dayName } from "../lib/backtest/archive/files";
 import { klineFormat } from "../lib/backtest/archive/parse";
 import { madeUpMinutes } from "../lib/backtest/testing/market";
-import type { BacktestReport, BacktestTrade } from "../lib/types";
+import type { BacktestReport, BacktestTrade, Settings } from "../lib/types";
+import { mockBackend } from "./support/backend";
 import { prepareDevServer, startDevServer, stopDevServer } from "./support/dev-server";
 
 // The whole way of a backtest in a real Next.js server: the API, the worker thread as Turbopack bundles it, SSE, SQLite.
@@ -36,10 +37,12 @@ async function readStream(response: Response): Promise<{ name: string; data: { s
   });
 }
 
-test("a backtest over the API: progress on the stream, a report with trades, the same again on a repeat", async () => {
-  test.setTimeout(180_000);
+// The books' sockets live in a worker, out of the mock's reach
+const BOOK_OFF: Partial<Settings> = { bookShow: false, heatmap: { "1m": false, "5m": false, "15m": false, "1h": false } };
+
+/** A server with the made-up history. While the gate is shut its archive does not answer: a run stays where it is. */
+async function startServer() {
   const setup = await prepareDevServer();
-  // no answer from the archive while the gate is shut: the run stays where it is
   let gate = Promise.withResolvers<void>();
   const archive = createServer((_, response) => void gate.promise.then(() => response.writeHead(404).end()));
   await new Promise<void>((done) => archive.listen(0, "127.0.0.1", done));
@@ -49,8 +52,24 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     FIXTURES: "", // the loader stays off with it; every other address is a dead port all the same
     ARCHIVE_DIR: cache, BINANCE_ARCHIVE: `http://127.0.0.1:${(archive.address() as AddressInfo).port}`,
   });
+  return {
+    origin: setup.origin,
+    shut: () => { gate = Promise.withResolvers(); },
+    open: () => gate.resolve(),
+    stop: async () => {
+      await stopDevServer(server);
+      gate.resolve();
+      archive.close();
+      setup.cleanup();
+    },
+  };
+}
+
+test("a backtest over the API: progress on the stream, a report with trades, the same again on a repeat", async () => {
+  test.setTimeout(180_000);
+  const server = await startServer();
   try {
-    const api = `${setup.origin}/api/backtest`;
+    const api = `${server.origin}/api/backtest`;
     const post = (body: unknown) => fetch(api, { method: "POST", body: JSON.stringify(body) });
     const body = { symbols: [SYMBOL], from: FROM, to: FROM + 3 * DAY_MS };
 
@@ -59,7 +78,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect((await fetch(`${api}/nothing/stream`)).status).toBe(404);
 
     const run = async () => {
-      gate = Promise.withResolvers();
+      server.shut();
       const started = await post(body);
       expect(started.status).toBe(202);
       const { runId } = await started.json() as { runId: string };
@@ -68,7 +87,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
       expect(await busy.json()).toMatchObject({ runId });
 
       const stream = await fetch(`${api}/${runId}/stream`);
-      gate.resolve();
+      server.open();
       const events = await readStream(stream);
       expect(new Set(events.map((e) => e.name))).toEqual(new Set(["progress"]));
       expect(events.at(-1)!.data).toMatchObject({ runId, status: "done", progress: 1 });
@@ -85,9 +104,66 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     const bare = (r: typeof report) => ({ ...r, runId: "", trades: r.trades.map((t) => ({ ...t, runId: "" })) });
     expect(bare(again)).toEqual(bare(report));
   } finally {
-    await stopDevServer(server);
-    gate.resolve();
-    archive.close();
-    setup.cleanup();
+    await server.stop();
+  }
+});
+
+test("the page: a run shows its progress, then its results; a click on a trade opens the chart at its Signal", async ({ page }) => {
+  test.setTimeout(180_000);
+  const server = await startServer();
+  try {
+    await mockBackend(page, { settings: { lastSymbol: "BTCUSDT", defaultTf: "1h", ...BOOK_OFF } }); // the chart's side; `/api/backtest` is real
+    await page.goto(`${server.origin}/backtest`);
+    await expect(page.getByTestId("backtest-empty")).toBeVisible({ timeout: 60_000 });
+    await page.getByLabel("Монеты через запятую").fill("made");
+    await page.getByLabel("Первый день").fill("2026-10-10");
+    await page.getByLabel("Последний день").fill("2026-10-12");
+
+    // cancelled first: the archive does not answer
+    server.shut();
+    await page.getByRole("button", { name: "Запустить" }).click();
+    await expect(page.getByRole("progressbar")).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Отменить" }).click();
+    await expect(page.getByTestId("backtest-failed")).toContainText("Прогон отменён");
+
+    await page.getByRole("button", { name: "Запустить" }).click();
+    const bar = page.getByRole("progressbar");
+    await expect(bar).toBeVisible();
+    expect(Number(await bar.getAttribute("aria-valuenow"))).toBeLessThan(100);
+    // a reload finds the run again
+    await page.reload();
+    await expect(bar).toBeVisible();
+    server.open();
+    await expect(page.getByTestId("backtest-report")).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator('[data-testid="metrics-row"][data-event="breakout15m:breaking"]')).toBeVisible();
+    await expect(page.getByTestId("r-curve").locator("canvas").first()).toBeVisible();
+    await expect(page.getByTestId("decile-row").first()).toBeVisible();
+    await expect(page.getByTestId("run-row")).toHaveCount(2);
+
+    // the form came back with the run's own parameters
+    await expect(page.getByLabel("Монеты через запятую")).toHaveValue("MADE");
+
+    // a trade from the middle of the list: weeks before the candles the chart loads at first
+    await page.getByRole("button", { name: "Пробой", exact: true }).click();
+    const list = page.getByTestId("backtest-trades");
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
+    const row = list.getByTestId("trade-row").nth(12);
+    const trade = await row.getAttribute("data-trade");
+    const signalTs = Number(await row.getAttribute("data-signal-ts"));
+    await row.click();
+    const chart = page.getByTestId("candle-chart");
+    const candle = String(Math.floor(signalTs / 300_000) * 300_000);
+    await expect(chart).toHaveAttribute("data-key", `${SYMBOL}|5m`, { timeout: 60_000 });
+    await expect(chart).toHaveAttribute("data-scrolled-to", candle);
+    await expect(chart).toHaveAttribute("data-moment", candle);
+    expect(new URL(page.url()).search).toBe("");
+
+    // back: the same run, the same event, the same trade in sight
+    await page.goBack();
+    const opened = page.locator(`[data-testid="trade-row"][data-trade="${trade}"]`);
+    await expect(opened).toBeInViewport({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "Пробой", exact: true })).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    await server.stop();
   }
 });

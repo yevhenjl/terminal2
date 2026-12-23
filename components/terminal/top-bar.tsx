@@ -2,7 +2,7 @@ import { BookImbalance } from "@/components/terminal/book-imbalance";
 import { ContextStrip } from "@/components/terminal/context-strip";
 import { HeaderMarket } from "@/components/terminal/header-market";
 import { TfSwitcher } from "@/components/terminal/tf-switcher";
-import { Bell, BellOff, Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
+import { Bell, BellOff, FlaskConical, Settings as GearIcon, Volume2, VolumeX } from "lucide-react";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
 import type { LiveTicker } from "@/lib/chart/live-ticker";
 import { usePriceLatency } from "@/lib/chart/use-live-ticker";
@@ -175,6 +175,10 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
             {soundOn ? <Volume2 className="size-4" aria-hidden /> : <VolumeX className="size-4" aria-hidden />}
           </button>
         )}
+        {/* a page load, not a soft navigation: that would keep the whole terminal alive behind the other page */}
+        <a href="/backtest" aria-label="Бэктест" title="Бэктест" className="text-muted-foreground hover:text-foreground" data-testid="backtest-link">
+          <FlaskConical className="size-4" aria-hidden />
+        </a>
         {onToggleHints && (
           <button
             type="button" onClick={onToggleHints} aria-pressed={!!hintsOpen} aria-label="История подсказок (Shift+H)"

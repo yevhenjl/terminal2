@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { BacktestParams, BacktestReport } from "@/lib/types";
+import type { BacktestParams, BacktestReport, BacktestRunSummary } from "@/lib/types";
 import { finishedPeriod } from "./params";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
@@ -49,7 +50,7 @@ export class BacktestRunner {
   start(request: BacktestParams): string {
     if (this.current) throw new BusyError(this.current.progress.runId);
     const params = finishedPeriod(request, this.now());
-    if (!params) throw new RangeError("no trade of this period could be over yet");
+    if (!params) throw new RangeError("За этот период ещё ни одна сделка не могла закрыться, нужен более ранний");
     const runId = randomUUID();
     this.store().create(runId, params, this.now());
     const abort = new AbortController();
@@ -70,6 +71,11 @@ export class BacktestRunner {
     return report && { ...report, ...this.progress(runId) };
   }
 
+  /** The latest runs, newest first. */
+  list(): BacktestRunSummary[] {
+    return this.store().list(DEFAULTS.backtest.listedRuns).map((run) => ({ ...run, ...this.progress(run.runId) }));
+  }
+
   trades(runId: string) {
     return this.store().trades(runId);
   }
@@ -80,9 +86,23 @@ export class BacktestRunner {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Ends the run if it is the one that is going and returns how it ended: `done` when its result was being written already.
+   * Null for any other run; what is over is never deleted.
+   */
+  async cancel(runId: string): Promise<BacktestProgress | null> {
+    if (this.current?.progress.runId !== runId) return null;
+    await this.end("Прогон отменён");
+    return this.progress(runId);
+  }
+
   /** Ends the run that is going (the server stops). */
-  async stop(): Promise<void> {
-    this.current?.abort.abort(new Error("Прогон прерван остановкой сервера"));
+  stop(): Promise<void> {
+    return this.end("Прогон прерван остановкой сервера");
+  }
+
+  private async end(reason: string): Promise<void> {
+    this.current?.abort.abort(new Error(reason));
     await this.current?.finished;
   }
 

@@ -61,6 +61,18 @@ test("a failed early request is asked again by the page", async () => {
   expect(urls()).toEqual(["/api/settings", "/api/settings"]);
 });
 
+test("the backtest page and a link to a moment ask for the settings alone", async () => {
+  for (const path of ["/backtest", "/?symbol=ETHUSDT&t=1763000000000&side=long"]) {
+    window.history.replaceState(null, "", path);
+    Reflect.deleteProperty(globalThis, "__earlyRequests");
+    fetchMock.mockClear();
+    runScript();
+    await fetchSettings();
+    expect(urls(), path).toEqual(["/api/settings"]);
+  }
+  window.history.replaceState(null, "", "/");
+});
+
 test("an answer that waited over 10 s is out of date", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   runScript();

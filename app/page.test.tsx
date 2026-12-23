@@ -68,6 +68,18 @@ test("the chart opens on the last symbol and timeframe saved on the server, not 
   expect(chartProps.mock.calls.every(([p]) => p.symbol === "ETHUSDT" && p.tf === "15m")).toBe(true);
 });
 
+test("a link from the backtest opens its coin on 5m at the moment of the Signal, never the last symbol; a reload would not", async () => {
+  stored = { ...defaultSettings(), lastSymbol: "ETHUSDT", defaultTf: "15m" };
+  window.history.replaceState(null, "", "/?symbol=SOLUSDT&t=1763000123000&side=short");
+  render(<Home />);
+  await screen.findByTestId("candle-chart");
+  const moment = { symbol: "SOLUSDT", t: 1_763_000_123_000, side: "short" };
+  expect(chartProps.mock.calls.every(([p]) => p.symbol === "SOLUSDT" && p.tf === "5m")).toBe(true);
+  expect(chartProps.mock.lastCall![0]).toMatchObject({ scrollTo: moment, moment });
+  await waitFor(() => expect(puts).toContainEqual({ lastSymbol: "SOLUSDT", defaultTf: "5m" }));
+  expect(window.location.search).toBe("");
+});
+
 test("switching the timeframe saves it as the last timeframe", async () => {
   render(<Home />);
   await screen.findByTestId("candle-chart");
