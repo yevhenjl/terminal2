@@ -239,3 +239,21 @@ test("a trade that changes nothing does not look at the rows", async () => {
   expect(stringify).not.toHaveBeenCalled();
   stringify.mockRestore();
 });
+
+test("a plan is judged by its trades: an older ticker price after TP1 is not a way back to break-even", async () => {
+  const { server, engine, steps, run } = setup();
+  engine.listen((step) => steps.push(step));
+  await run(24.5, ["XUSDT"], []);
+  const trade = (price: number) => server.push("market", { e: "aggTrade", E: Date.now(), s: "XUSDT", a: 1, p: `${price}`, q: "1", f: 1, l: 1, T: Date.now(), m: false });
+  const tick = (price: number) => engine.tick({ ts: Date.now(), focus: new Set(["XUSDT"]), candidates: [], market: () => market({ price }) });
+  trade(103.66); // TP1 103.67; break-even is 104.653
+  expect(engine.rows()[0].tp1At).toBe(Date.now());
+  // the ticker is behind: both ways it comes in
+  engine.onPrice("XUSDT", 104.7);
+  tick(104.7);
+  expect(engine.rows()[0]).toMatchObject({ state: "trigger" });
+  // no trades any more: the ticker is all there is
+  await vi.advanceTimersByTimeAsync(DEFAULTS.reversal.onDemand.tradeFreshSec * 1000 + 1);
+  tick(104.7);
+  expect(engine.endedPlans()).toMatchObject([{ outcome: "breakEven" }]);
+});

@@ -549,8 +549,9 @@ export const DEFAULTS = {
     maxPlanBars: 24,
     // On-demand 1m and aggTrade streams: Focus first, then by E; a symbol that has them keeps them until another one's E is
     // keepSlotE points higher, and for keepSec after it left «Истощение» while there is room. Candles that stopped coming
-    // for staleSec after the last one's end are loaded over REST. The 1m history is asked for again after retrySec, then twice as long each time
-    onDemand: { keepSlotE: 5, keepSec: 60, staleSec: 60, retrySec: 10, retryMaxSec: 300 },
+    // for staleSec after the last one's end are loaded over REST. The 1m history is asked for again after retrySec, then twice as long each time.
+    // While trades come, one at least every tradeFreshSec, the price of the all-market ticker is not used: it is older
+    onDemand: { keepSlotE: 5, keepSec: 60, staleSec: 60, retrySec: 10, retryMaxSec: 300, tradeFreshSec: 3 },
     // H23 waits this long for the level of the Trigger (the 1m candles are only just being loaded)
     hintLevelWaitSec: 10,
     // After a restart the Setups of the last hours are taken back from the journal

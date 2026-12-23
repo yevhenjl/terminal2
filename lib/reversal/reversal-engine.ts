@@ -65,6 +65,8 @@ export class ReversalEngine {
   private sentEnded = "";
   /** When each symbol last needed the streams. */
   private readonly neededAt = new Map<string, number>();
+  /** The last trade of each symbol with the streams. */
+  private readonly trades = new Map<string, { price: number; at: number }>();
   private listener: ((step: ReversalStep) => void) | null = null;
   private readonly failing = new Set<string>();
   private started = false;
@@ -72,7 +74,7 @@ export class ReversalEngine {
 
   constructor(private readonly opts: ReversalEngineOptions) {
     this.log = opts.log ?? consoleLogger;
-    this.feed = new OneMinuteFeed({ ws: opts.ws, loadKlines: opts.loadKlines, log: this.log, onPrice: (symbol, price) => this.onPrice(symbol, price) });
+    this.feed = new OneMinuteFeed({ ws: opts.ws, loadKlines: opts.loadKlines, log: this.log, onPrice: (symbol, price) => this.onTrade(symbol, price) });
   }
 
   /** What a trade changed between two seconds: a plan cancelled by a new extreme does not wait. */
@@ -154,10 +156,27 @@ export class ReversalEngine {
       else if (has.has(symbol) && picked.size < CFG.maxOnDemandStreams) picked.add(symbol);
     }
     this.feed.follow(picked);
+    for (const symbol of this.trades.keys()) if (!picked.has(symbol)) this.trades.delete(symbol);
   }
 
-  /** A price between two seconds, from the trades' stream or the `!miniTicker@arr` frame. */
+  /** A price of the `!miniTicker@arr` frame: up to a second old, so it says nothing of a symbol whose trades come. */
   onPrice(symbol: string, price: number): void {
+    if (this.lastTrade(symbol, this.opts.now()) === null) this.judge(symbol, price);
+  }
+
+  private onTrade(symbol: string, price: number): void {
+    this.trades.set(symbol, { price, at: this.opts.now() });
+    this.judge(symbol, price);
+  }
+
+  /** The price of the newest trade, or null when none came of late. */
+  private lastTrade(symbol: string, nowMs: number): number | null {
+    const trade = this.trades.get(symbol);
+    return trade && nowMs - trade.at <= CFG.onDemand.tradeFreshSec * 1000 ? trade.price : null;
+  }
+
+  /** A price between two seconds. */
+  private judge(symbol: string, price: number): void {
     if (this.side(symbol) === null) return;
     const ts = this.opts.now();
     const changes = this.tracker.onPrice(symbol, price, ts);
@@ -171,6 +190,7 @@ export class ReversalEngine {
     if (!m) return null;
     return {
       ...m,
+      price: this.lastTrade(symbol, ts) ?? m.price,
       oneMinute: this.feed.state(symbol),
       candles1m: this.feed.candles(symbol),
       funding8hPct: this.opts.funding8hPct(symbol),
