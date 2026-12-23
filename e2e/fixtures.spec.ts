@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { parseRecording } from "../lib/fixtures/recording";
+import { prepareDevServer, startDevServer, stopDevServer } from "./support/dev-server";
 
 // No mocks in this file: the dev server runs with FIXTURES=1 (see playwright.config.ts), so /api/*
 // and the kline stream are answered by the recording in fixtures/recording.jsonl.
@@ -61,7 +62,21 @@ test("the replay endpoint needs a stream name", async ({ request }) => {
 });
 
 test("the BTC context strip follows the recorded whole-market feed once a second", async ({ page }) => {
-  await page.goto("/");
+  test.setTimeout(180_000);
+  // A server of its own: the feed is played once, from the server's start, and lasts 93 s at ×20. On the common server it
+  // is over by the time this test comes, depending on how long the tests before it took.
+  const setup = await prepareDevServer();
+  const server = await startDevServer(setup);
+  try {
+    await stripFollowsFeed(page, setup.origin);
+  } finally {
+    await stopDevServer(server);
+    setup.cleanup();
+  }
+});
+
+async function stripFollowsFeed(page: Page, origin: string) {
+  await page.goto(origin);
   const price = page.getByTestId("context-BTCUSDT").getByTestId("context-price");
   await expect(price).toHaveText(/^\d+(\.\d+)?$/);
   // every change of the shown price over 6 s, with the time it came
@@ -74,7 +89,7 @@ test("the BTC context strip follows the recorded whole-market feed once a second
   // the server publishes once a second: no two updates come much closer than that
   const gaps = changes.slice(1).map((t, i) => t - changes[i]);
   expect(Math.min(...gaps)).toBeGreaterThan(700);
-});
+}
 
 test("the tape threshold follows the recorded turnover, and the tape holds every recorded print above it", async ({ page }) => {
   // 0.1 × the average 1m turnover of the last 12 closed 5m candles of the recorded history (PRD §8)
