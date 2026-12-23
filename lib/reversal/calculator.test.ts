@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { HtfTF, TF } from "@/lib/types";
-import { calculatorPlan, calculatorRow, PositionCalculator, type CalculatorEntry, type CalculatorMarket, type LoadKlines } from "./calculator";
+import { klinesQuery } from "@/lib/exchange/binance/klines";
+import { calculatorPlan, calculatorRow, entryTime, PositionCalculator, type CalculatorEntry, type CalculatorMarket, type LoadKlines } from "./calculator";
 import { PlanEdits } from "./plan-lines";
 import { candlesAt, MIN, PUMP_AT } from "./testing/pump-fade";
 
@@ -43,12 +44,50 @@ test("entry, then stop, then the plan; the candles are asked for up to the entry
   expect(calculatorPlan(calculator.get()!, { riskUsdt: 20, takerFeeBps: 5 })!.plan.sizeQty).toBeCloseTo(2 * result.plan.sizeQty, 9);
 });
 
-test("a candle that was still forming at the entry is not a closed one", async () => {
+test("an entry on an old candle reads what was known then, also in the middle of a 5m candle", async () => {
+  const market = async (t: number, now: number) => {
+    const { calculator } = setup(async (_symbol, tf, limit, _signal, endTime) => {
+      const step = MINUTES[tf];
+      if (!step) return [];
+      // the exchange as of `now`: the candles that opened by `endTime`, with all that has come into them since
+      const { closed, forming } = candlesAt(now, step, Math.min(limit, 200) + 60);
+      return [...closed, ...(forming ? [forming] : [])].filter((k) => k.t <= endTime).slice(-200);
+    });
+    calculator.start({ ...ENTRY, price: 103, t });
+    calculator.setStop(107);
+    await loaded(calculator);
+    return { market: calculator.get()!.market as CalculatorMarket, plan: calculatorPlan(calculator.get()!, RISK)?.plan };
+  };
+  for (let minute = 5; minute <= 24; minute++) {
+    const t = PUMP_AT + minute * MIN;
+    const [then, later] = [await market(t, t), await market(t, t + 60 * MIN)];
+    expect(later.plan).toEqual(then.plan);
+    expect(then.plan).toBeDefined();
+    // the 5m candle made of its minutes is the one the exchange had
+    const { closed, forming } = candlesAt(t, 5, 1);
+    expect(later.market.candles5m.at(-1)).toMatchObject({ t: (forming ?? closed[0]).t, h: (forming ?? closed[0]).h, l: (forming ?? closed[0]).l, closed: !forming });
+  }
+  // now, half a minute into a candle: the forming minute counts; an hour later that minute is whole and does not
+  const t = PUMP_AT + 7.5 * MIN;
+  expect((await market(t, t)).market.candles1m!.at(-1)).toMatchObject({ t: PUMP_AT + 7 * MIN, closed: false });
+  expect((await market(t, t + 60 * MIN)).market.candles1m!.at(-1)!.t).toBe(PUMP_AT + 6 * MIN);
+});
+
+test("the time of the entry: the close of its candle, or now; `/api/klines` takes it whatever the clock offset", () => {
+  expect(entryTime(PUMP_AT, 5 * MIN, PUMP_AT + 60 * MIN)).toBe(PUMP_AT + 5 * MIN);
+  expect(entryTime(PUMP_AT, 5 * MIN, PUMP_AT - 200)).toBe(PUMP_AT + 1); // our clock is behind
+  const now = entryTime(PUMP_AT, 5 * MIN, PUMP_AT + 90_000.5);
+  expect(now).toBe(PUMP_AT + 90_000);
+  expect(klinesQuery.safeParse({ symbol: "XUSDT", tf: "5m", limit: "300", endTime: String(now - 1) }).success).toBe(true);
+});
+
+test("the real tickSize takes the place of the one the entry was made with", () => {
   const { calculator } = setup();
-  calculator.start({ ...ENTRY, t: ENTRY.t + 2 * MIN });
-  await loaded(calculator);
-  const market = calculator.get()!.market as CalculatorMarket;
-  expect(market.candles5m.slice(-2).map((k) => [k.t - ENTRY.t, k.closed])).toEqual([[-5 * MIN, true], [0, false]]);
+  calculator.start({ ...ENTRY, price: 104.80371234, tickSize: "0.00000001" });
+  calculator.setStop(106.17288888);
+  calculator.setTickSize("YUSDT", "0.1");
+  calculator.setTickSize("XUSDT", "0.01");
+  expect(calculator.get()).toMatchObject({ entry: { price: 104.8, tickSize: "0.01" }, sl: 106.17 });
 });
 
 test("a new entry and Esc drop the old plan, its dragged lines and its request", async () => {

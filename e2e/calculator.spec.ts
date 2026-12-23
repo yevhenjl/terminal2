@@ -148,8 +148,15 @@ test("while it waits for the stop the chart still pans, and a press on an alert'
   await page.mouse.up();
   await expect(page.getByTestId("calculator-step")).toContainText("Кликните цену стопа");
 
+  // nor does the press that only closes a menu
   await page.waitForTimeout(600);
   const nowY = await priceToY(page);
+  await page.mouse.click(x - 100, nowY(104), { button: "right" });
+  await expect(page.getByTestId("alert-here")).toBeVisible();
+  await page.mouse.click(x - 200, nowY(103));
+  await expect(page.getByTestId("alert-here")).toHaveCount(0);
+  await expect(page.getByTestId("calculator-step")).toContainText("Кликните цену стопа");
+
   await page.mouse.click(x - 100, nowY(alertAt));
   await expect(chart(page)).toHaveAttribute("data-plan", /^short /);
   expect(Math.abs((await drawn(page))[1] - alertAt)).toBeLessThan(0.05);

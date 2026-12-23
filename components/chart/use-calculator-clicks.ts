@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { tfMs } from "@/lib/chart/countdown";
+import { isDismissPress } from "@/lib/chart/dismiss-press";
 import { roundToTick } from "@/lib/fib/levels";
+import { entryTime } from "@/lib/reversal/calculator";
 import type { Candle, TF } from "@/lib/types";
 
 /** A press that moves this far pans the chart and is not a click. */
@@ -64,13 +66,13 @@ export function useCalculatorClicks({ containerRef, chartRef, seriesRef, symbol,
       if (logical === null || bars.length === 0) return;
       // right of the last candle it is the last one: an entry now
       const candle = bars[Math.min(Math.max(Math.round(logical), 0), bars.length - 1)];
-      target.onEntry({ symbol, price, t: Math.min(candle.t + tfMs(tf), Math.max(clock(), candle.t + 1)), tickSize });
+      target.onEntry({ symbol, price, t: entryTime(candle.t, tfMs(tf), clock()), tickSize });
     };
 
     const onDown = (e: MouseEvent) => {
       endPress?.();
       const { shiftKey } = e;
-      if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || (!shiftKey && !latest.current.calculator?.armed)) return;
+      if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || (!shiftKey && (!latest.current.calculator?.armed || isDismissPress(e)))) return;
       const from = pointOf(e);
       const chart = chartRef.current;
       if (!chart || from.y < 0 || from.y >= (chart.panes()[0]?.getHeight() ?? 0) || from.x < 0 || from.x >= chart.timeScale().width()) return;

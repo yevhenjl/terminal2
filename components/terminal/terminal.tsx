@@ -309,7 +309,8 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
     filledBetween: (side, from, to, sinceMs, untilMs) => tape.tape.filledBetween(side, from, to, sinceMs, untilMs),
     nextFundingAt: () => ticker.snapshot().nextFundingTime,
   });
-  const { spreadBps } = hints;
+  const { spreadBps, tickSize: hintsTickSize } = hints;
+  const onTickSize = useCallback((of: string, tickSize: string) => { hintsTickSize(of, tickSize); calculator.setTickSize(of, tickSize); }, [hintsTickSize, calculator]);
   const manualArmed = manual?.state.sl === null;
   // the spread of the server's own plans while the rating has the symbol, else the page's
   const chartCalculator = useMemo((): ChartCalculator => ({
@@ -395,7 +396,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
             htfLevels={settings.htfLevels} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
-            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={hints.tickSize}
+            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={onTickSize}
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel

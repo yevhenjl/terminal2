@@ -3,6 +3,7 @@ import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { AlertEditor } from "@/components/alerts/alert-editor";
 import type { AlertLinesPrimitive } from "@/lib/alerts/lines-primitive";
 import type { UseAlerts } from "@/lib/alerts/use-alerts";
+import { markDismissPress } from "@/lib/chart/dismiss-press";
 import { isEditableTarget } from "@/lib/chart/hotkeys";
 import { plainPrice } from "@/lib/chart/price-format";
 import type { TF } from "@/lib/types";
@@ -143,27 +144,35 @@ export function useAlertLines({ containerRef, chartRef, seriesRef, linesRef, sym
     };
   }, [containerRef, chartRef, seriesRef, linesRef, symbol, enabled]);
 
+  // null when nothing is drawn: another symbol was opened, or the alert is gone
+  const shown = overlay?.symbol === symbol ? overlay : null;
+  const edited = shown?.kind === "edit" ? alerts?.items.find((a) => a.id === shown.id) : undefined;
+  const open = shown?.kind === "edit" && !edited ? null : shown;
+
   // Esc or a press anywhere else closes what is open
+  const isOpen = open !== null;
   useEffect(() => {
-    if (!overlay) return;
+    if (!isOpen) return;
     // first, and alone: the calculator and an open panel stay
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       setOverlay(null);
     };
-    const onDown = (e: MouseEvent) => { if (!overlayRef.current?.contains(e.target as Node)) setOverlay(null); };
+    const onDown = (e: MouseEvent) => { 
+      if (overlayRef.current?.contains(e.target as Node)) return;
+      markDismissPress(e);
+      setOverlay(null);
+    };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("mousedown", onDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mousedown", onDown, true);
     };
-  }, [overlay]);
+  }, [isOpen]);
 
   if (!alerts) return null;
-  const open = overlay?.symbol === symbol ? overlay : null;
-  const edited = open?.kind === "edit" ? alerts.items.find((a) => a.id === open.id) : undefined;
   return (
     <>
       {alerts.error !== null && (

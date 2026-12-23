@@ -61,5 +61,5 @@ test("the numbers of the plan, and where the takes come from", () => {
 test("takes in R, and what could not be loaded", () => {
   setup(state({ market: { candles5m: [], candles1m: null, zones: null } }), { plan, takes: "r" });
   expect(screen.getByTestId("calculator-takes").textContent)
-    .toBe("Тейки 1R / 2R / 3R: колена против сделки нет. Без VWAP и POC и зон старшего ТФ: данные не загрузились");
+    .toBe("Тейки 1R / 2R / 3R, но не дальше сильной зоны: колена против сделки нет. Без VWAP и POC и зон старшего ТФ: данные не загрузились");
 });

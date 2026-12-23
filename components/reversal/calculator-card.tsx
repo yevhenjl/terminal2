@@ -85,7 +85,7 @@ function Waiting({ state: { entry, sl, market }, onRetry }: { state: CalculatorS
 function takesNote({ plan, takes }: ManualPlan, { market }: CalculatorState): string {
   const from = takes === "leg"
     ? `Тейки по колену ${plainPrice(plan.anchorA.price)} → ${plainPrice(plan.anchorB.price)}`
-    : `Тейки ${R1}R / ${R2}R / ${R3}R: колена против сделки нет`;
+    : `Тейки ${R1}R / ${R2}R / ${R3}R, но не дальше сильной зоны: колена против сделки нет`;
   if (typeof market === "string") return from;
   const without = [market.candles1m === null && "VWAP и POC", market.zones === null && "зон старшего ТФ"].filter(Boolean);
   return without.length > 0 ? `${from}. Без ${without.join(" и ")}: данные не загрузились` : from;

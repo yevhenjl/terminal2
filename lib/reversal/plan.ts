@@ -138,13 +138,13 @@ export function beforeZone(tp: [number, number, number], { side, zones, tickSize
 
 /**
  * The take candidates that come from the 1m candles up to the entry: the VWAP from A, the session VWAP and the POC of the
- * leg. Null where the candles do not reach back far enough.
+ * leg. Null where the candles do not reach back far enough (for the POC into the candle of A: the coin may have been listed in it).
  */
 export function minuteLevels(minutes: readonly Candle[], { a, b, atr, entryT }: Pick<PlanInput, "a" | "b" | "atr" | "entryT">): Pick<PlanInput, "anchoredVwap" | "sessionVwap" | "poc"> {
   const reach = (from: number) => minutes.length > 0 && minutes[0].t <= from;
   const vwap = (from: number) => (reach(from) ? (vwapFrom(minutes, from, DEFAULTS.vwap.bands).at(-1)?.vwap ?? null) : null);
   return {
     anchoredVwap: vwap(a.t), sessionVwap: vwap(utcDayStart(entryT)),
-    poc: reach(a.t) ? approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr) : null,
+    poc: minutes.length > 0 && minutes[0].t < a.t + M5_MS ? approximatePoc(minutes, a.t, b.t + M5_MS, CFG.pocBinAtr * atr) : null,
   };
 }
