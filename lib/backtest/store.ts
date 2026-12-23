@@ -1,9 +1,9 @@
 import { setImmediate } from "node:timers/promises";
 import type Database from "better-sqlite3";
-import type { BacktestParams, BacktestReport, BacktestTrade } from "@/lib/types";
+import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import type { RunTrade } from "./session";
 
-// Trades written in one transaction; between two of them the screener, on the same thread, gets its turn
+// Trades written in one transaction or read at once; between two chunks the screener, on the same thread, gets its turn
 const CHUNK = 5000;
 
 interface RunRow {
@@ -63,8 +63,25 @@ export class BacktestStore {
     };
   }
 
-  trades(id: string): BacktestTrade[] {
-    return this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
-      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? ORDER BY seq`).all(id) as BacktestTrade[];
+  /** The latest runs, newest first. */
+  list(limit: number): BacktestRunSummary[] {
+    const rows = this.db.prepare(`SELECT id, created_ts AS createdTs, status, params, error, json_extract(report, '$.metrics') AS metrics
+      FROM backtest_runs ORDER BY created_ts DESC, rowid DESC LIMIT ?`).all(limit) as (Omit<RunRow, "report"> & { createdTs: number; metrics: string | null })[];
+    return rows.map(({ id, createdTs, status, params, error, metrics }) => ({
+      runId: id, createdTs, status, progress: status === "done" ? 1 : 0, ...(error !== null && { error }),
+      params: JSON.parse(params) as BacktestParams,
+      n: metrics === null ? 0 : Object.values(JSON.parse(metrics) as Record<string, BacktestMetrics>).reduce((sum, m) => sum + m.n, 0),
+    }));
+  }
+
+  /** The trades of a run in the order of their entries, a chunk at a time: a run may have hundreds of thousands. */
+  *trades(id: string): Generator<BacktestTrade[]> {
+    const chunk = this.db.prepare(`SELECT run_id AS runId, symbol, event, side, signal_ts AS signalTs, entry_ts AS entryTs, entry,
+      exit_ts AS exitTs, exit, atr, outcome, r, strength FROM backtest_trades WHERE run_id = ? AND seq >= ? AND seq < ? ORDER BY seq`);
+    for (let from = 0; ; from += CHUNK) {
+      const trades = chunk.all(id, from, from + CHUNK) as BacktestTrade[];
+      if (trades.length > 0) yield trades;
+      if (trades.length < CHUNK) return;
+    }
   }
 }

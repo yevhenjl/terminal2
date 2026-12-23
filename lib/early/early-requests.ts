@@ -27,7 +27,8 @@ type WithEarly = typeof globalThis & { [KEY]?: Record<string, EarlyRequest | und
 /**
  * The inline script. Written as text, not as a function turned into text: a bundler may rewrite a function so that it
  * needs helpers which do not exist yet. The settings are handed on only after the candles were asked for, so the page
- * can never be faster than its own early request. The same address as `klinesUrl`, checked by a test. It is an async
+ * can never be faster than its own early request. Only the plain terminal asks for candles: the backtest page has no chart
+ * of them, and a link to a moment opens another coin. The same address as `klinesUrl`, checked by a test. It is an async
  * module script (an ordinary inline one would wait for the stylesheet above it), so the page may in theory be first: then
  * the script does nothing.
  */
@@ -38,7 +39,7 @@ var json=fetch(url).then(function(r){if(!r.ok)throw new Error(url+" answered "+r
 json.catch(function(){});
 early[url]={at:Date.now(),json:json}}
 get(${JSON.stringify(SETTINGS_URL)},function(s){
-if(s&&s.lastSymbol&&s.defaultTf)get("/api/klines?"+new URLSearchParams({symbol:s.lastSymbol,tf:s.defaultTf,limit:"${DEFAULTS.chart.historyBars}"}));
+if(s&&s.lastSymbol&&s.defaultTf&&location.pathname+location.search==="/")get("/api/klines?"+new URLSearchParams({symbol:s.lastSymbol,tf:s.defaultTf,limit:"${DEFAULTS.chart.historyBars}"}));
 return s})
 })()`;
 

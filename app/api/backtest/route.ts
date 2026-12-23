@@ -5,6 +5,12 @@ import { backtestRunner } from "@/lib/server/runtime";
 import { settingsStore } from "@/lib/server/settings-store";
 import { isStopping } from "@/lib/server/shutdown";
 
+/** The latest runs, newest first, the one that is going with its progress: `{ runs }` (PRD §12.5). */
+export async function GET() {
+  await connection();
+  return Response.json({ runs: backtestRunner().list() }, { headers: { "Cache-Control": "no-store" } });
+}
+
 /**
  * Starts a backtest (PRD §12.5) → 202 `{ runId }`. The fee and the Impulse mode are the trader's settings unless the body
  * names them. 409 with the `runId` of the one that is running: there is one at a time.

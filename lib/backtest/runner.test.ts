@@ -40,7 +40,7 @@ function setup(over: Partial<ConstructorParameters<typeof BacktestRunner>[0]> = 
   runner.onProgress((p) => seen.push(p));
   const finished = async (runId: string) => {
     await vi.waitFor(() => expect(["done", "error"]).toContain(runner.progress(runId)!.status), { timeout: 15_000, interval: 5 });
-    return { report: runner.report(runId)!, trades: runner.trades(runId) };
+    return { report: runner.report(runId)!, trades: [...runner.trades(runId)].flat() };
   };
   return { store, runner, seen, over: finished };
 }
@@ -96,6 +96,70 @@ test("a failed load ends the run with its reason; so does a stop of the server; 
   await runner.stop();
   expect((await over(runId)).report).toMatchObject({ status: "error", error: "Прогон прерван остановкой сервера" });
   expect(seen.at(-1)).toMatchObject({ runId, status: "error" });
+});
+
+test("a cancelled run ends with its reason, its loads stop, and the next may start; a run that is over keeps its result", async () => {
+  const signals: (AbortSignal | undefined)[] = [];
+  const { klines, metrics } = loader();
+  let hang = true;
+  const { runner, over } = setup({
+    loader: { metrics, klines: (range) => {
+      signals.push(range.signal);
+      return hang ? new Promise(() => {}) : klines(range);
+    } },
+  });
+  const runId = runner.start(request());
+  await vi.waitFor(() => expect(signals.length).toBeGreaterThan(0));
+  expect(await runner.cancel("other")).toBeNull();
+  expect(await runner.cancel(runId)).toEqual({ runId, status: "error", progress: 0, error: "Прогон отменён" });
+  expect(signals.every((signal) => signal?.aborted)).toBe(true);
+  expect([...runner.trades(runId)]).toEqual([]);
+
+  hang = false;
+  const done = runner.start(request({ symbols: ["AUSDT"] }));
+  const { trades } = await over(done);
+  expect(await runner.cancel(done)).toBeNull();
+  expect([...runner.trades(done)].flat()).toHaveLength(trades.length);
+});
+
+test("a cancel does not wait for the list of the top 50", async () => {
+  const { runner } = setup({ topSymbols: () => new Promise(() => {}) });
+  const runId = runner.start(request({ symbols: "top50" }));
+  expect(await runner.cancel(runId)).toMatchObject({ status: "error", error: "Прогон отменён" });
+});
+
+test("trades are read in chunks, in the order they were written", async () => {
+  const store = new BacktestStore(openDb(":memory:"));
+  const trades = Array.from({ length: 10_000 }, (_, i) => ({
+    symbol: "AUSDT", event: "impulse5m" as const, side: "long" as const, signalTs: i, entryTs: i, entry: 1, exitTs: i, exit: 1, atr: 1, outcome: 0 as const, r: 0, strength: null,
+  }));
+  store.create("r", request(), NOW);
+  await store.finish("r", { symbols: [], metrics: {}, disabled: [], gaps: [], skipped: { unfinished: 0, hole: 0, noAtr: 0 }, warnings: [] }, trades, NOW);
+  const chunks = [...store.trades("r")];
+  expect(chunks.map((chunk) => chunk.length)).toEqual([5000, 5000]);
+  expect(chunks.flat().every((trade, i) => trade.signalTs === i && trade.runId === "r")).toBe(true);
+});
+
+test("the list: newest first, how each ended, the one that is going with its progress", async () => {
+  let now = NOW;
+  let hang = false;
+  const { klines, metrics } = loader();
+  const { runner, over } = setup({
+    now: () => now++,
+    loader: { metrics, klines: (range) => (hang && range.symbol === "BUSDT" ? new Promise(() => {}) : klines(range)) },
+  });
+  expect(runner.list()).toEqual([]);
+  const first = runner.start(request({ symbols: ["AUSDT"] }));
+  const { trades } = await over(first);
+  hang = true;
+  const second = runner.start(request());
+  await vi.waitFor(() => expect(runner.progress(second)!.progress).toBeGreaterThan(0));
+  const list = runner.list();
+  expect(list).toMatchObject([{ runId: second, status: "running", n: 0 }, { runId: first, status: "done", progress: 1, n: trades.length, params: { symbols: ["AUSDT"] } }]);
+  expect(list[0].progress).toBeGreaterThan(0);
+  expect(list[0].createdTs).toBeGreaterThan(list[1].createdTs);
+  await runner.cancel(second);
+  expect(runner.list()[0]).toMatchObject({ runId: second, status: "error", error: "Прогон отменён" });
 });
 
 test("a run that was going when the process died is an error at the next start", () => {

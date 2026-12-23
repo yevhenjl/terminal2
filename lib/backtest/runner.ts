@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
-import type { BacktestParams, BacktestReport } from "@/lib/types";
+import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import { finishedPeriod } from "./params";
 import { runBacktest, type RunOptions } from "./run";
 import type { BacktestStore } from "./store";
@@ -30,6 +31,14 @@ interface Current {
   finished: Promise<void>;
 }
 
+/** `work`, or the signal's reason as soon as it is aborted: a request may wait in the REST queue for long. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    work.then(resolve, reject);
+  });
+}
+
 /** The backtests of the server: at most one at a time (PRD §3), each kept in SQLite. */
 export class BacktestRunner {
   private current: Current | null = null;
@@ -49,7 +58,7 @@ export class BacktestRunner {
   start(request: BacktestParams): string {
     if (this.current) throw new BusyError(this.current.progress.runId);
     const params = finishedPeriod(request, this.now());
-    if (!params) throw new RangeError("no trade of this period could be over yet");
+    if (!params) throw new RangeError("За этот период ещё ни одна сделка не могла закрыться, нужен более ранний");
     const runId = randomUUID();
     this.store().create(runId, params, this.now());
     const abort = new AbortController();
@@ -59,10 +68,15 @@ export class BacktestRunner {
   }
 
   progress(runId: string): BacktestProgress | null {
-    if (this.current?.progress.runId === runId) return this.current.progress;
-    if (this.ended?.runId === runId) return this.ended;
+    const live = this.live(runId);
+    if (live) return live;
     const report = this.store().report(runId);
     return report && { runId, status: report.status, progress: report.progress, ...(report.error !== undefined && { error: report.error }) };
+  }
+
+  /** What is known of a run without the database: the one that is going and the last that ended. */
+  private live(runId: string): BacktestProgress | null {
+    return [this.current?.progress, this.ended].find((progress) => progress?.runId === runId) ?? null;
   }
 
   report(runId: string): BacktestReport | null {
@@ -70,7 +84,13 @@ export class BacktestRunner {
     return report && { ...report, ...this.progress(runId) };
   }
 
-  trades(runId: string) {
+  /** The latest runs, newest first. */
+  list(): BacktestRunSummary[] {
+    return this.store().list(DEFAULTS.backtest.listedRuns).map((run) => ({ ...run, ...this.live(run.runId) }));
+  }
+
+  /** Its trades in the order of their entries, in chunks. */
+  trades(runId: string): Generator<BacktestTrade[]> {
     return this.store().trades(runId);
   }
 
@@ -80,9 +100,23 @@ export class BacktestRunner {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Ends the run if it is the one that is going and returns how it ended: `done` when its result was being written already.
+   * Null for any other run; what is over is never deleted.
+   */
+  async cancel(runId: string): Promise<BacktestProgress | null> {
+    if (this.current?.progress.runId !== runId) return null;
+    await this.end("Прогон отменён");
+    return this.progress(runId);
+  }
+
   /** Ends the run that is going (the server stops). */
-  async stop(): Promise<void> {
-    this.current?.abort.abort(new Error("Прогон прерван остановкой сервера"));
+  stop(): Promise<void> {
+    return this.end("Прогон прерван остановкой сервера");
+  }
+
+  private async end(reason: string): Promise<void> {
+    this.current?.abort.abort(new Error(reason));
     await this.current?.finished;
   }
 
@@ -94,7 +128,7 @@ export class BacktestRunner {
     const started = this.now();
     let last: BacktestProgress;
     try {
-      const symbols = params.symbols === "top50" ? await this.opts.topSymbols() : params.symbols;
+      const symbols = params.symbols === "top50" ? await unlessAborted(this.opts.topSymbols(), signal) : params.symbols;
       const { trades, ...result } = await runBacktest({
         params, symbols, signal, loader: this.opts.loader, thread: this.opts.thread,
         onProgress: (progress) => this.publish({ runId, status: "running", progress }),
@@ -118,7 +152,9 @@ export class BacktestRunner {
   }
 
   private publish(progress: BacktestProgress): void {
-    if (this.current) this.current.progress = progress;
+    // a worker that was ended may still have a message on its way
+    if (this.current?.progress.runId !== progress.runId) return;
+    this.current.progress = progress;
     this.tell(progress);
   }
 

@@ -1,13 +1,8 @@
 import type { BacktestMetrics, BacktestTrade } from "@/lib/types";
 import { breakEven, type Barriers } from "./barriers";
+import { byExit, byText } from "./order";
 
 type Trade = Omit<BacktestTrade, "runId">;
-
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
-/** One order for the same trades, whatever order the symbols came in: by entry, symbol, event, signal, side. */
-export const byEntry = (a: Trade, b: Trade): number =>
-  a.entryTs - b.entryTs || byText(a.symbol, b.symbol) || byText(a.event, b.event) || a.signalTs - b.signalTs || byText(a.side, b.side);
 
 /** Metrics of PRD §12.4 per event type, after costs, in the order of the event names. */
 export function metricsByEvent(trades: readonly Trade[], params: Barriers): Record<string, BacktestMetrics> {
@@ -37,7 +32,7 @@ export function metricsOf(trades: readonly Trade[], params: Barriers): BacktestM
     minutes += (trade.exitTs - trade.entryTs) / 60_000;
   }
   let curve = 0, peak = 0, maxDdR = 0;
-  for (const { r } of [...trades].sort((a, b) => a.exitTs - b.exitTs || byEntry(a, b))) {
+  for (const { r } of [...trades].sort(byExit)) {
     curve += r;
     peak = Math.max(peak, curve);
     maxDdR = Math.max(maxDdR, peak - curve);

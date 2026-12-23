@@ -2,7 +2,8 @@ import { DEFAULTS } from "@/config/defaults";
 import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestTrade, BreakoutState } from "@/lib/types";
 import { BarrierSimulator, type Entry } from "./barriers";
 import type { SymbolHistory } from "./history";
-import { byEntry, metricsByEvent } from "./metrics";
+import { metricsByEvent } from "./metrics";
+import { byEntry } from "./order";
 import { replay, type Replayed } from "./replay";
 
 export type RunTrade = Omit<BacktestTrade, "runId">;

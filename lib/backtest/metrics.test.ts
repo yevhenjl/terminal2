@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Barriers } from "./barriers";
-import { byEntry, metricsByEvent } from "./metrics";
+import { metricsByEvent } from "./metrics";
+import { byEntry } from "./order";
 import type { RunTrade } from "./session";
 
 const PARAMS: Barriers = { kTp: 1, kSl: 1, horizonBars: 12, feeBps: 5, slippageBps: 0 };

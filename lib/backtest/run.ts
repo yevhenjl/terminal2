@@ -84,14 +84,14 @@ export async function runBacktest({ params, symbols, loader, onProgress, signal,
   const empty: string[] = [];
   try {
     worker.post({ type: "params", params });
-    let next = symbols.length > 0 ? loadSymbol(loader, symbols[0], params) : null;
+    let next = symbols.length > 0 ? loadSymbol(loader, symbols[0], params, signal) : null;
     for (let i = 0; next; i++) {
       const { history, gaps: found } = await Promise.race([next, failure.promise]);
       loaded++;
       report();
       gaps.push(...found);
       if (history.minutes.t.length === 0) empty.push(history.symbol);
-      next = i + 1 < symbols.length ? loadSymbol(loader, symbols[i + 1], params) : null;
+      next = i + 1 < symbols.length ? loadSymbol(loader, symbols[i + 1], params, signal) : null;
       next?.catch(() => {}); // told when its turn comes
       await work({ type: "symbol", history }, buffersOf(history.minutes));
     }
@@ -105,15 +105,15 @@ export async function runBacktest({ params, symbols, loader, onProgress, signal,
 }
 
 /** Everything the replay of one symbol reads, and the days it lacks. */
-async function loadSymbol(loader: RunOptions["loader"], symbol: string, params: BacktestParams): Promise<{ history: SymbolHistory; gaps: BacktestGap[] }> {
+async function loadSymbol(loader: RunOptions["loader"], symbol: string, params: BacktestParams, signal?: AbortSignal): Promise<{ history: SymbolHistory; gaps: BacktestGap[] }> {
   const from = dayStart(params.from) - CFG.leadDays * DAY_MS;
   const to = params.to + (params.horizonBars + 1) * BAR_MS; // a Signal just before `to` enters after it
-  const minutes = await loader.klines({ symbol, interval: "1m", from, to });
+  const minutes = await loader.klines({ symbol, interval: "1m", from, to, signal });
   // the OI and the daily zones go into the Breakout Strength only
   const breakout = params.events.includes("breakout15m") && minutes.rows.length > 0;
-  const metrics: History<ArchiveMetrics> = breakout ? await loader.metrics({ symbol, from: dayStart(params.from) - DAY_MS, to: params.to }) : { rows: [], gaps: [] };
+  const metrics: History<ArchiveMetrics> = breakout ? await loader.metrics({ symbol, from: dayStart(params.from) - DAY_MS, to: params.to, signal }) : { rows: [], gaps: [] };
   const daily: History<Candle> = breakout
-    ? await loader.klines({ symbol, interval: "1d", from: from - DAILY_BARS * DAY_MS, to: dayStart(params.to) }) : { rows: [], gaps: [] };
+    ? await loader.klines({ symbol, interval: "1d", from: from - DAILY_BARS * DAY_MS, to: dayStart(params.to), signal }) : { rows: [], gaps: [] };
   // before its first day the coin was not listed yet; a 1m day like that is told, because the period was asked for
   const listed = daily.rows.length > 0 ? dayName(daily.rows[0].t) : null;
   return {

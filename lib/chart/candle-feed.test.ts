@@ -417,6 +417,57 @@ describe("older history (PRD §5 step 5)", () => {
     expect(log.olders[0].added).toBe(40);
   });
 
+  test("a jump far back loads everything up to the moment at once and adds it in one piece", async () => {
+    const calls: [number, number | undefined][] = [];
+    const { log, feed } = setup((limit, endTime) => {
+      calls.push([limit, endTime]);
+      return Promise.resolve(endTime === undefined ? history : pageBefore(endTime, limit));
+    });
+    feed.start();
+    await advance(100);
+    const until = history[0].t - 7500 * STEP;
+    expect(await feed.loadOlder(until)).toBe(false);
+    // 8 pages of 1000, 6 at a time
+    expect(calls.slice(1)).toEqual(Array.from({ length: 8 }, (_, i) => [1000, history[0].t - 1 - i * 1000 * STEP]));
+    expect(log.olders).toHaveLength(1);
+    expect(log.olders[0].added).toBe(8000);
+    const times = log.olders[0].series.map((c) => c.t);
+    expect(times[0]).toBeLessThanOrEqual(until);
+    expect(times.every((t, i) => i === 0 || t - times[i - 1] === STEP)).toBe(true);
+  });
+
+  test("a jump before the listing stops at the first candle and says that nothing is older", async () => {
+    const listed = history[0].t - 1300 * STEP;
+    const fetchHistory = vi.fn((limit: number, endTime?: number) =>
+      Promise.resolve(endTime === undefined ? history : pageBefore(endTime, limit).filter((c) => c.t >= listed)));
+    const { log, feed } = setup(fetchHistory);
+    feed.start();
+    await advance(100);
+    expect(await feed.loadOlder(history[0].t - 20_000 * STEP)).toBe(true);
+    expect(fetchHistory).toHaveBeenCalledTimes(1 + 6);
+    expect(log.olders[0].series[0].t).toBe(listed);
+    expect(await feed.loadOlder()).toBe(true);
+    expect(fetchHistory).toHaveBeenCalledTimes(7);
+  });
+
+  test("a jump with a page that fails keeps those before it, without a hole, and goes on from there", async () => {
+    let failing = true;
+    const { log, feed } = setup((limit, endTime) => {
+      if (endTime === undefined) return Promise.resolve(history);
+      return failing && endTime < history[0].t - 1500 * STEP ? Promise.reject(new Error("503")) : Promise.resolve(pageBefore(endTime, limit));
+    });
+    feed.start();
+    await advance(100);
+    expect(await feed.loadOlder(history[0].t - 2500 * STEP)).toBe(false);
+    expect(log.olders.map((o) => o.added)).toEqual([2000]);
+    failing = false;
+    await advance(60_000);
+    await feed.loadOlder(history[0].t - 2500 * STEP);
+    expect(log.olders.map((o) => o.added)).toEqual([2000, 1000]);
+    const times = log.olders[1].series.map((c) => c.t);
+    expect(times.every((t, i) => i === 0 || t - times[i - 1] === STEP)).toBe(true);
+  });
+
   test("does nothing before the first snapshot", async () => {
     const fetchHistory = vi.fn(() => new Promise<Candle[]>(() => {}));
     const { feed } = setup(fetchHistory);

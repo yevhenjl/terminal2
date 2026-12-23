@@ -44,6 +44,10 @@ export const DEFAULTS = {
     // PRD §5 step 5: scrolling left past this many bars from the oldest loaded candle loads more history
     olderTriggerBars: 50,
     olderPageBars: 500,
+    // A jump to a moment far back (a trade of a backtest) loads all the candles up to it at once: pages of the most candles
+    // that still cost weight 5, so many at a time
+    jumpPageBars: 1000,
+    jumpParallel: 6,
     // Relative heights of the candle, volume and OI panes; the separators can be dragged (PRD §8)
     panes: { stretch: [6, 2, 2] as readonly number[] },
     // Volume pane «Дельта» / «CVD» (PRD §8): where CVD starts by default, and how far the kline delta of a closed
@@ -702,6 +706,8 @@ export const DEFAULTS = {
     walkForward: { trainDays: 30, testDays: 7 },
     // «топ-50 по объёму» (PRD §12.5)
     topSymbols: 50,
+    // Runs in the list of the page (PRD §12.5)
+    listedRuns: 20,
     // What one run may ask for
     limits: { symbols: 100, days: 400, horizonBars: 288 },
     // History loaded before the period: the 200 closed 15m candles of the warm-up (50 h), and long enough to tell that a

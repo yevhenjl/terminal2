@@ -18,6 +18,7 @@ import { TradeTape } from "@/components/terminal/trade-tape";
 import { useAlerts } from "@/lib/alerts/use-alerts";
 import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
+import { momentFromSearch, type ChartMoment } from "@/lib/chart/moment";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { isStale } from "@/lib/chart/stale";
 import { useFocusReport } from "@/lib/focus/use-focus-report";
@@ -45,8 +46,19 @@ import { readLastPanel, writeLastPanel, type PanelId } from "@/lib/view-state";
 // is drawn only once they are known, so the chart never opens on the defaults and then jumps.
 export function Terminal() {
   const { settings, loadFailed, saveError, update } = useSettings();
-  if (!settings) return <TerminalSkeleton />;
-  return <TerminalView settings={settings} loadFailed={loadFailed} saveError={saveError} update={update} />;
+  // A trade of a backtest opens its coin at the moment of its Signal (PRD §12.5), on 5m: the trade was entered there
+  const [moment] = useState(() => (typeof window === "undefined" ? null : momentFromSearch(window.location.search)));
+  const [opened, setOpened] = useState(moment === null);
+  const loaded = settings !== null;
+  useEffect(() => {
+    if (!moment || !loaded) return;
+    update({ lastSymbol: moment.symbol, defaultTf: "5m" });
+    window.history.replaceState(null, "", window.location.pathname); // a reload shows the market now
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the chart must not open on the last symbol first
+    setOpened(true);
+  }, [moment, loaded, update]);
+  if (!settings || !opened) return <TerminalSkeleton />;
+  return <TerminalView settings={settings} loadFailed={loadFailed} saveError={saveError} update={update} moment={moment} />;
 }
 
 // The layout zones without data, so the page has its shape while the settings load
@@ -69,10 +81,12 @@ interface TerminalViewProps {
   loadFailed: boolean;
   saveError: string | null;
   update: UseSettings["update"];
+  /** The Signal of a backtest's trade the page was opened at. */
+  moment: ChartMoment | null;
 }
 
 // Layout shell of PRD §4: top bar 48 px, main chart area, right column 320 px
-function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewProps) {
+function TerminalView({ settings, loadFailed, saveError, update, moment }: TerminalViewProps) {
   const [status, setStatus] = useState<FeedStatus>("connecting");
   // The server holds the last symbol and timeframe; a switch is written back (PRD §5)
   const symbol = settings.lastSymbol;
@@ -331,7 +345,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
   }, [candleClosed]);
   const toggleHints = useCallback(() => showPanel(panel === "hints" ? null : "hints"), [panel, showPanel]);
   // A click in the history opens the Hint's symbol and scrolls to its candle, on the timeframe that is shown
-  const [scrollTo, setScrollTo] = useState<{ symbol: string; t: number } | null>(null);
+  const [scrollTo, setScrollTo] = useState<{ symbol: string; t: number } | null>(moment);
   const showHint = (hint: Hint) => {
     openSymbol(hint.symbol);
     setScrollTo({ symbol: hint.symbol, t: hintMoment(hint) });
@@ -397,7 +411,7 @@ function TerminalView({ settings, loadFailed, saveError, update }: TerminalViewP
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
             htfLevels={settings.htfLevels} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
-            hints={hints.history} scrollTo={scrollTo} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={onTickSize}
+            hints={hints.history} scrollTo={scrollTo} moment={moment} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={onTickSize}
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">
             <ReversalPanel

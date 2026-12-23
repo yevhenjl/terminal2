@@ -6,10 +6,10 @@ PRD: §12.5, §4 «Ссылка Бэктест». Original task: T20 (part).
 
 **Blocked by:** 41 Backtest engine and API (Impulse, Breakout)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] e2e: run on fixture data shows progress then results
-- [ ] Trade row click opens the chart at that time
+- [x] e2e: run on fixture data shows progress then results
+- [x] Trade row click opens the chart at that time
 
 ## Notes from ticket 41
 
@@ -18,3 +18,7 @@ PRD: §12.5, §4 «Ссылка Бэктест». Original task: T20 (part).
 - `?trades=1` gives the trades in the order of entry, `maxDdR` is counted in the order of exit. Sort by `exitTs` for the R curve, or its drawdown will not match the table.
 - «Нужно %» (`breakEvenHitRate`) is comparable with the hit rate only while few trades time out. Colour a row by its average R, not by hit rate against p*.
 - A second run gets 409 with the `runId` of the first: the page can show that one's progress.
+
+## Comments
+
+- 2026-12-23 · Done on branch `claude/project-thread-fruthe`. `app/backtest/page.tsx`, `components/backtest/`, `lib/backtest/view.ts` (what the page works out), `client.ts`, `use-run.ts`; `GET /api/backtest` and `DELETE /api/backtest/{runId}`; `lib/chart/moment.ts` and `CandleFeed.loadOlder(until)` for the way from a trade to the chart. Both criteria are in `e2e/backtest.spec.ts`. Checked on real archives in the cloud: 10 symbols × 30 days, 6018 trades. Decisions are in `DECISIONS.md`.
