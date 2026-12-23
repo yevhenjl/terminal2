@@ -111,13 +111,19 @@ test("why a plan ended, with and without a new Setup of the coin", () => {
   expect(texts).toEqual([
     "План шорта завершён в hh:mm: цена дошла до TP3 102.23",
     "План шорта завершён в hh:mm: после TP1 цена вернулась в безубыток 104.85",
-    "План шорта завершён в hh:mm: TP1 не взят за 30 мин",
-    "План шорта завершён в hh:mm: TP1 взят, но TP3 не достигнут за 2 ч",
-    "План шорта завершён в hh:mm: нет данных по монете 5 мин",
+    "План шорта завершён в hh:mm: TP1 не взят за 30 мин — закрыть",
+    "План шорта завершён в hh:mm: TP1 взят, но TP3 не достигнут за 2 ч — закрыть остаток",
+    "План шорта завершён в hh:mm: нет данных по монете 5 мин, сервер больше не следит за планом",
   ]);
-  setup({ row: row({ side: "long", state: "trendAlive" }), ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome: "tp3", plan } });
+  setup({ row: null, ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome: "timeStop", plan: replan(plan, { tp: [104.95, 102.95, 102.23] }) } });
+  expect(screen.getByTestId("reversal-ended").textContent).toContain("за 30 мин цена не прошла TP1 и безубыток 104.85 — закрыть");
+  cleanup();
+  const { onToggle } = setup({ row: row({ side: "long", state: "trendAlive" }), ended: { id: "r0", symbol: "SOLUSDT", ts: TRIGGER_AT, outcome: "tp3", plan } });
   expect(badge()).toContain("Тренд жив");
   expect(screen.getByTestId("reversal-ended").textContent).toContain("План шорта завершён");
+  // without a row there is no badge to hide the grey plan with
+  fireEvent.click(screen.getByTestId("reversal-ended"));
+  expect(onToggle).toHaveBeenCalledTimes(1);
 });
 
 test("«лимитом» goes 3 minutes after the Trigger", () => {

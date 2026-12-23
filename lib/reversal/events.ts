@@ -81,7 +81,7 @@ export const reversalRow = z.object({
   oneMinute: z.enum(["ok", "loading", "none"]),
   noData: z.array(z.enum(COMPONENT)),
   since: z.number(),
-  // a journal line from before has none; the candles since the Trigger tell it again
+  // a journal line from before the page heard of TP1 has it in the memo (`reversalLine`)
   tp1At: z.number().nullable().default(null),
 }) satisfies z.ZodType<ReversalRow>;
 

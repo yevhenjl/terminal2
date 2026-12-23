@@ -26,6 +26,8 @@ const share = (bps: number) => `${Number((bps / 100).toFixed(3))}%`;
 const quantity = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("ru-RU") : plainPrice(Number(x.toPrecision(3))));
 const ratios = (plan: ReversalPlan) => plan.rrNet.map((r) => r.toFixed(2)).join(" / ");
 
+const toggleTitle = (show: boolean) => `Клик или X — ${show ? "скрыть" : "показать"} план разворота`;
+
 export interface ReversalPanelProps {
   /** The Reversal Setup of the chart's symbol as the server sent it, or null. */
   row: ReversalRow | null;
@@ -52,10 +54,14 @@ export function ReversalPanel({ row, ended, show, onToggle, edits, depositUsdt, 
     <>
       {row && <Badge row={row} show={show} onToggle={onToggle} />}
       {ended && (
-        <p className="rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-xs leading-4 shadow" data-testid="reversal-ended" data-outcome={ended.outcome}>
+        <button
+          type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-ended" data-outcome={ended.outcome}
+          title={toggleTitle(show)}
+          className="pointer-events-auto w-full rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
+        >
           <span className="font-semibold">План {tradeWord(ended.plan.side)}а завершён в {clock(ended.ts)}:</span>{" "}
           <span className="text-muted-foreground">{outcomeText(ended, plainPrice)}</span>
-        </p>
+        </button>
       )}
       {offline && (
         <p className="rounded-md border border-yellow-500 bg-background/85 px-2.5 py-1 text-xs text-yellow-500" data-testid="reversal-offline">
@@ -74,7 +80,7 @@ function Badge({ row, show, onToggle }: Pick<ReversalPanelProps, "show" | "onTog
   return (
     <button
       type="button" onClick={onToggle} onWheel={passWheel} aria-pressed={show} data-testid="reversal-badge" data-state={row.state}
-      title={`${row.reasons.join(", ")}${row.reasons.length > 0 ? ". " : ""}Клик или X — ${show ? "скрыть" : "показать"} план разворота`}
+      title={`${row.reasons.join(", ")}${row.reasons.length > 0 ? ". " : ""}${toggleTitle(show)}`}
       className="pointer-events-auto flex w-full items-baseline gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1.5 text-left text-xs leading-4 shadow"
     >
       <span className={`shrink-0 font-semibold ${reversalTone(row)}`}>{title}</span>

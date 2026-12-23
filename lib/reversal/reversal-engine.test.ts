@@ -3,6 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { openDb } from "@/lib/db/open";
 import { FakeWsServer } from "@/lib/ws/testing/fake-ws-server";
 import { WsManager } from "@/lib/ws/ws-manager";
+import type { ReversalRow } from "./events";
 import { ReversalJournal } from "./journal";
 import { ON_DEMAND_PROTOCOL, type OnDemandRoute } from "./one-minute-feed";
 import { ReversalEngine, type ReversalEngineOptions, type ReversalMarket, type ReversalStep } from "./reversal-engine";
@@ -150,6 +151,17 @@ test("a restart goes on with the open plan, and does not tell it again", async (
   await second.run(25.5, ["XUSDT"], []);
   expect(second.steps.flatMap((s) => s.hints)).toEqual([]);
   expect(second.engine.side("XUSDT")).toBe("short");
+});
+
+test("TP1 in a journal line of an earlier version, in the memo, is not forgotten", async () => {
+  const first = setup();
+  await first.run(24.5, ["XUSDT"], []);
+  first.engine.onPrice("XUSDT", 103.6);
+  const [{ state, payload }] = first.journal.latest(0);
+  const { tp1At, memo, ...row } = payload as ReversalRow & { memo: object };
+  expect(tp1At).toBe(Date.now());
+  const second = setup({ loadLatest: () => [{ state, payload: { ...row, memo: { ...memo, tp1At } } }] });
+  expect(second.engine.rows()).toEqual(first.engine.rows());
 });
 
 test("one symbol that fails does not stop the others", async () => {

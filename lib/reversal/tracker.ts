@@ -63,7 +63,10 @@ const memoSchema = z.object({
 });
 export type ReversalMemo = z.infer<typeof memoSchema>;
 /** The `payload` of a journal line. */
-export const reversalLine = reversalRow.extend({ memo: memoSchema, outcome: z.enum(OUTCOMES).optional() });
+export const reversalLine = reversalRow.extend({
+  // `tp1At` was in the memo until the page needed it too
+  memo: memoSchema.extend({ tp1At: z.number().nullish() }), outcome: z.enum(OUTCOMES).optional(),
+}).transform(({ memo: { tp1At, ...memo }, ...line }) => ({ ...line, memo, tp1At: line.tp1At ?? tp1At ?? null }));
 
 interface Setup extends ReversalMemo {
   row: ReversalRow;

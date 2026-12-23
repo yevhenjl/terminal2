@@ -56,10 +56,13 @@ export function outcomeText({ outcome, plan }: Pick<EndedPlan, "outcome" | "plan
     case "breakEven":
       return `после TP1 цена вернулась в безубыток ${price(breakEvenPrice(plan))}`;
     case "timeStop":
-      return `TP1 не взят за ${timeStopBars * 5} мин`;
+      // a TP1 nearer than the costs counts only once the price is past the break-even
+      return plan.rrNet[0] > 0
+        ? `TP1 не взят за ${timeStopBars * 5} мин — закрыть`
+        : `за ${timeStopBars * 5} мин цена не прошла TP1 и безубыток ${price(breakEvenPrice(plan))} — закрыть`;
     case "expired":
-      return `TP1 взят, но TP3 не достигнут за ${(maxPlanBars * 5) / 60} ч`;
+      return `TP1 взят, но TP3 не достигнут за ${(maxPlanBars * 5) / 60} ч — закрыть остаток`;
     case "dropped":
-      return `нет данных по монете ${keepMin} мин`;
+      return `нет данных по монете ${keepMin} мин, сервер больше не следит за планом`;
   }
 }
