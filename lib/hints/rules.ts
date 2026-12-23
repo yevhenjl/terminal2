@@ -77,7 +77,7 @@ export const HINT_CATALOG = {
   H12: { severity: "info", scope: "client", title: "Аномальный объём", sound: false },
   H13: { severity: "info", scope: "client", title: "Перевес в стакане", sound: false },
   H14: { severity: "info", scope: "server", title: "Толпа в одной стороне", sound: false },
-  H15: { severity: "warning", scope: "client", title: "Дивергенция цены и CVD", sound: true },
+  H15: { severity: "info", scope: "client", title: "Дивергенция цены и CVD", sound: false },
   H16: { severity: "critical", scope: "client", title: "Данные устарели", sound: true },
   H17: { severity: "info", scope: "client", title: "Боковик", sound: false },
   H18: { severity: "info", scope: "client", title: "Скоро расчёт funding", sound: false },

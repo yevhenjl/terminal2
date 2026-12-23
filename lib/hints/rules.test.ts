@@ -25,7 +25,7 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
 
 test("rule defaults: on, every severity; H03, H05 and H27 are silent (their Signal or alert sounds), H08 and info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H08", "H09", "H12", "H13", "H14", "H17", "H18", "H21", "H26", "H27"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H08", "H09", "H12", "H13", "H14", "H15", "H17", "H18", "H21", "H26", "H27"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");
