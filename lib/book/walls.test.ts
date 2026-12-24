@@ -317,6 +317,31 @@ describe("OrderBook: Walls over the source's books", () => {
     expect(ob.frame(view).vanished).toEqual([]);
   });
 
+  it("a pull counts for the Wall that stands there next; a resync keeps the count, another source or symbol does not", () => {
+    let now = 0;
+    let bybitLive = true;
+    const bybit = bookOf(near, [["100.1", "1"]]);
+    const ob = orderBook(bybit, bookOf(bids, [["100.1", "1"]]), { clock: () => now, bybitLive: () => bybitLive });
+    ob.open("X", { source: "sum", rpi: false });
+    const until = (end: number) => {
+      let frame = ob.frame(view);
+      for (; now <= end; now += 500) frame = ob.frame(view);
+      return frame.walls.find((w) => w.from === 99.7)?.pulls;
+    };
+    // stands 10 s, so it is never confirmed
+    expect(until(10_000)).toBe(0);
+    (bybit.bids as Map<number, number>).delete(99.7);
+    expect(until(15_000)).toBeUndefined();
+    (bybit.bids as Map<number, number>).set(99.7, 3000);
+    expect(until(16_000)).toBe(1);
+    bybitLive = false;
+    until(18_000);
+    bybitLive = true;
+    expect(until(20_000)).toBe(1);
+    ob.configure({ source: "bybit", rpi: false });
+    expect(until(21_000)).toBe(0);
+  });
+
   it("a book of «Сумма» dropping out is no pull", () => {
     let now = 0;
     let bybitLive = true;

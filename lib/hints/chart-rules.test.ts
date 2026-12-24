@@ -22,7 +22,7 @@ beforeEach(() => { engine = new HintEngine(CLIENT_RULES); });
 interface Step { candles?: readonly Candle[]; now: number; tf?: TF; chart?: Partial<ChartReading> | null; nextFundingAt?: number | null; chopThreshold?: number }
 function step({ candles = recorded, now, tf = "5m", chart = {}, nextFundingAt = null, chopThreshold = 61.8 }: Step): Hint[] {
   return engine.step({ symbol: "BTCUSDT", tf }, {
-    nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold,
+    nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold,
     chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, ...chart },
   }, now).raised;
 }
@@ -203,7 +203,7 @@ test("H21: candles that do not reach back to the last Hint do not silence it", (
 const endedAt = (c: number, sec: number, chart: Partial<ChartReading>) => {
   const candles = flat(2, [{ c, closed: false }]);
   return engine.step({ symbol: "BTCUSDT", tf: "5m" }, {
-    nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold: 61.8,
+    nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold: 61.8,
     chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, ...chart },
   }, T0 + sec * 1000).ended.length;
 };

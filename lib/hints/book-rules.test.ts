@@ -38,6 +38,8 @@ class Replay {
   readonly planted = new Map<number, number>();
   /** Added to the Binance ask, chart units, for H19. */
   widen = 0;
+  /** Of the view's height in prices. */
+  zoom = 1;
   frame: BookFrame | null = null;
   /** Seconds since the start of the recording. */
   sec = 6;
@@ -79,7 +81,7 @@ class Replay {
         else levels.delete(price);
       }
       const now = this.now();
-      this.frame = this.ob.frame({ from: 46_700, to: 47_600, heightPx: 800, tickSize: "0.1" });
+      this.frame = this.ob.frame({ from: LEVEL - 350 * this.zoom, to: LEVEL + 550 * this.zoom, heightPx: 800, tickSize: "0.1" });
       this.feed.update(this.frame, now);
       const { bid, ask } = this.binance.best();
       this.spread.tick(AT.symbol, bid!, ask! + this.widen);
@@ -96,6 +98,7 @@ class Replay {
     const reading = this.feed.read(AT.symbol, now);
     this.raised.push(...this.engine.step(AT, {
       nowMs: now, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: reading?.walls ?? [], imbalance: reading?.imbalance ?? null, spread: this.spread.read(AT.symbol, now, 0.1), chopThreshold: 61.8,
+      repeatedWalls: reading?.repeated ?? [],
       pulledWalls: withoutTrades(reading?.vanished ?? [], (...args) => this.tape.filledBetween(...args)),
     }, now).raised);
   }
@@ -167,6 +170,27 @@ test("H07: trades at the level mean it was filled, not pulled", () => {
   r.tape.add({ firstId: 1, lastId: 1, time: r.now() + 100, price: LEVEL, qty: 0.5, sellerAggressor: true });
   r.to(66);
   expect(r.of("H07")).toEqual([]);
+});
+
+test("H29: the order is back where it was pulled three times, though it never held 30 s; another zoom keeps the count", () => {
+  // stands 10 s, away 10 s
+  for (const sec of [20, 40, 60]) {
+    r.to(sec).planted.set(LEVEL, QTY);
+    r.to(sec + 10).planted.set(LEVEL, 0);
+  }
+  r.to(80).planted.set(LEVEL, QTY);
+  r.to(83);
+  expect(r.raised).toEqual([]);
+  r.zoom = 0.4;
+  r.to(90);
+  expect(r.of("H07")).toEqual([]);
+  expect(r.of("H29")).toMatchObject([{ severity: "warning", payload: { wall: "bid", pulls: 3 } }]);
+  expect(r.of("H29")[0].text).toMatch(/^Плотность 1[4-7]\.\dM на 470\d\d(\.\d+)?: снимали 3 раза за 10 мин, возможен спуфинг$/);
+  // ten minutes later the pulls are old: the Wall is like any other
+  const wall = () => r.frame!.walls.find((w) => w.side === "bid" && w.from <= LEVEL && w.to > LEVEL)!;
+  expect(wall().pulls).toBe(3);
+  r.to(690);
+  expect(wall().pulls).toBe(0);
 });
 
 test("H13: 0.4 of the ±0.5% band for more than 10 s; again only after 2 minutes", () => {

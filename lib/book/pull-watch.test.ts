@@ -1,9 +1,12 @@
 import { expect, test } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { PullWatch, type LevelPart } from "./pull-watch";
 import type { Wall } from "./walls";
 
+const REPEAT = DEFAULTS.book.wall.repeat;
+
 const wallOf = (over: Partial<Wall> = {}): Wall => ({
-  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 0.5, distAtr: null, absorbSec: null, ...over,
+  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 0.5, distAtr: null, absorbSec: null, pulls: 0, ...over,
 });
 
 interface Part { usdt: number; best: number | null; known: boolean }
@@ -51,7 +54,7 @@ test("70% gone at once and not back within 2 s: vanished, for 5 s", () => {
   step(200);
   expect(step(400, { usdt: 30 })).toEqual([]);
   expect(step(2399)).toEqual([]);
-  expect(step(2400)).toEqual([{ side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, leftUsdt: 30, wholeAt: 200, goneAt: 400 }]);
+  expect(step(2400)).toEqual([{ side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, leftUsdt: 30, wholeAt: 200, goneAt: 400, confirmed: true }]);
   expect(step(7400)).toHaveLength(1);
   expect(step(7401)).toEqual([]);
 });
@@ -120,11 +123,21 @@ test("asks: the best ask in the Wall's bin or above it is price at the level", (
   }
 });
 
-test("a new Wall is not watched; another zoom, a new coverage and a reset start over", () => {
-  const fresh = setup(wallOf({ confirmed: false }));
-  fresh.step(0);
-  fresh.step(200, { usdt: 0 });
-  expect(fresh.step(2200)).toEqual([]);
+test("a new Wall is watched once it has stood `minAgeSec`, and reported as not confirmed", () => {
+  for (const [ageSec, found] of [[REPEAT.minAgeSec - 0.1, []], [REPEAT.minAgeSec, [{ confirmed: false }]]] as const) {
+    const { step } = setup(wallOf({ confirmed: false, ageSec }));
+    step(0);
+    step(200, { usdt: 0 });
+    expect(step(2200)).toMatchObject(found);
+  }
+  // confirmed only after most of it had gone: what was pulled had not held its 30 s
+  const late = setup(wallOf({ confirmed: false }));
+  late.step(0);
+  late.step(200, { usdt: 30, walls: [wallOf()] });
+  expect(late.step(2200)).toMatchObject([{ confirmed: false }]);
+});
+
+test("another zoom, a new coverage and a reset start over", () => {
 
   const zoomed = setup();
   zoomed.step(0);

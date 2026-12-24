@@ -186,7 +186,11 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           ctx.globalAlpha = STRIP.alpha;
           if (w >= WALL.labelMinPx) {
             const text = wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая`;
-            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.wallFill(frame, side, bin.from, bin.to)) });
+            const repeated = wall.pulls >= WALL.repeat.minPulls;
+            labels.push({
+              y: top + height / 2, x: right - w, color: repeated ? WALL.colors.pulled : wallColor, usdt: wall.usdt,
+              text: text + (repeated ? ` · снимали ×${wall.pulls}` : "") + fillText(this.wallFill(frame, side, bin.from, bin.to)),
+            });
           }
         }
       }

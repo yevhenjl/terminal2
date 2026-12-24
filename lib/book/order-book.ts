@@ -4,6 +4,7 @@ import { aggregateBooks, binIndex, binStep, type Aggregated, type BookInput } fr
 import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
 import { HeatmapRecorder, type HeatmapFrame } from "./heatmap";
+import { PullHistory } from "./pull-history";
 import { PullWatch, type LevelPart, type VanishedWall } from "./pull-watch";
 import { findWalls, imbalance, WallTracker, type PulledWall, type Wall, type WallSide } from "./walls";
 
@@ -37,7 +38,7 @@ export interface BookFrame extends Aggregated {
   walls: Wall[];
   /** Walls pulled in the last few seconds («снята»). */
   pulled: PulledWall[];
-  /** Walls that left the book without price at their level, for the Hint H07. */
+  /** Walls that left the book without price at their level, for the Hint H07 (only the `confirmed` ones). */
   vanished: VanishedWall[];
   /**
    * «Дисбаланс стакана» per band of `book.imbalance.bandsPct`: null without a mid or orders. `partial` when the band
@@ -56,6 +57,8 @@ export class OrderBook {
   private options: BookOptions = { source: DEFAULTS.book.source, rpi: false };
   private readonly walls = new WallTracker();
   private readonly pulls = new PullWatch();
+  /** Kept while a book resyncs: what was pulled before stays true. It starts over with the symbol or the source. */
+  private readonly pullHistory = new PullHistory();
   /** The exchanges whose books fed the last frame: when that set changes the Walls start over (no false «снята»). */
   private wallInputs = "";
   /** Newest book time seen and the clock when it moved: on a quiet book the Walls' time still runs. */
@@ -75,6 +78,7 @@ export class OrderBook {
   open(symbol: string, options: BookOptions = this.options): void {
     if (symbol !== this.symbol) {
       this.resetWalls();
+      this.pullHistory.reset();
       this.heat.reset();
       this.tickSize = null;
       this.bybit.close();
@@ -86,7 +90,10 @@ export class OrderBook {
 
   configure(options: BookOptions): void {
     // another set of books: the Walls of the previous one are not these
-    if (options.source !== this.options.source) this.resetWalls();
+    if (options.source !== this.options.source) {
+      this.resetWalls();
+      this.pullHistory.reset();
+    }
     this.options = options;
     if (!this.symbol) return;
     const { source } = options;
@@ -107,6 +114,7 @@ export class OrderBook {
   close(): void {
     this.symbol = "";
     this.resetWalls();
+    this.pullHistory.reset();
     this.heat.reset();
     this.heatKey = "";
     this.tickSize = null;
@@ -266,6 +274,8 @@ export class OrderBook {
         },
         parts: (side, wanted) => levelParts(inputs, coverage, side, step, wanted),
       });
+      this.pullHistory.add(vanished, now);
+      for (const wall of walls) wall.pulls = this.pullHistory.count(wall);
       for (const bin of bins) {
         const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);
         if (!wall) continue;

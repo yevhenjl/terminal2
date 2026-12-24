@@ -72,7 +72,7 @@ test("with every kind of event and the maker entry too", async () => {
   expect(new Set(trades.map((t) => t.event.split(":")[0]))).toEqual(new Set(["breakout15m", "impulse5m", "hint", "ratingTop"]));
   expect(report.skipped.unfilled).toBeGreaterThan(0);
   expect(report.grid).toHaveLength(36 * new Set(report.grid.map((g) => g.event)).size);
-  expect(report.disabled.map((d) => d.effect).join()).toMatch(/H06, H07 и H13.*H11.*H19/);
+  expect(report.disabled.map((d) => d.effect).join()).toMatch(/H06, H07, H13 и H29.*H11.*H19/);
   expect(report.warnings.join()).toContain("цена не вернулась к лимиту");
 });
 

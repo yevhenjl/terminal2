@@ -93,6 +93,7 @@ export const HINT_CATALOG = {
   // the alert itself has a sound
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },
   H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
+  H29: { severity: "warning", scope: "client", title: "Плотность уже снимали", sound: true },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;
@@ -153,6 +154,8 @@ export interface ClientHintContext {
   bookLostMs: number | null;
   /** Confirmed Walls of the shown book; none while it is not live or not shown. */
   walls: readonly Pick<Wall, "side" | "from" | "to" | "price" | "usdt" | "distPct">[];
+  /** Walls of it, new or confirmed, near the price at a level where Walls were pulled `book.wall.repeat.minPulls` times and more. */
+  repeatedWalls: readonly Pick<Wall, "side" | "from" | "to" | "price" | "usdt" | "pulls">[];
   /** Walls just gone from it that no trade hit. */
   pulledWalls: readonly Pick<VanishedWall, "side" | "price" | "usdt" | "leftUsdt">[];
   /** Imbalance (−1…+1) of the band of H13, and for how long it has been past the threshold on this side, ms. */
@@ -266,6 +269,13 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     const wall = pulledWalls.reduce<(typeof pulledWalls)[number] | null>((a, b) => (a && a.usdt >= b.usdt ? a : b), null);
     return wall && { wall: wall.side, price: roundPrice(wall.price), usdt: Math.round(wall.usdt), left: Math.round(wall.leftUsdt) };
   }),
+  bookRule("H29", ({ repeatedWalls, held }) => {
+    // the Wall already spoken of keeps its card while it stands; else the one pulled most often, then the largest
+    const spokenOf = held && repeatedWalls.find((w) => held.wall === w.side && Number(held.price) >= w.from && Number(held.price) < w.to);
+    const wall = spokenOf ?? repeatedWalls.reduce<(typeof repeatedWalls)[number] | null>(
+      (a, b) => (a && (a.pulls > b.pulls || (a.pulls === b.pulls && a.usdt >= b.usdt)) ? a : b), null);
+    return wall && { wall: wall.side, price: spokenOf ? held!.price : roundPrice(wall.price), usdt: Math.round(wall.usdt), pulls: wall.pulls };
+  }, (p) => `${p.wall}:${p.price}`),
   chartRule("H08", ({ chart, held }) => {
     if (!chart?.fibZone) return null;
     const from = Math.min(...chart.fibZone);

@@ -38,7 +38,7 @@ describe("BookFeed", () => {
 
   test("only a live, recent frame of the symbol is read, and only confirmed Walls", () => {
     const feed = new BookFeed();
-    const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 0, distPct: 1, distAtr: null, absorbSec: null };
+    const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 0, distPct: 1, distAtr: null, absorbSec: null, pulls: 0 };
     feed.update(frame(0, { walls: [{ ...wall, confirmed: false }, { ...wall, confirmed: true }] }), 0);
     expect(feed.read("BTCUSDT", 2000)!.walls).toHaveLength(1);
     expect(feed.read("BTCUSDT", 2001)).toBeNull();
@@ -51,7 +51,7 @@ describe("BookFeed", () => {
 });
 
 test("withoutTrades: from half a second before the Wall was last whole until it was gone, in its bin and on its side", () => {
-  const wall = { side: "ask" as const, from: 5, to: 6, price: 5.5, usdt: 9, leftUsdt: 0, wholeAt: 10_000, goneAt: 10_200 };
+  const wall = { side: "ask" as const, from: 5, to: 6, price: 5.5, usdt: 9, leftUsdt: 0, wholeAt: 10_000, goneAt: 10_200, confirmed: true };
   const asked: unknown[] = [];
   const filled = (sum: number) => (...args: unknown[]) => { asked.push(args); return sum; };
   expect(withoutTrades([wall], filled(0))).toEqual([wall]);
