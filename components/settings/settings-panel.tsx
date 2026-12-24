@@ -262,8 +262,8 @@ function TelegramSettings({ telegram, onChange }: {
           <NumberField label="Telegram: SR не ниже (0–100)" value={telegram.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
           <CheckboxField label="Telegram: только избранное" checked={telegram.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
           <p className="text-muted-foreground">
-            Ценовые алерты приходят всегда. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
-            движения SR почти всегда низкий. Правила, выключенные ниже, и подсказки по графику и стакану не приходят.
+            Ценовые алерты приходят при любых фильтрах. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
+            движения SR почти всегда низкий. Отмена плана приходит, если пришёл его триггер. Правила, выключенные ниже, и подсказки по графику и стакану не приходят.
           </p>
           <div className="flex items-center gap-2">
             <button

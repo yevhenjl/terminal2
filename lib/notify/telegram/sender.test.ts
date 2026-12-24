@@ -11,7 +11,7 @@ type Reply = { status: number; body: unknown } | Error;
 const OK: Reply = { status: 200, body: { ok: true, result: {} } };
 
 /** A Telegram that answers with `replies` in turn, then takes everything. */
-function setup(replies: Reply[] = []) {
+function setup(replies: Reply[] = [], enabled?: () => boolean) {
   const start = Date.now();
   const sent: { at: number; url: string; body: Record<string, unknown> }[] = [];
   const fake = vi.fn(async (url: unknown, init?: RequestInit) => {
@@ -20,7 +20,7 @@ function setup(replies: Reply[] = []) {
     if (reply instanceof Error) throw reply;
     return Response.json(reply.body, { status: reply.status });
   });
-  const sender = new TelegramSender({ token: TOKEN, chatId: "42", fetch: fake as unknown as typeof fetch, log });
+  const sender = new TelegramSender({ token: TOKEN, chatId: "42", fetch: fake as unknown as typeof fetch, log, enabled });
   const send = (name: string, severity: Severity = "critical", urgent = false) =>
     sender.send({ severity, urgent, text: (late) => (late ? `${name} ${late}m` : name) });
   const texts = () => sent.map((s) => String(s.body.text));
@@ -168,4 +168,56 @@ test("a stopped sender sends nothing more", async () => {
   send("c");
   await advance(60_000);
   expect(texts()).toEqual(["a"]);
+});
+
+test("a full queue drops a Signal, never the Price Alert", async () => {
+  const { send, names } = setup();
+  send("first");
+  await advance(0);
+  for (let i = 0; i < CFG.queueMax; i++) send(`c${i}`);
+  send("alert", "critical", true);
+  await advance(6000);
+  expect(names()).toEqual(["first", "alert", "c1"]);
+});
+
+test("«Тест» pressed while a request is on its way that fails: answered, not left waiting behind the retries", async () => {
+  const wait = { status: 429, body: { ok: false, parameters: { retry_after: 600 } } };
+  const paused = setup([wait]);
+  paused.send("a", "critical", true);
+  vi.advanceTimersToNextTimer(); // the request is out, its answer is not in
+  const refused = paused.sender.test("test");
+  await advance(0);
+  expect(await refused).toEqual({ ok: false, error: "Telegram просит подождать" });
+
+  const failing = setup([new TypeError("fetch failed")]);
+  failing.send("a", "critical", true);
+  vi.advanceTimersToNextTimer();
+  const taken = failing.sender.test("test");
+  await advance(5000);
+  expect(await taken).toEqual({ ok: true });
+  expect(failing.texts()).toEqual(["a", "test"]);
+});
+
+test("a message to be tried again keeps its turn: behind the Price Alerts, before the newer ones", async () => {
+  const { send, texts } = setup([new TypeError("fetch failed")]);
+  send("a");
+  await advance(0);
+  send("b");
+  send("alert 1", "critical", true);
+  send("alert 2", "critical", true);
+  await advance(20_000);
+  expect(texts()).toEqual(["a", "alert 1", "alert 2", "a", "b"]);
+});
+
+test("switched off, what is still waiting is dropped, but a test goes", async () => {
+  let on = true;
+  const { sender, send, texts } = setup([], () => on);
+  send("a");
+  await advance(0);
+  send("b");
+  send("alert", "critical", true);
+  on = false;
+  void sender.test("test");
+  await advance(20_000);
+  expect(texts()).toEqual(["a", "test"]);
 });

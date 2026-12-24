@@ -10,14 +10,18 @@ import type { TelegramSender } from "./sender";
  * Hints about a move that has already happened: its coin nearly always carries the «перегрет» penalty, so an SR threshold
  * would silence them. The browser lets every Impulse through for the same reason (`shouldNotify`).
  */
-const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H25", "H28"];
+const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H28"];
+
+/** The Reversal Setup of a Hint: its `eventId` is the Setup's id and the state it entered. */
+const setupOf = ({ eventId = "" }: Hint): string => eventId.slice(0, eventId.lastIndexOf(":"));
 
 /**
  * Whether a server Hint goes to Telegram (PRD §13.2): its rule is on, it is at least as severe as chosen, its coin passes
  * «только избранное» and has SR ≥ the threshold. A Breakout without an SR is judged by its Breakout Strength, as in the
- * browser. Plans that do not pay their costs are left out, as they are silent on the page.
+ * browser. Plans that do not pay their costs are left out, as they are silent on the page. A cancelled plan (H25) is not
+ * asked here: it goes when its Trigger did.
  */
-export function goesToTelegram(hint: Hint, sr: number | undefined, { telegram, hints, favorites }: Pick<Settings, "telegram" | "hints" | "favorites">): boolean {
+function passes(hint: Hint, sr: number | undefined, { telegram, hints, favorites }: Pick<Settings, "telegram" | "hints" | "favorites">): boolean {
   if (!telegram.enabled || !hintRuleSettings(hints, hint.ruleId).enabled || isQuietPlan(hint)) return false;
   if (severityRank(hint.severity) < severityRank(telegram.minSeverity) || !isWatched(hint.symbol, telegram, favorites)) return false;
   if (ANY_SR.includes(hint.ruleId)) return true;
@@ -38,6 +42,9 @@ export class TelegramNotifier {
   private scores: RatingEvent["scores"] = {};
   /** SR of this second's Signals, by the `eventId` of the Hints derived from them. */
   private readonly signalSr = new Map<string, number>();
+
+  /** Reversal Setups whose Trigger went to the chat; in memory, so a restart forgets them. */
+  private readonly triggered = new Set<string>();
 
   constructor(private readonly opts: TelegramNotifierOptions) {}
 
@@ -65,9 +72,17 @@ export class TelegramNotifier {
         const settings = this.opts.settings();
         for (const hint of hints) {
           const sr = this.signalSr.get(hint.eventId ?? "") ?? this.scores[hint.symbol]?.sr;
-          if (goesToTelegram(hint, sr, settings)) sender.send({ severity: hint.severity, text: hintMessage(hint, sr, baseUrl) });
+          if (this.goes(hint, sr, settings)) sender.send({ severity: hint.severity, text: hintMessage(hint, sr, baseUrl) });
         }
       }
     }
   };
+
+  private goes(hint: Hint, sr: number | undefined, settings: Settings): boolean {
+    // whoever heard of a plan has to hear that it is over, whatever the severity; nobody else needs to
+    if (hint.ruleId === "H25") return this.triggered.delete(setupOf(hint)) && settings.telegram.enabled && hintRuleSettings(settings.hints, "H25").enabled;
+    const goes = passes(hint, sr, settings);
+    if (goes && hint.ruleId === "H24") this.triggered.add(setupOf(hint));
+    return goes;
+  }
 }

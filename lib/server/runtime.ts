@@ -41,6 +41,7 @@ import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { TelegramNotifier } from "@/lib/notify/telegram/notifier";
 import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
+import { defaultSettings } from "@/lib/settings/schema";
 import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
 import { settingsDb, settingsStore } from "./settings-store";
@@ -351,9 +352,20 @@ export function telegramSender(): TelegramSender | null {
   if (rt.telegram === undefined) {
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
     const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-    rt.telegram = token && chatId && !fixturesEnabled() ? new TelegramSender({ token, chatId }) : null;
+    rt.telegram = token && chatId && !fixturesEnabled() ? new TelegramSender({ token, chatId, enabled: () => telegramSettings().telegram.enabled }) : null;
   }
   return rt.telegram;
+}
+
+let lastSettings: Settings | null = null;
+/** The settings now; when the database does not answer, the last ones read: a fired Price Alert must not get lost with it. */
+function telegramSettings(): Settings {
+  try {
+    lastSettings = settingsStore().get();
+  } catch (error) {
+    consoleLogger.warn("telegram: settings unreadable, going on with the last ones", { error: String(error) });
+  }
+  return lastSettings ?? defaultSettings();
 }
 
 /** Where the links in Telegram messages lead: `TERMINAL_URL`, or this machine. Telegram drops a link to a host without a dot, so not `localhost`. */
@@ -437,7 +449,7 @@ export function startScreener(): ScreenerEngine {
   if (!rt.stopRegistered) {
     rt.stopRegistered = true;
     const telegram = telegramSender();
-    if (telegram) engine.onEvent(new TelegramNotifier({ sender: telegram, settings: () => settingsStore().get(), baseUrl: terminalUrl() }).handle);
+    if (telegram) engine.onEvent(new TelegramNotifier({ sender: telegram, settings: telegramSettings, baseUrl: terminalUrl() }).handle);
     onShutdown(() => {
       telegram?.stop();
       for (const part of [engine, bybitOi(), oiFallback(), longShortRatios()]) part.stop();

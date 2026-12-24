@@ -24,11 +24,16 @@ interface Item extends TelegramMessage {
   settle?: (result: TestResult) => void;
 }
 
+/** Its turn in the queue: a test, then Price Alerts, then the rest. */
+const turnOf = ({ settle, urgent }: Item): number => (settle ? 0 : urgent ? 1 : 2);
+
 type Answer = { kind: "sent" } | { kind: "wait"; sec: number; error: string } | { kind: "retry" | "refused"; error: string };
 
 export interface TelegramSenderOptions {
   token: string;
   chatId: string;
+  /** Whether the trader still wants messages, asked before each one: what was queued before the switch went off is dropped. */
+  enabled?: () => boolean;
   fetch?: typeof fetch;
   log?: Logger;
 }
@@ -58,10 +63,7 @@ export class TelegramSender {
 
   send(message: TelegramMessage): void {
     if (this.stopped) return;
-    const item: Item = { ...message, at: Date.now() };
-    const before = message.urgent ? this.queue.findIndex((i) => !i.urgent) : -1;
-    if (before < 0) this.queue.push(item);
-    else this.queue.splice(before, 0, item);
+    this.insert({ ...message, at: Date.now() }, "last");
     if (this.queue.length > CFG.queueMax) this.dropLeast();
     this.schedule();
   }
@@ -74,7 +76,7 @@ export class TelegramSender {
       return Promise.resolve({ ok: false, error: `${this.lastError ?? "лимит сообщений"}, следующая попытка через ${Math.ceil(waitMs / 1000)} с` });
     }
     return new Promise((settle) => {
-      this.queue.unshift({ severity: "critical", urgent: true, text: () => text, at: Date.now(), settle });
+      this.insert({ severity: "critical", urgent: true, text: () => text, at: Date.now(), settle }, "last");
       this.schedule();
     });
   }
@@ -88,14 +90,29 @@ export class TelegramSender {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    for (const item of this.queue) item.settle?.({ ok: false, error: "сервер останавливается" });
+    this.failTests("сервер останавливается");
     this.queue = [];
   }
 
+  /** Puts an item among those of its turn: a new one last, one to be tried again first. */
+  private insert(item: Item, place: "first" | "last"): void {
+    const turn = turnOf(item);
+    const next = this.queue.findIndex((i) => (place === "first" ? turnOf(i) >= turn : turnOf(i) > turn));
+    this.queue.splice(next < 0 ? this.queue.length : next, 0, item);
+  }
+
+  /** The oldest of the least severe; a Price Alert only when nothing else is left. */
   private dropLeast(): void {
-    const least = Math.min(...this.queue.map((i) => severityRank(i.severity)));
-    const [dropped] = this.queue.splice(this.queue.findIndex((i) => severityRank(i.severity) === least), 1);
-    dropped.settle?.({ ok: false, error: "очередь переполнена" });
+    const turn = Math.max(...this.queue.map(turnOf));
+    const rest = this.queue.filter((i) => turnOf(i) === turn);
+    const least = Math.min(...rest.map((i) => severityRank(i.severity)));
+    this.queue.splice(this.queue.indexOf(rest.find((i) => severityRank(i.severity) === least)!), 1);
+  }
+
+  /** The tests that wait get their answer now. */
+  private failTests(error: string): void {
+    for (const item of this.queue) item.settle?.({ ok: false, error });
+    this.queue = this.queue.filter((i) => !i.settle);
   }
 
   /** The first moment the limits allow another request. */
@@ -121,6 +138,7 @@ export class TelegramSender {
     const now = Date.now();
     // a Signal of the 5m chart is worth nothing by then; a queue that waited out an outage would only bury the new ones
     this.queue = this.queue.filter((i) => i.urgent || now - i.at < CFG.staleMin * MIN_MS);
+    if (this.opts.enabled?.() === false) this.queue = this.queue.filter((i) => i.settle);
     const item = this.queue.shift();
     if (!item) return;
     this.sending = item;
@@ -146,9 +164,10 @@ export class TelegramSender {
       const { firstSec, maxSec } = CFG.retry;
       const pauseSec = answer.kind === "wait" ? answer.sec : Math.min(firstSec * 2 ** (this.failures - 1), maxSec);
       this.pausedUntil = Date.now() + pauseSec * 1000;
+      if (pauseSec > CFG.testMaxWaitSec) this.failTests(answer.error); // pressed while this request was on its way
     }
     if (item.settle) item.settle({ ok: false, error: answer.error });
-    else if (answer.kind !== "refused" && !this.stopped) this.queue.unshift(item);
+    else if (answer.kind !== "refused" && !this.stopped) this.insert(item, "first");
   }
 
   private async post(text: string): Promise<Answer> {

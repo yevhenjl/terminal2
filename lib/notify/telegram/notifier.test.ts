@@ -76,13 +76,19 @@ test("only critical by default; the severity, favorites and a rule's switch are 
   expect(count({ notify: { ...defaultSettings().notify, favoritesOnly: true } })).toEqual(["critical"]);
 });
 
-test("a plan that does not pay its costs is left out", () => {
-  const { hint, sent } = setup({ telegram: { ...defaultSettings().telegram, minSeverity: "info" } });
-  const cancelled = (extra: object) => makeHint({ ruleId: "H25", ts, symbol: "BTCUSDT", tf: "1m", payload: { side: "short", price: 100, ...extra } });
-  hint(cancelled({ unpaid: 1 }));
-  expect(sent).toHaveLength(0);
-  hint(cancelled({}));
+test("a plan's cancellation goes when its Trigger did; a plan that does not pay its costs is left out", () => {
+  const plan = (ruleId: "H24" | "H25", id: string, extra: object = {}) => makeHint({
+    ruleId, ts, symbol: "BTCUSDT", tf: "1m", eventId: `${id}:${ruleId === "H24" ? "trigger" : "cancelled"}`, ...(ruleId === "H24" && { severity: "critical" }),
+    payload: { side: "short", price: 100, entry: 100, sl: 101, tp1: 98, rr: 2, e: 70, ...extra },
+  });
+  const { hint, sent } = setup();
+  hint(plan("H24", "r:1"), plan("H24", "r:2", { unpaid: 1 }));
   expect(sent).toHaveLength(1);
+  hint(plan("H25", "r:2", { unpaid: 1 }), plan("H25", "r:3"));
+  expect(sent).toHaveLength(1);
+  hint(plan("H25", "r:1"));
+  expect(sent).toHaveLength(2);
+  expect(sent[1].text(0)).toContain("отменён");
 });
 
 test("a Price Alert goes once, ahead of the others and past every filter, with its note as plain text", () => {
