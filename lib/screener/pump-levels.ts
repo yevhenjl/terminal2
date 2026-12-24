@@ -28,6 +28,8 @@ interface Pump {
   levels: { periodT: number; list: readonly PumpLevel[] } | null;
   loading: boolean;
   retryAt: number;
+  /** Since when the coin is no pump any more; null while it is one. */
+  goneAt: number | null;
 }
 
 /** What the watch reads of a pump: the coin's row in the «Импульс» table, or its rise where the row is of a fall (`PumpRise`). */
@@ -114,13 +116,14 @@ export class PumpLevelWatch {
   step(ts: number, rows: readonly PumpRow[], market: (symbol: string) => PumpMarket | null): Hint[] {
     this.forget(ts);
     const up = new Map(rows.filter((r) => r.side === "long" && r.state !== "expired").map((r) => [r.symbol, r]));
-    for (const symbol of this.pumps.keys()) if (!up.has(symbol)) this.pumps.delete(symbol);
+    for (const [symbol, pump] of this.pumps) if (!up.has(symbol)) this.pause(symbol, pump, ts, market(symbol)?.price ?? null);
     const hints: Hint[] = [];
     for (const [symbol, row] of up) {
       const now = market(symbol);
       if (!now) continue;
       let pump = this.pumps.get(symbol);
-      if (!pump) this.pumps.set(symbol, (pump = { price: startOf(row, now, ts), levels: null, loading: false, retryAt: 0 }));
+      if (!pump) this.pumps.set(symbol, (pump = { price: startOf(row, now, ts), levels: null, loading: false, retryAt: 0, goneAt: null }));
+      pump.goneAt = null;
       // the closing kline of the last period is final a little after the new one opens; until then no level is certain
       const periodT = periodStart(HTF, ts);
       if (pump.levels?.periodT !== periodT) {
@@ -135,6 +138,16 @@ export class PumpLevelWatch {
       this.remember(symbol, level, ts);
     }
     return hints;
+  }
+
+  /**
+   * A pump that is over is remembered for the length of its window: a rise that comes back around 5% is the same one, and the
+   * levels it is already above are no news. Only the way down is followed, so a level reached anew from below still is.
+   */
+  private pause(symbol: string, pump: Pump, ts: number, price: number | null): void {
+    pump.goneAt ??= ts;
+    if (ts - pump.goneAt > DEFAULTS.screener.impulse.windowSec * 1000) this.pumps.delete(symbol);
+    else if (price !== null) pump.price = Math.min(pump.price, price);
   }
 
   private load(symbol: string, pump: Pump, periodT: number, ts: number, tickSize: string): void {

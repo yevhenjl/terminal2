@@ -319,8 +319,8 @@ export const DEFAULTS = {
       retrySec: 15,
       // an Impulse first seen this long after it was raised was taken back from the journal
       restoredSec: 5,
-      // a rise of 5% whose coin has the row of a larger fall is watched this long after it was last 5%: enough for its
-      // 4h candles to load, also at the second try
+      // a rise of 5% whose coin has the row of a larger fall is watched this long after it was last 5%: enough
+      // for its 4h candles to load unless the REST budget is spent
       riseKeepSec: 30,
       // the price this far above a level, %, has «gone past» it rather than «come to» it (words only)
       pastPct: 1,

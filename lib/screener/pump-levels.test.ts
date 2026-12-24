@@ -144,3 +144,20 @@ test("a rise is a row from 5% on, and for 30 s after it was last 5%", () => {
   expect(rise.row("NOTUSDT", START + 50_000)).not.toBeNull();
   expect(rise.row("NOTUSDT", START + 51_000)).toBeNull();
 });
+
+test("a rise that lapses and comes back is the same pump: no level it was above all the time, but one reached anew", async () => {
+  const { at, loadKlines, skip } = setup();
+  // the PH is passed with the zone, which is nearer and told
+  expect((await at([45_300, 45_300, 45_810])).map((h) => h.payload.level)).toEqual(["zone"]);
+  await at([45_600, 45_600], []);
+  expect(await at([45_610, 45_650])).toEqual([]);
+  await at([45_350], []); // back under the PH
+  expect((await at([45_410])).map((h) => h.payload.level)).toEqual(["PH"]);
+  expect(loadKlines).toHaveBeenCalledTimes(1);
+
+  await at([45_410], []);
+  skip(301_000);
+  await at([45_410], []);
+  await at([45_410]);
+  expect(loadKlines).toHaveBeenCalledTimes(2); // forgotten after the 5 minutes of the window
+});
