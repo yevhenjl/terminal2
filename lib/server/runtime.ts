@@ -38,6 +38,8 @@ import { RatingSnapshots } from "@/lib/rating/snapshots";
 import { HintJournal } from "@/lib/hints/journal";
 import { LiquidationStore } from "@/lib/liquidations/store";
 import { LiquidationTracker } from "@/lib/liquidations/tracker";
+import { TelegramNotifier } from "@/lib/notify/telegram/notifier";
+import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
 import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
@@ -72,6 +74,8 @@ interface Runtime {
   hints: HintJournal | null;
   alerts: AlertWatcher | null;
   backtests: BacktestRunner | null;
+  /** Null when it is not configured, undefined before the first look. */
+  telegram: TelegramSender | null | undefined;
   /** `startScreener` ran: its stop is registered for the shutdown. */
   stopRegistered: boolean;
 }
@@ -94,6 +98,7 @@ function runtime(): Runtime {
     hints: null,
     alerts: null,
     backtests: null,
+    telegram: undefined,
     stopRegistered: false,
   });
 }
@@ -337,6 +342,30 @@ export function backtestRunner(): BacktestRunner {
   return rt.backtests;
 }
 
+/**
+ * Telegram (PRD §13.2), one sender per process; null without `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and with
+ * FIXTURES=1, when nothing may leave the process.
+ */
+export function telegramSender(): TelegramSender | null {
+  const rt = runtime();
+  if (rt.telegram === undefined) {
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+    rt.telegram = token && chatId && !fixturesEnabled() ? new TelegramSender({ token, chatId }) : null;
+  }
+  return rt.telegram;
+}
+
+/** Where the links in Telegram messages lead: `TERMINAL_URL`, or this machine. Telegram drops a link to a host without a dot, so not `localhost`. */
+function terminalUrl(): string {
+  const local = `http://127.0.0.1:${process.env.PORT || 3000}`;
+  const url = process.env.TERMINAL_URL?.trim().replace(/\/+$/, "");
+  if (!url) return local;
+  if (/^https?:\/\//.test(url) && URL.canParse(url)) return url;
+  consoleLogger.warn("telegram: TERMINAL_URL is not an http(s) address, links lead to this machine", { url });
+  return local;
+}
+
 /** Focus (PRD §3): the symbols on the trader's charts, as `POST /api/focus` reported them. */
 export function focusStore(): FocusStore {
   return runtime().focus;
@@ -407,7 +436,10 @@ export function startScreener(): ScreenerEngine {
   const rt = runtime();
   if (!rt.stopRegistered) {
     rt.stopRegistered = true;
+    const telegram = telegramSender();
+    if (telegram) engine.onEvent(new TelegramNotifier({ sender: telegram, settings: () => settingsStore().get(), baseUrl: terminalUrl() }).handle);
     onShutdown(() => {
+      telegram?.stop();
       for (const part of [engine, bybitOi(), oiFallback(), longShortRatios()]) part.stop();
     });
   }

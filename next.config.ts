@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FIXTURES: process.env.FIXTURES === "1" ? "1" : "",
     NEXT_PUBLIC_FIXTURES_SPEED: process.env.FIXTURES_SPEED ?? "",
   },
+  // The links in Telegram messages lead to 127.0.0.1 (Telegram drops links to `localhost`): `next dev` must serve it too
+  allowedDevOrigins: ["127.0.0.1"],
   // The restart e2e test runs a second dev server next to Playwright's own; each needs its own build folder
   distDir: process.env.NEXT_DIST_DIR || ".next",
   typescript: { tsconfigPath: process.env.NEXT_TSCONFIG || "tsconfig.json" },

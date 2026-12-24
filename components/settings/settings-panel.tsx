@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import type { SoundKind } from "@/lib/notify/filter";
 import { notificationPermission, requestNotificationPermission, type Permission } from "@/lib/notify/notifier";
+import { useTelegram } from "@/lib/notify/telegram/use-telegram";
 import { DEFAULTS } from "@/config/defaults";
 import { HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings } from "@/lib/hints/rules";
 import { SEVERITY_STYLE } from "@/lib/hints/style";
@@ -107,6 +108,7 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
       />
 
       <NotifySettings notify={settings.notify} onChange={(notify) => onChange({ notify })} onTestSound={onTestSound} />
+      <TelegramSettings telegram={settings.telegram} onChange={(telegram) => onChange({ telegram })} />
       <HintSettings hints={settings.hints} onChange={(hints) => onChange({ hints })} />
 
       {saveError && (
@@ -228,6 +230,57 @@ function NotifySettings({ notify, onChange, onTestSound }: {
 }
 
 const SEVERITIES: Severity[] = ["info", "warning", "critical"];
+
+/**
+ * «Telegram» (PRD §13.2, ticket 46): the filters of the messages the server sends, apart from the browser's, and a test
+ * message. Without the token and the chat in the server's environment there is nothing to set, only how to turn it on.
+ */
+function TelegramSettings({ telegram, onChange }: {
+  telegram: Settings["telegram"]; onChange: (telegram: Settings["telegram"]) => void;
+}) {
+  const { status, test, testing, result } = useTelegram();
+  const set = (patch: Partial<Settings["telegram"]>) => onChange({ ...telegram, ...patch });
+  const known = typeof status === "object" ? status : null;
+  return (
+    <fieldset className="flex flex-col gap-3 border-t border-border pt-3 text-xs" data-testid="telegram-settings">
+      <legend className="font-semibold">Уведомления в Telegram</legend>
+      {status === "unknown" && <p className="text-muted-foreground">Сервер терминала не отвечает</p>}
+      {known && !known.configured && (
+        <p className="text-muted-foreground">
+          Не подключено. Задайте <code>TELEGRAM_BOT_TOKEN</code> и <code>TELEGRAM_CHAT_ID</code> в <code>.env.local</code> и
+          перезапустите сервер, шаги описаны в README.
+        </p>
+      )}
+      {known?.configured && (
+        <>
+          <CheckboxField label="Присылать, и при закрытой вкладке" checked={telegram.enabled} onChange={(enabled) => set({ enabled })} />
+          <SelectField
+            label="Подсказки от важности" value={telegram.minSeverity}
+            options={SEVERITIES.map((s) => [s, SEVERITY_STYLE[s].label])}
+            onChange={(minSeverity) => set({ minSeverity })}
+          />
+          <NumberField label="Telegram: SR не ниже (0–100)" value={telegram.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
+          <CheckboxField label="Telegram: только избранное" checked={telegram.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
+          <p className="text-muted-foreground">
+            Ценовые алерты приходят всегда. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
+            движения SR почти всегда низкий. Правила, выключенные ниже, и подсказки по графику и стакану не приходят.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button" onClick={test} disabled={testing} aria-label="Тест Telegram"
+              className="rounded-md border border-input px-2 py-1 text-foreground disabled:opacity-50"
+            >
+              Тест
+            </button>
+            <span role="status" data-testid="telegram-test-result" className={result && !result.ok ? "text-red-500" : "text-muted-foreground"}>
+              {testing ? "Отправляю…" : result ? (result.ok ? "Отправлено, проверьте чат" : result.error) : known.lastError && `Последняя ошибка: ${known.lastError}`}
+            </span>
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
 
 /**
  * «Подсказки» (PRD §11.1), a row per rule: on / off, its sound, and the least severity that gets a card and a sound (a

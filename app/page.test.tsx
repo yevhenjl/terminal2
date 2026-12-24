@@ -80,6 +80,16 @@ test("a link from the backtest opens its coin on 5m at the moment of the Signal,
   expect(window.location.search).toBe("");
 });
 
+test("a link from Telegram opens its coin on its timeframe, without a moment to scroll to", async () => {
+  stored = { ...defaultSettings(), lastSymbol: "ETHUSDT", defaultTf: "5m" };
+  window.history.replaceState(null, "", "/?symbol=SOLUSDT&tf=15m");
+  render(<Home />);
+  await screen.findByTestId("candle-chart");
+  expect(chartProps.mock.calls.every(([p]) => p.symbol === "SOLUSDT" && p.tf === "15m")).toBe(true);
+  expect(chartProps.mock.lastCall![0]).toMatchObject({ scrollTo: null, moment: null });
+  expect(window.location.search).toBe("");
+});
+
 test("switching the timeframe saves it as the last timeframe", async () => {
   render(<Home />);
   await screen.findByTestId("candle-chart");

@@ -52,8 +52,11 @@ export const settingsSchema = {
   srThresholds,
   takerFeeBps: finite.min(0).max(100),
   notify: z.object({
-    browser: z.boolean(), telegram: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
+    browser: z.boolean(), minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
     sound: z.boolean(), volume: finite.min(0).max(1),
+  }),
+  telegram: z.object({
+    enabled: z.boolean(), minSeverity: severity, minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
   }),
   layout: z.enum(["1x1", "2x2"]),
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
@@ -106,8 +109,12 @@ export function defaultSettings(): Settings {
     srThresholds: defaultSrThresholds(),
     takerFeeBps: DEFAULTS.fee.takerBps,
     notify: {
-      browser: true, telegram: false, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false,
+      browser: true, minSr: DEFAULTS.notify.browser.minSr, favoritesOnly: false,
       sound: true, volume: DEFAULTS.notify.browser.volume,
+    },
+    // on: the token and the chat in the environment are the switch (PRD §13.2)
+    telegram: {
+      enabled: true, minSeverity: DEFAULTS.notify.telegram.minSeverity, minSr: DEFAULTS.notify.telegram.minSr, favoritesOnly: false,
     },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,

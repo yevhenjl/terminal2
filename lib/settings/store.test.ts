@@ -54,8 +54,15 @@ test("a later update replaces the earlier value of the same key", () => {
 
 test("nested values are replaced as a whole, not merged", () => {
   const store = memoryStore();
-  const notify = { browser: false, telegram: true, minSr: 80, favoritesOnly: true, sound: false, volume: 0.3 };
+  const notify = { browser: false, minSr: 80, favoritesOnly: true, sound: false, volume: 0.3 };
   expect(store.update({ notify }).notify).toEqual(notify);
+});
+
+test("`notify` as stored before ticket 46, with a Telegram switch in it, keeps the trader's other choices", () => {
+  const store = memoryStore();
+  const notify = { browser: false, minSr: 80, favoritesOnly: true, sound: false, volume: 0.3 };
+  store.update({ notify: { ...notify, telegram: false } as never });
+  expect(store.get().notify).toEqual(notify);
 });
 
 test("reset returns a key to its default", () => {

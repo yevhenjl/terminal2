@@ -800,6 +800,16 @@ export const DEFAULTS = {
       minSr: 75,
       minSeverity: "critical" as Severity,
       rate: { minIntervalMs: 3000, maxPerMin: 20 },
+      // Above this many waiting messages the oldest of the lowest severity is dropped
+      queueMax: 100,
+      // A message that waited this long says so; after staleMin it is not sent at all, unless it is a Price Alert
+      lateFromMin: 2,
+      staleMin: 10,
+      timeoutSec: 10,
+      // Pause after a network or server error, doubled with every further one
+      retry: { firstSec: 5, maxSec: 60 },
+      // «Тест» answers at once instead of waiting out a longer pause
+      testMaxWaitSec: 10,
     },
   },
 

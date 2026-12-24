@@ -1,0 +1,100 @@
+import { expect, test } from "vitest";
+import { fire } from "@/lib/alerts/crossing";
+import { alertHint } from "@/lib/hints/derived";
+import { makeHint } from "@/lib/hints/rules";
+import type { EngineEvent } from "@/lib/screener/engine";
+import { defaultSettings } from "@/lib/settings/schema";
+import type { PriceAlert, Settings } from "@/lib/types";
+import type { TelegramMessage } from "./sender";
+import { TelegramNotifier } from "./notifier";
+
+const ts = 1_800_000_000_000;
+const URL_BASE = "http://127.0.0.1:3000";
+
+function setup(over: Partial<Settings> = {}) {
+  const sent: TelegramMessage[] = [];
+  const settings = { ...defaultSettings(), ...over };
+  const notifier = new TelegramNotifier({ sender: { send: (m) => sent.push(m) }, settings: () => settings, baseUrl: URL_BASE });
+  const hint = (...hints: ReturnType<typeof makeHint>[]) => notifier.handle({ type: "hint", data: { ts, hints, ended: [] } });
+  const rating = (scores: Record<string, number>) => notifier.handle({
+    type: "rating", data: { scores: Object.fromEntries(Object.entries(scores).map(([s, sr]) => [s, { sr, side: "long" }])) },
+  } as unknown as EngineEvent);
+  const confirmedSignal = (symbol: string, sr?: number) => notifier.handle({
+    type: "signal", data: { ts, signal: { id: `b-${symbol}`, ts, symbol, kind: "breakout15m", side: "long", state: "confirmed", ...(sr !== undefined && { sr }) } },
+  });
+  return { notifier, sent, hint, rating, confirmedSignal, texts: () => sent.map((m) => m.text(0)) };
+}
+const confirmed = (symbol: string, strength = 60) => makeHint({
+  ruleId: "H03", ts, symbol, tf: "15m", eventId: `b-${symbol}:confirmed`, payload: { side: "long", level: 100, rvol: 2.4, strength },
+});
+const impulse = (symbol: string) => makeHint({ ruleId: "H05", ts, symbol, tf: "5m", eventId: `i-${symbol}`, payload: { side: "long", pct: 6.2 } });
+const cascade = (symbol: string) => makeHint({ ruleId: "H11", ts, symbol, payload: { liquidated: "long", usdt: 2_000_000 } });
+
+test("a confirmed Breakout reads as in PRD §13.2, with the SR of its own Signal and a link to the chart", () => {
+  const { hint, rating, confirmedSignal, texts } = setup();
+  rating({ BTCUSDT: 60 });
+  confirmedSignal("BTCUSDT", 82.3);
+  hint(confirmed("BTCUSDT"));
+  expect(texts()).toEqual([
+    `⚡ <b>BTCUSDT</b> 15m · Пробой вверх подтверждён · SR 82 · объём ×2.4\n<a href="${URL_BASE}/?symbol=BTCUSDT&amp;tf=15m">Открыть график</a>`,
+  ]);
+});
+
+test("defaults: a Breakout needs SR ≥ 75, or Strength without an SR; an Impulse goes with any SR", () => {
+  const { hint, rating, texts } = setup();
+  rating({ AUSDT: 74.9, BUSDT: 75, CUSDT: 20 });
+  hint(confirmed("AUSDT", 99), confirmed("BUSDT"), impulse("CUSDT"), confirmed("DUSDT", 80), confirmed("EUSDT", 70));
+  expect(texts().map((t) => t.split("\n")[0])).toEqual([
+    "⚡ <b>BUSDT</b> 15m · Пробой вверх подтверждён · SR 75 · объём ×2.4",
+    "⚡ <b>CUSDT</b> 5m · Импульс +6.2% за 5 мин, риск отката · SR 20",
+    "⚡ <b>DUSDT</b> 15m · Пробой вверх подтверждён · сила 80 · объём ×2.4",
+  ]);
+});
+
+test("another critical Hint is judged by the last rating; a coin without an SR is left out", () => {
+  const { hint, rating, texts } = setup();
+  rating({ AUSDT: 80 });
+  hint(cascade("AUSDT"), cascade("BUSDT"));
+  expect(texts()).toHaveLength(1);
+  expect(texts()[0]).toContain("Каскад ликвидаций лонгов");
+});
+
+test("only critical by default; the severity, favorites and a rule's switch are respected", () => {
+  const warning = makeHint({ ruleId: "H28", ts, symbol: "SOLUSDT", tf: "5m", payload: { symbol: "SOLUSDT", level: "PH", from: 100, to: 100, beyond: 0, tf: "4h" } });
+  const base = defaultSettings().telegram;
+  const count = (over: Partial<Settings>) => {
+    const { hint, sent } = setup(over);
+    hint(warning, impulse("ETHUSDT"));
+    return sent.map((m) => m.severity);
+  };
+  expect(count({})).toEqual(["critical"]);
+  expect(count({ telegram: { ...base, minSeverity: "warning" } })).toEqual(["warning", "critical"]);
+  expect(count({ telegram: { ...base, minSeverity: "warning", favoritesOnly: true }, favorites: ["SOLUSDT"] })).toEqual(["warning"]);
+  expect(count({ hints: { H05: { enabled: false, sound: false, minSeverity: "info" } } })).toEqual([]);
+  expect(count({ telegram: { ...base, enabled: false } })).toEqual([]);
+  // the browser's own «только избранное» is another setting
+  expect(count({ notify: { ...defaultSettings().notify, favoritesOnly: true } })).toEqual(["critical"]);
+});
+
+test("a plan that does not pay its costs is left out", () => {
+  const { hint, sent } = setup({ telegram: { ...defaultSettings().telegram, minSeverity: "info" } });
+  const cancelled = (extra: object) => makeHint({ ruleId: "H25", ts, symbol: "BTCUSDT", tf: "1m", payload: { side: "short", price: 100, ...extra } });
+  hint(cancelled({ unpaid: 1 }));
+  expect(sent).toHaveLength(0);
+  hint(cancelled({}));
+  expect(sent).toHaveLength(1);
+});
+
+test("a Price Alert goes once, ahead of the others and past every filter, with its note as plain text", () => {
+  const { notifier, sent, hint } = setup({ telegram: { enabled: true, minSeverity: "critical", minSr: 100, favoritesOnly: true } });
+  const alert: PriceAlert = { id: "a", symbol: "龙虾USDT", kind: "cross", trigger: "close", tf: "1h", repeat: false, price: 0.5, note: "<b>шорт</b> & стоп", createdTs: 0, active: true };
+  const firing = fire(alert, ts, "short", 0.49);
+  notifier.handle({ type: "alert", data: firing });
+  hint(alertHint(firing));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ urgent: true, severity: "critical" });
+  expect(sent[0].text(3)).toBe(
+    `🔔 Алерт <b>龙虾USDT</b>: закрытие 1h ниже 0.5 · &lt;b&gt;шорт&lt;/b&gt; &amp; стоп · 3 мин назад\n`
+    + `<a href="${URL_BASE}/?symbol=${encodeURIComponent("龙虾")}USDT&amp;tf=1h">Открыть график</a>`,
+  );
+});

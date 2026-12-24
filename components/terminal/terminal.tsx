@@ -18,6 +18,7 @@ import { TradeTape } from "@/components/terminal/trade-tape";
 import { useAlerts } from "@/lib/alerts/use-alerts";
 import { useTapeStore } from "@/lib/tape/use-tape";
 import type { FeedStatus } from "@/lib/chart/candle-feed";
+import { chartFromSearch } from "@/lib/chart/chart-link";
 import { momentFromSearch, type ChartMoment } from "@/lib/chart/moment";
 import { isEditableTarget, tfForHotkey } from "@/lib/chart/hotkeys";
 import { precisionFromTickSize } from "@/lib/chart/price-format";
@@ -49,15 +50,17 @@ export function Terminal() {
   const { settings, loadFailed, saveError, update } = useSettings();
   // A trade of a backtest opens its coin at the moment of its Signal (PRD §12.5), on 5m: the trade was entered there
   const [moment] = useState(() => (typeof window === "undefined" ? null : momentFromSearch(window.location.search)));
-  const [opened, setOpened] = useState(moment === null);
+  // A Telegram message opens its coin on its timeframe (PRD §13.2)
+  const [link] = useState(() => (typeof window === "undefined" ? null : moment ? { symbol: moment.symbol, tf: "5m" as const } : chartFromSearch(window.location.search)));
+  const [opened, setOpened] = useState(link === null);
   const loaded = settings !== null;
   useEffect(() => {
-    if (!moment || !loaded) return;
-    update({ lastSymbol: moment.symbol, defaultTf: "5m" });
+    if (!link || !loaded) return;
+    update({ lastSymbol: link.symbol, ...(link.tf && { defaultTf: link.tf }) });
     window.history.replaceState(null, "", window.location.pathname); // a reload shows the market now
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the chart must not open on the last symbol first
     setOpened(true);
-  }, [moment, loaded, update]);
+  }, [link, loaded, update]);
   if (!settings || !opened) return <TerminalSkeleton />;
   return <TerminalView settings={settings} loadFailed={loadFailed} saveError={saveError} update={update} moment={moment} />;
 }
