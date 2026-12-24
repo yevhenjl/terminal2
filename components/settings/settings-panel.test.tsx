@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DEFAULTS } from "@/config/defaults";
 import { defaultSettings } from "@/lib/settings/schema";
 import { SettingsPanel } from "./settings-panel";
 
-afterEach(cleanup);
+// `/api/telegram`: not set up, unless a test says otherwise
+const telegram = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+beforeEach(() => {
+  telegram.mockImplementation(async () => Response.json({ configured: false, queued: 0, lastError: null }));
+  vi.stubGlobal("fetch", telegram);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const setup = (over: Partial<Parameters<typeof SettingsPanel>[0]> = {}) => {
   const onChange = vi.fn();
@@ -179,4 +185,28 @@ test("weights of E from a backtest can be given back; without them there is noth
   const { onChange } = setup({ settings: { ...defaultSettings(), reversalWeights: { runId: "r1", weights: { ...DEFAULTS.reversal.weights, candle: 50 }, trainedFrom: 1, trainedTo: 2 } } });
   fireEvent.click(screen.getByRole("button", { name: "Веса оценки истощения E по умолчанию" }));
   expect(onChange).toHaveBeenCalledWith({ reversalWeights: null });
+});
+
+test("Telegram: without a token the panel says how to turn it on, and there is nothing to set", async () => {
+  setup();
+  expect((await screen.findByText(/Не подключено/)).textContent).toContain("TELEGRAM_BOT_TOKEN");
+  expect(screen.queryByRole("button", { name: "Тест Telegram" })).toBeNull();
+});
+
+test("Telegram: its filters are its own, and «Тест» shows what Telegram answered", async () => {
+  telegram.mockImplementation(async (_url, init) => (init?.method === "POST"
+    ? Response.json({ error: "Чат не найден" }, { status: 502 })
+    : Response.json({ configured: true, queued: 0, lastError: null })));
+  const { onChange } = setup();
+  const base = defaultSettings().telegram;
+  fireEvent.change(await screen.findByLabelText("Подсказки от важности"), { target: { value: "warning" } });
+  expect(onChange).toHaveBeenCalledWith({ telegram: { ...base, minSeverity: "warning" } });
+  fireEvent.click(screen.getByLabelText("Telegram: только избранное"));
+  expect(onChange).toHaveBeenLastCalledWith({ telegram: { ...base, favoritesOnly: true } });
+
+  fireEvent.click(screen.getByRole("button", { name: "Тест Telegram" }));
+  expect(await screen.findByText("Чат не найден")).toBeDefined();
+  telegram.mockImplementation(async () => Response.json({ ok: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Тест Telegram" }));
+  expect(await screen.findByText(/Отправлено/)).toBeDefined();
 });
