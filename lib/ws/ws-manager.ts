@@ -72,6 +72,8 @@ export interface WsManagerOptions {
    * replaced; the watchdog cannot see that, the messages keep coming.
    */
   lagOf?: (message: unknown) => number | null;
+  /** Runs before a late connection is replaced, e.g. to compare the clocks again; it goes only if its data is still late after. */
+  confirmLag?: () => Promise<unknown>;
 }
 
 /** What `/api/health` reports per route (PRD §15 «Наблюдаемость»). */
@@ -83,7 +85,7 @@ export interface WsRouteHealth<R extends string = WsRoute> {
   /** Connections that carried data and then were lost (not the failed attempts after one, not planned reconnects). */
   drops: number;
   lastDropAt: number | null;
-  /** How late the newest message was, ms; null when unknown (`lagOf`). */
+  /** How old the newest data is by the exchange's clock, ms, silence included; null when unknown (`lagOf`). */
   lagMs: number | null;
   /** Connections replaced because their data came too late (`ws.lag`); not among the drops. */
   lagReconnects: number;
@@ -123,6 +125,8 @@ interface Route<R extends string> {
   lagAt: number;
   /** Since when the data of this connection has come too late; null when it is on time. */
   lateSince: number | null;
+  /** `confirmLag` for this lag: not asked, running, or done. */
+  lagConfirm: "none" | "running" | "done";
   lagReconnects: number;
   lagReconnectAt: number;
   /** Outgoing messages waiting for a free slot in the per-second budget. */
@@ -200,8 +204,13 @@ export class WsManager<R extends string = WsRoute> {
     return [...this.routes.values()].map((r) => ({
       route: r.route, status: r.status, lastMessageAt: r.lastMessageAt, streams: r.streams.size,
       drops: r.drops, lastDropAt: r.lastDropAt,
-      lagMs: r.lagMs, lagReconnects: r.lagReconnects,
+      lagMs: this.dataAgeMs(r.route), lagReconnects: r.lagReconnects,
     }));
+  }
+
+  /** How late the newest message of `route` that says so came, ms; null when unknown (`lagOf`). */
+  lagMs(route: R): number | null {
+    return this.routes.get(route)?.lagMs ?? null;
   }
 
   /** How old the newest data of `route` is by the exchange's clock, ms, silence included; null when unknown (`lagOf`). */
@@ -225,7 +234,7 @@ export class WsManager<R extends string = WsRoute> {
       r = {
         route, status: "idle", socket: null, streams: new Map(), listeners: new Set(), onServer: new Set(), pending: new Map(),
         attempt: 0, failedSinceData: false, connectedBefore: false, drops: 0, lastDropAt: null, dataSeen: false, lastMessageAt: null,
-        lagMs: null, lagAt: 0, lateSince: null, lagReconnects: 0, lagReconnectAt: -Infinity, queue: [], sentAt: [], nextId: 1,
+        lagMs: null, lagAt: 0, lateSince: null, lagConfirm: "none", lagReconnects: 0, lagReconnectAt: -Infinity, queue: [], sentAt: [], nextId: 1,
         reconnectTimer: null, syncTimer: null, sendTimer: null, watchdogTimer: null, probeTimer: null, heartbeatTimer: null, plannedTimer: null,
       };
       this.routes.set(route, r);
@@ -308,6 +317,7 @@ export class WsManager<R extends string = WsRoute> {
     r.attempt = 0;
     r.failedSinceData = false;
     r.dataSeen = true;
+    this.measureLag(r, message); // first, so a listener can ask how old what it gets is
     for (const listener of r.listeners) {
       try {
         listener(message);
@@ -315,28 +325,52 @@ export class WsManager<R extends string = WsRoute> {
         this.log.warn("ws: listener failed", { route: r.route, error: String(error) });
       }
     }
-    this.checkLag(r, message);
+    this.replaceIfLate(r);
   }
 
-  /** Replaces a connection whose data has come too late for a while (`ws.lag`). */
-  private checkLag(r: Route<R>, message: unknown): void {
+  private measureLag(r: Route<R>, message: unknown): void {
     const lagMs = this.opts.lagOf?.(message) ?? null;
     if (lagMs === null) return;
     const now = Date.now();
+    // two late messages with a silence between them do not make a lag that lasted
+    const silent = now - r.lagAt > CFG.lag.holdSec * 1000;
     r.lagMs = lagMs;
     r.lagAt = now;
-    if (lagMs <= CFG.lag.maxSec * 1000) {
-      r.lateSince = null;
+    if (lagMs <= CFG.lag.maxSec * 1000) this.clearLate(r);
+    else if (r.lateSince === null || silent) r.lateSince = now;
+  }
+
+  private clearLate(r: Route<R>): void {
+    r.lateSince = null;
+    r.lagConfirm = "none";
+  }
+
+  /** Replaces a connection whose data has come too late for a while (`ws.lag`). */
+  private replaceIfLate(r: Route<R>): void {
+    const { socket, lagMs } = r;
+    if (r.lateSince === null || !socket) return;
+    const now = Date.now();
+    if (now - r.lateSince < CFG.lag.holdSec * 1000 || now - r.lagReconnectAt < CFG.lag.retrySec * 1000) return;
+    if (this.opts.confirmLag && r.lagConfirm !== "done") {
+      if (r.lagConfirm === "none") this.confirmLag(r, socket, this.opts.confirmLag);
       return;
     }
-    r.lateSince ??= now;
-    if (now - r.lateSince < CFG.lag.holdSec * 1000 || now - r.lagReconnectAt < CFG.lag.retrySec * 1000) return;
-    if (!r.socket) return; // a listener has just closed it
     r.lagReconnectAt = now;
     r.lagReconnects += 1;
     this.log.warn("ws: data comes too late, reconnecting", { route: r.route, lagMs });
     this.detach(r);
     this.connect(r);
+  }
+
+  private confirmLag(r: Route<R>, socket: WsSocket, confirm: () => Promise<unknown>): void {
+    r.lagConfirm = "running";
+    // on a link this slow the answer itself may take long: then the lag is believed
+    const timer = setTimeout(() => done(), CFG.lag.confirmSec * 1000);
+    const done = () => {
+      clearTimeout(timer);
+      if (r.socket === socket && r.lagConfirm === "running") r.lagConfirm = "done";
+    };
+    confirm().then(done, done);
   }
 
   /** Socket died (close, error or watchdog): schedule a reconnect with backoff. */
@@ -371,7 +405,7 @@ export class WsManager<R extends string = WsRoute> {
     r.pending = new Map();
     r.queue = [];
     r.sentAt = [];
-    r.lateSince = null;
+    this.clearLate(r);
     for (const key of ["sendTimer", "watchdogTimer", "probeTimer", "heartbeatTimer", "plannedTimer"] as const) {
       if (r[key]) clearTimeout(r[key]);
       r[key] = null;

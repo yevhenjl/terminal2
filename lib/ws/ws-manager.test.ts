@@ -220,8 +220,9 @@ describe("WsManager hardening", () => {
 
   describe("data that comes later and later", () => {
     const LAG = DEFAULTS.ws.lag;
-    function late() {
+    function late(confirmLag?: () => Promise<unknown>) {
       const manager = new WsManager({
+        confirmLag,
         baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog,
         lagOf: (m) => { const { E } = m as { E?: number }; return E === undefined ? null : Date.now() - E; },
       });
@@ -262,7 +263,51 @@ describe("WsManager hardening", () => {
       }
       await run(60, LAG.maxSec * 1000);
       expect(first.open).toBe(true);
-      expect(manager.health()[0]).toMatchObject({ lagMs: LAG.maxSec * 1000, lagReconnects: 0 });
+      expect(manager.health()[0]).toMatchObject({ lagMs: LAG.maxSec * 1000 + 1000, lagReconnects: 0 });
+    });
+
+    test("late messages with a silence between them are not a lag that lasted", async () => {
+      const { manager, run } = late();
+      await advance(100);
+      for (let i = 0; i < 5; i++) {
+        await run(2, 20_000);
+        await advance((LAG.holdSec + 1) * 1000);
+      }
+      expect(manager.health()[0].lagReconnects).toBe(0);
+    });
+
+    test("the clocks are compared first: a lag that was only a wrong clock replaces nothing", async () => {
+      let wrongBy = 20_000;
+      const confirm = vi.fn(async () => { wrongBy = 0; });
+      const { manager, run } = late(confirm);
+      await advance(100);
+      for (let i = 0; i < 30; i++) await run(1, wrongBy);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(manager.health()[0].lagReconnects).toBe(0);
+    });
+
+    test("a real lag replaces the connection, also when the comparison fails or never ends", async () => {
+      for (const confirm of [async () => { throw new Error("no REST"); }, () => new Promise(() => {})]) {
+        const { manager, run } = late(confirm);
+        await advance(100);
+        await run(LAG.holdSec + LAG.confirmSec + 2, 20_000);
+        expect(manager.health()[0].lagReconnects).toBe(1);
+        manager.close();
+      }
+    });
+
+    test("a replacement that cannot connect retries like any lost connection, and the age goes on growing", async () => {
+      const { manager, run } = late();
+      await advance(100);
+      await run(LAG.holdSec, 20_000);
+      server.refusing = true;
+      await run(1, 20_000);
+      await advance(20_000);
+      expect(manager.getStatus("market")).not.toBe("open");
+      expect(manager.health()[0].lagMs).toBeGreaterThan(40_000);
+      server.refusing = false;
+      await advance(40_000);
+      expect(manager.getStatus("market")).toBe("open");
     });
 
     test("on a network that stays slow there is at most one new connection in `retrySec`", async () => {
