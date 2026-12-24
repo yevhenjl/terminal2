@@ -138,7 +138,7 @@ const frameOf = (over: Partial<BookFrame> = {}): BookFrame => ({
 
 test("the book rules read the strip's frames; a Wall that trades hit is not pulled", () => {
   const { result, data, unmount } = setup();
-  const vanished = [{ side: "bid" as const, from: 995, to: 996, price: 995.5, usdt: 500_000, leftUsdt: 0, wholeAt: 1000, goneAt: 1200, confirmed: true }];
+  const vanished = [{ side: "bid" as const, from: 995, to: 996, price: 995.5, usdt: 500_000, leftUsdt: 0, wholeAt: 1000, goneAt: 1200 }];
   const second = (frame: BookFrame | null) => act(() => { data.at = Date.now(); result.current.bookFrame(frame); vi.advanceTimersByTime(1000); });
   data.filled = 100;
   second(frameOf({ vanished }));
@@ -156,16 +156,18 @@ test("the book rules read the strip's frames; a Wall that trades hit is not pull
   unmount();
 });
 
-test("a Wall not yet confirmed that goes counts for its level, but is no H07; back again after 3 pulls it is H29", () => {
+test("H29: a Wall, confirmed or not, that stands where three were pulled", () => {
   const { result, data, unmount } = setup();
-  const second = (frame: BookFrame) => act(() => { data.at = Date.now(); result.current.bookFrame(frame); vi.advanceTimersByTime(1000); });
-  second(frameOf({ vanished: [{ side: "bid", from: 995, to: 996, price: 995.5, usdt: 500_000, leftUsdt: 0, wholeAt: 1000, goneAt: 1200, confirmed: false }] }));
-  const wall = (pulls: number) => ({
-    side: "bid" as const, from: 995, to: 996, price: 995.5, usdt: 500_000, z: 9, firstSeen: 0, ageSec: 6, confirmed: false, distPct: 0.45, distAtr: null, absorbSec: null, pulls,
+  const second = (pulls: number) => act(() => {
+    data.at = Date.now();
+    result.current.bookFrame(frameOf({ walls: [{
+      side: "bid", from: 995, to: 996, price: 995.5, usdt: 500_000, z: 9, firstSeen: 0, ageSec: 6, confirmed: false, distPct: 0.45, distAtr: null, absorbSec: null, pulls,
+    }] }));
+    vi.advanceTimersByTime(1000);
   });
-  second(frameOf({ walls: [wall(2)] }));
+  second(2);
   expect(result.current.history).toEqual([]);
-  second(frameOf({ walls: [wall(3)] }));
+  second(3);
   expect(result.current.history.map((h) => h.ruleId)).toEqual(["H29"]);
   unmount();
 });

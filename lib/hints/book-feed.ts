@@ -12,7 +12,7 @@ export interface BookReading {
   walls: readonly Wall[];
   /** Walls near the price that stand where Walls were pulled again and again; a repeated one need not have held its 30 s. */
   repeated: readonly Wall[];
-  /** Walls that had held their 30 s and left the book in the last few seconds with price away from them. */
+  /** Walls that left the book in the last few seconds with price away from them. */
   vanished: readonly VanishedWall[];
   /** Imbalance of the ±`hints.imbalance.bandPct` band, and for how long it has been past the threshold on this side; null when unknown. */
   imbalance: { value: number; heldMs: number } | null;
@@ -47,7 +47,7 @@ export class BookFeed {
     return {
       walls: frame.walls.filter((w) => w.confirmed),
       repeated: frame.walls.filter((w) => w.pulls >= REPEAT.minPulls && w.ageSec >= REPEAT.minAgeSec && w.distPct <= CFG.wall.pulledNearPct),
-      vanished: frame.vanished.filter((w) => w.confirmed),
+      vanished: frame.vanished,
       imbalance: value === null ? null : { value, heldMs: this.run ? now - this.run.since : 0 },
     };
   }

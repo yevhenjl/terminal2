@@ -24,8 +24,19 @@ export class PullHistory {
     }
   }
 
-  /** Pulls at the level of `wall`: on its side, in a bin that overlaps its own. */
+  /**
+   * Pulls at the level of `wall`: on its side, in a bin that overlaps its own. At a wider zoom the bin holds several of
+   * the old ones: orders taken back together are one Pull (an order laid again stands `minAgeSec` before it can be another).
+   */
   count({ side, from, to }: Pick<Wall, "side" | "from" | "to">): number {
-    return this.pulls.filter(({ wall }) => wall.side === side && wall.from < to && from < wall.to).length;
+    const gone = this.pulls.filter(({ wall }) => wall.side === side && wall.from < to && from < wall.to).map(({ wall }) => wall.goneAt);
+    let count = 0;
+    let last = -Infinity;
+    for (const at of gone.sort((a, b) => a - b)) {
+      if (at - last < CFG.minAgeSec * 1000) continue;
+      count++;
+      last = at;
+    }
+    return count;
   }
 }

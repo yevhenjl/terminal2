@@ -50,8 +50,21 @@ describe("BookFeed", () => {
   });
 });
 
+test("repeated: a Wall near the price, new or confirmed, that stood 5 s where Walls were pulled 3 times", () => {
+  const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 5, confirmed: false, distPct: 0.5, distAtr: null, absorbSec: null, pulls: 3 };
+  const repeated = (over: Partial<typeof wall>) => {
+    const feed = new BookFeed();
+    feed.update({
+      symbol: "BTCUSDT", status: "live", source: "sum", exchanges: [], step: 1, bins: [], maxUsdt: 0, coverage: [], rpi: false, ts: 0, mid: 1000,
+      walls: [{ ...wall, ...over }], pulled: [], vanished: [], imbalance: [],
+    }, 0);
+    return feed.read("BTCUSDT", 0)!.repeated.length;
+  };
+  expect([{}, { confirmed: true, ageSec: 60 }, { pulls: 2 }, { ageSec: 4.9 }, { distPct: 0.51 }].map(repeated)).toEqual([1, 1, 0, 0, 0]);
+});
+
 test("withoutTrades: from half a second before the Wall was last whole until it was gone, in its bin and on its side", () => {
-  const wall = { side: "ask" as const, from: 5, to: 6, price: 5.5, usdt: 9, leftUsdt: 0, wholeAt: 10_000, goneAt: 10_200, confirmed: true };
+  const wall = { side: "ask" as const, from: 5, to: 6, price: 5.5, usdt: 9, leftUsdt: 0, wholeAt: 10_000, goneAt: 10_200 };
   const asked: unknown[] = [];
   const filled = (sum: number) => (...args: unknown[]) => { asked.push(args); return sum; };
   expect(withoutTrades([wall], filled(0))).toEqual([wall]);

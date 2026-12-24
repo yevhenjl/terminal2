@@ -4,10 +4,9 @@ import type { Wall, WallSide } from "./walls";
 
 const CFG = DEFAULTS.hints.wall;
 const WALL = DEFAULTS.book.wall;
-const REPEAT = DEFAULTS.book.wall.repeat;
 
 /**
- * A Wall most of whose USDT left the book at once, for H07 (PRD §11.3) and the count of pulls. The books say that price was not at its
+ * A confirmed Wall most of whose USDT left the book at once, for H07 (PRD §11.3). The books say that price was not at its
  * level meanwhile; whether trades hit it is for the page to tell, which has them.
  */
 export interface VanishedWall {
@@ -22,8 +21,6 @@ export interface VanishedWall {
   /** Book time (exchange ms) it was last seen whole, and found gone. */
   wholeAt: number;
   goneAt: number;
-  /** It had held its 30 s: only then H07 speaks of it. The others only count as pulls of their level (`PullHistory`). */
-  confirmed: boolean;
 }
 
 /** One exchange's book at a bin of one side. */
@@ -51,7 +48,6 @@ export interface PullContext {
 interface Sample {
   at: number;
   usdt: number;
-  confirmed: boolean;
   /** USDT of the bins around it (`movePct`), its own in the middle: an order that only moved shows up there. */
   around: number[];
 }
@@ -72,9 +68,8 @@ interface Watched {
 }
 
 /**
- * Finds the pulled Walls: at least `hints.wall.pulledFrac` of a Wall gone within `hints.wall.pulledSec`. It is
+ * Finds the pulled Walls, for H07 and, with Walls that never got to 30 s, for the count of Pulls (`PullHistory`): at least `hints.wall.pulledFrac` of a confirmed Wall gone within `hints.wall.pulledSec`. It is
  * a stricter question than the strip's «снята» (`WallTracker`), so it follows the exact bin of each Wall:
- * - a Wall has to stand `book.wall.repeat.minAgeSec` before it is watched; H07 takes only the confirmed ones;
  * - only Walls within `hints.wall.pulledNearPct` of the price are watched: farther ones come and go all the time;
  * - price at the level (the best price of a book that holds a part of the Wall is in its bin or past it) may have filled
  *   it, also on Bybit, whose trades the page does not see: the count starts over;
@@ -89,6 +84,9 @@ export class PullWatch {
   private step = 0;
   private last = -Infinity;
 
+  /** Which Walls to watch; H07 takes the confirmed ones. */
+  constructor(private readonly takes: (wall: Wall) => boolean = (wall) => wall.confirmed) {}
+
   reset(): void {
     this.watched = [];
     this.reported = [];
@@ -101,12 +99,12 @@ export class PullWatch {
     if (now - this.last > CFG.maxGapMs) for (const w of this.watched) w.samples = [];
     this.step = step;
     this.last = now;
-    /** Bins of the Walls of this frame → confirmed. */
-    const near = { bid: new Map<number, boolean>(), ask: new Map<number, boolean>() };
-    for (const { side, from, to, price, confirmed, ageSec, distPct } of walls) {
-      if (ageSec < REPEAT.minAgeSec || distPct > CFG.pulledNearPct) continue;
+    const near = { bid: new Set<number>(), ask: new Set<number>() };
+    for (const wall of walls) {
+      const { side, from, to, price, distPct } = wall;
+      if (!this.takes(wall) || distPct > CFG.pulledNearPct) continue;
       const bin = binIndex(price, step);
-      near[side].set(bin, confirmed);
+      near[side].add(bin);
       if (this.watched.some((w) => w.side === side && w.bin === bin)) continue;
       this.watched.push({ side, from, to, price, bin, samples: [], holders: new Set(), knownBy: "", gone: null });
     }
@@ -114,16 +112,15 @@ export class PullWatch {
       const bins = new Set(this.watched.filter((w) => w.side === side).map((w) => w.bin));
       if (bins.size === 0) continue;
       const partsOf = ctx.parts(side, bins);
-      this.watched = this.watched.filter((w) => w.side !== side || this.follow(w, partsOf(w.bin), near[side].get(w.bin), ctx));
+      this.watched = this.watched.filter((w) => w.side !== side || this.follow(w, partsOf(w.bin), near[side].has(w.bin), ctx));
     }
     // the books' clock can step back a little: such a report is still new
     this.reported = this.reported.filter((r) => now - r.at <= WALL.pulledShowSec * 1000);
     return this.reported.map((r) => r.wall);
   }
 
-  /** One frame of one Wall (`confirmed`: undefined = no Wall there now); false when it needs no watching any more. */
-  private follow(w: Watched, parts: readonly LevelPart[], confirmed: boolean | undefined, ctx: PullContext): boolean {
-    const isWall = confirmed !== undefined;
+  /** One frame of one Wall; false when it needs no watching any more. */
+  private follow(w: Watched, parts: readonly LevelPart[], isWall: boolean, ctx: PullContext): boolean {
     const { now, step } = ctx;
     const usdt = ctx.usdt(w.side, w.bin);
     const knownBy = parts.filter((p) => p.known).map((p) => p.exchange).join(",");
@@ -142,7 +139,7 @@ export class PullWatch {
       if (now - at < WALL.graceSec * 1000) return true;
       const moved = around().some((sum, i) => i !== span && sum - ref.around[i] >= CFG.pulledFrac * (ref.usdt - leftUsdt));
       if (!moved) {
-        this.reported.push({ wall: { side: w.side, from: w.from, to: w.to, price: w.price, usdt: ref.usdt, leftUsdt, wholeAt: ref.at, goneAt: at, confirmed: ref.confirmed }, at: now });
+        this.reported.push({ wall: { side: w.side, from: w.from, to: w.to, price: w.price, usdt: ref.usdt, leftUsdt, wholeAt: ref.at, goneAt: at }, at: now });
       }
       return false;
     }
@@ -157,7 +154,7 @@ export class PullWatch {
       w.gone = { at: now, ref, leftUsdt: usdt };
       return true;
     }
-    if (isWall && !reached) w.samples.push({ at: now, usdt, confirmed, around: around() });
+    if (isWall && !reached) w.samples.push({ at: now, usdt, around: around() });
     return isWall || w.samples.length > 0;
   }
 }

@@ -5,7 +5,7 @@ import type { BinanceBookEngine } from "./binance-engine";
 import type { BookStatus, BookView, BybitBookEngine } from "./book-engine";
 import { HeatmapRecorder, type HeatmapFrame } from "./heatmap";
 import { PullHistory } from "./pull-history";
-import { PullWatch, type LevelPart, type VanishedWall } from "./pull-watch";
+import { PullWatch, type LevelPart, type PullContext, type VanishedWall } from "./pull-watch";
 import { findWalls, imbalance, WallTracker, type PulledWall, type Wall, type WallSide } from "./walls";
 
 export type BookExchange = "bybit" | "binance";
@@ -38,7 +38,7 @@ export interface BookFrame extends Aggregated {
   walls: Wall[];
   /** Walls pulled in the last few seconds («снята»). */
   pulled: PulledWall[];
-  /** Walls that left the book without price at their level, for the Hint H07 (only the `confirmed` ones). */
+  /** Walls that left the book without price at their level, for the Hint H07. */
   vanished: VanishedWall[];
   /**
    * «Дисбаланс стакана» per band of `book.imbalance.bandsPct`: null without a mid or orders. `partial` when the band
@@ -57,6 +57,8 @@ export class OrderBook {
   private options: BookOptions = { source: DEFAULTS.book.source, rpi: false };
   private readonly walls = new WallTracker();
   private readonly pulls = new PullWatch();
+  /** The same for the count of Pulls, which does not wait for a Wall to be confirmed. */
+  private readonly quickPulls = new PullWatch((wall) => wall.ageSec >= DEFAULTS.book.wall.repeat.minAgeSec);
   /** Kept while a book resyncs: what was pulled before stays true. It starts over with the symbol or the source. */
   private readonly pullHistory = new PullHistory();
   /** The exchanges whose books fed the last frame: when that set changes the Walls start over (no false «снята»). */
@@ -125,6 +127,7 @@ export class OrderBook {
   private resetWalls(): void {
     this.walls.reset();
     this.pulls.reset();
+    this.quickPulls.reset();
   }
 
   /** Status of the book the strip shows (for the status messages between frames). */
@@ -265,7 +268,7 @@ export class OrderBook {
         now, mid, atr: view.atr, qvPerMin: view.qvPerMin, sideUsdt: (side, from, to) => sideUsdt(inputs, side, from - step * 1e-7, to - step * 1e-7),
       }));
       let byBin: Map<number, BookBin> | null = null;
-      vanished = this.pulls.update(walls, {
+      const pullContext: PullContext = {
         now, step,
         usdt: (side, bin) => {
           byBin ??= new Map(all.bins.map((b) => [binIndex((b.from + b.to) / 2, step), b]));
@@ -273,8 +276,9 @@ export class OrderBook {
           return found ? (side === "bid" ? found.bidUsdt : found.askUsdt) : 0;
         },
         parts: (side, wanted) => levelParts(inputs, coverage, side, step, wanted),
-      });
-      this.pullHistory.add(vanished, now);
+      };
+      vanished = this.pulls.update(walls, pullContext);
+      this.pullHistory.add(this.quickPulls.update(walls, pullContext), now);
       for (const wall of walls) wall.pulls = this.pullHistory.count(wall);
       for (const bin of bins) {
         const wall = walls.find((w) => w.from === bin.from && w.to === bin.to);
