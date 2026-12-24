@@ -9,6 +9,7 @@ export class AssetStore {
   private cache: TickerRow[] | null = [];
   private connected = false;
   private streamed = false;
+  private lateSec: number | null = null;
   private readonly listeners = new Set<() => void>();
 
   /** Arrow functions: passed to `useSyncExternalStore` as bare references. */
@@ -21,6 +22,9 @@ export class AssetStore {
 
   getConnected = (): boolean => this.connected;
 
+  /** How old the server's prices are, whole seconds, while that is too old; otherwise null. */
+  getLateSec = (): number | null => this.lateSec;
+
   setConnected(connected: boolean): void {
     if (this.connected === connected) return;
     this.connected = connected;
@@ -29,6 +33,7 @@ export class AssetStore {
 
   /** The server's whole state: replaces everything, so delisted symbols go. */
   applySnapshot(event: TickersEvent): void {
+    this.setLate(event);
     // A server that has not loaded its symbol list yet sends an empty snapshot: keep what we have
     if (event.tickers.length === 0) return;
     this.streamed = true;
@@ -39,6 +44,7 @@ export class AssetStore {
 
   /** The rows that changed in the last second. */
   applyTickers(event: TickersEvent): void {
+    this.setLate(event);
     if (event.tickers.length === 0) return; // heartbeat
     for (const row of event.tickers) this.rows.set(row.symbol, row);
     this.changed();
@@ -54,6 +60,13 @@ export class AssetStore {
       added = true;
     }
     if (added) this.changed();
+  }
+
+  private setLate({ lateMs }: TickersEvent): void {
+    const lateSec = lateMs === undefined ? null : Math.round(lateMs / 1000);
+    if (lateSec === this.lateSec) return;
+    this.lateSec = lateSec;
+    this.emit();
   }
 
   private changed(): void {

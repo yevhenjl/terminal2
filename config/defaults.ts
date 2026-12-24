@@ -818,6 +818,12 @@ export const DEFAULTS = {
     reconnectBackoffMs: { initial: 1000, factor: 2, max: 30_000, jitterFrac: 0.2 },
     // PRD §15 «Надёжность» and §2: no message for watchdogSec → the connection is dead
     watchdogSec: 20,
+    // Data that comes this much later than the exchange sent it is late: a connection slower than its data queues it up at the
+    // exchange, and every message is later than the one before. Late for holdSec in a row → a new connection, which starts
+    // without the queue; at most one in retrySec, because on a network that stays this slow it does not help for long
+    // confirmSec: how long the clocks may take to be compared again first, because a wrong clock looks the same.
+    // The page is told from maxSec on, until the data is younger than clearSec
+    lag: { maxSec: 5, clearSec: 3, holdSec: 5, retrySec: 60, confirmSec: 3 },
     // Probe a quiet connection after this long, so a calm stream is not mistaken for a dead one
     idleProbeSec: 10,
     // Binance Futures allows 10 incoming messages per second per connection

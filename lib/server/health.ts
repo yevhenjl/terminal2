@@ -1,3 +1,4 @@
+import { DEFAULTS } from "@/config/defaults";
 import type { ClockState } from "@/lib/clock/clock-sync";
 import type { RestState } from "@/lib/exchange/binance/rate-limiter";
 import type { WsRouteHealth } from "@/lib/ws/ws-manager";
@@ -50,6 +51,9 @@ export function buildHealth({ now, ws, rest, clock, screener, memory }: HealthIn
   if (rest.status === "banned") warnings.push(`Binance REST is stopped by an IP ban for ${rest.retryAfterSec} s`);
   if (rest.status === "paused") warnings.push(`Binance REST is paused by a 429 for ${rest.retryAfterSec} s`);
   for (const w of ws) if (w.status === "down") warnings.push(`WebSocket ${w.name}/${w.route} is down`);
+  for (const w of ws) {
+    if (w.lagMs !== null && w.lagMs > DEFAULTS.ws.lag.maxSec * 1000) warnings.push(`WebSocket ${w.name}/${w.route} is ${Math.round(w.lagMs / 1000)} s behind the exchange`);
+  }
   if (!screener.started) warnings.push("the screener engine is not running");
   return {
     status: warnings.length === 0 ? "ok" : "degraded",

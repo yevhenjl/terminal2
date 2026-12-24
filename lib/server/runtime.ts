@@ -2,6 +2,8 @@ import { z } from "zod";
 import { ClockSync, type TimeSample } from "@/lib/clock/clock-sync";
 import { createServerSocket } from "@/lib/fixtures/server-socket";
 import { fixturesEnabled } from "@/lib/fixtures/server";
+import { parseBookTicker } from "@/lib/exchange/binance/all-market";
+import { eventTimeOf } from "@/lib/exchange/binance/event-time";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
@@ -112,6 +114,18 @@ export function serverClock(): ClockSync {
 }
 
 /**
+ * How late a message of `/market` came, ms, less what the clocks may be apart; null until they are compared. `!bookTicker` on
+ * `/public` does not count: it comes every 5 s and need not have been sent when it says. A recording (FIXTURES=1) is old by nature.
+ */
+function priceLag(message: unknown): number | null {
+  if (fixturesEnabled() || parseBookTicker(message)) return null;
+  const sentAt = eventTimeOf(message);
+  const clock = serverClock();
+  const { offsetMs, rttMs } = clock.state();
+  return sentAt === null || offsetMs === null ? null : Math.max(0, clock.exchangeNow() - sentAt - (rttMs ?? 0) / 2);
+}
+
+/**
  * The one screener engine of this process (PRD §3). Created on first use and kept on `globalThis`, so
  * `instrumentation.ts` and the Route Handlers get the same instance even when Next.js loads this module twice.
  */
@@ -122,6 +136,8 @@ export function screenerEngine(): ScreenerEngine {
       baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
       // FIXTURES=1: the recording stands in for Binance, nothing leaves the process
       createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+      lagOf: priceLag,
+      confirmLag: () => serverClock().sync(),
     });
     registerWsManager("screener", ws);
     const clock = serverClock();

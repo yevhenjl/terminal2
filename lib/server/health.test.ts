@@ -3,7 +3,7 @@ import { buildHealth, type HealthInput } from "./health";
 
 const base: HealthInput = {
   now: 1_000_000,
-  ws: [{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null }],
+  ws: [{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null, lagMs: 300, lagReconnects: 0 }],
   rest: {
     status: "ok", retryAfterSec: 0, resumeAt: null, usedWeight1m: 120, weightLimit1m: 2400, budget1m: 1200, queued: 0,
     futuresData: { used: 4, limit: 1000, windowSec: 300 },
@@ -21,7 +21,7 @@ const base: HealthInput = {
 describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
   test("reports WS status, last message time, used weight, clock offset and memory", () => {
     const h = buildHealth(base);
-    expect(h.ws).toEqual([{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null }]);
+    expect(h.ws).toEqual([{ name: "market", route: "market", status: "open", lastMessageAt: 999_500, streams: 3, drops: 0, lastDropAt: null, lagMs: 300, lagReconnects: 0 }]);
     expect(h.rest.usedWeight1m).toBe(120);
     expect(h.rest.weightLimit1m).toBe(2400);
     expect(h.clock.offsetMs).toBe(40);
@@ -46,6 +46,12 @@ describe("buildHealth (PRD §15 «Наблюдаемость»)", () => {
     });
     expect(h.status).toBe("degraded");
     expect(h.warnings).toHaveLength(2);
+  });
+
+  test("a WebSocket whose data comes too late is a warning, though it is open", () => {
+    const h = buildHealth({ ...base, ws: [{ ...base.ws[0], lagMs: 98_000 }] });
+    expect(h.status).toBe("degraded");
+    expect(h.warnings).toEqual(["WebSocket market/market is 98 s behind the exchange"]);
   });
 
   test("a screener engine that is not running is a warning", () => {

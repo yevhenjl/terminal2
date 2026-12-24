@@ -115,6 +115,8 @@ const BTC = DEFAULTS.rating.benchmark;
 const BTC_MIN = DEFAULTS.reversal.btc.minutes;
 const MIN_MS = 60_000;
 const DAY_MIN = 1440;
+// The usual second or so on the way is not worth moving the windows for
+const PRICE_LAG_MS = 2000;
 const PRICE_GAP_MS = DEFAULTS.hints.priceGapSec * 1000;
 // Cold-start requests in flight at once; the REST limiter paces them anyway
 const COLD_START_CONCURRENCY = 4;
@@ -152,6 +154,10 @@ export class ScreenerEngine {
   /** When the last `!miniTicker@arr` frame came (exchange ms), and when the last gap between two of them ended. */
   private frameAt = -Infinity;
   private gapEndedAt = -Infinity;
+  /** The newest second of the price windows (`priceSec`). */
+  private pricesUpTo = -Infinity;
+  /** The page is told that the prices are late. */
+  private pricesLate = false;
   private hintsFailing = false;
   private inPlay: InPlayEvent | null = null;
   private readonly hintRules = new HintEngine(SERVER_RULES);
@@ -219,17 +225,34 @@ export class ScreenerEngine {
   /** Every row of the list and every Signal row as of now (the SSE `snapshot`). */
   snapshot(): SnapshotEvent {
     const ts = this.opts.now();
-    const sec = Math.floor(ts / 1000);
+    const sec = this.priceSec(ts);
     const tickers: TickerRow[] = [];
     for (const [symbol, state] of this.states) {
       const row = this.rowOf(symbol, state, sec);
       if (row) tickers.push(row);
     }
     return {
-      ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
+      ts, tickers, ...this.late(), impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
       rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, reversals: this.opts.reversal?.rows() ?? [],
       endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
+  }
+
+  /** A page has to know when the prices, and with them the Signals and the alerts, are late (PRD §15). */
+  private late(): Pick<TickersEvent, "lateMs"> {
+    const { maxSec, clearSec } = DEFAULTS.ws.lag;
+    const ageMs = this.opts.ws.dataAgeMs("market");
+    this.pricesLate = ageMs !== null && ageMs > (this.pricesLate ? clearSec : maxSec) * 1000;
+    return ageMs !== null && this.pricesLate ? { lateMs: ageMs } : {};
+  }
+
+  /**
+   * The second the prices of now belong to in the windows of the 5-minute moves. Late prices are put where they were: else the
+   * jump to fresh ones, when a late connection is replaced, would be a move of minutes within one second. It never goes back.
+   */
+  private priceSec(ts: number): number {
+    const lagMs = this.opts.ws.lagMs("market") ?? 0;
+    return Math.max(this.pricesUpTo, Math.floor((lagMs > PRICE_LAG_MS ? ts - lagMs : ts) / 1000));
   }
 
   private alertsSnapshot(): Pick<SnapshotEvent, "alerts" | "firings"> {
@@ -325,7 +348,8 @@ export class ScreenerEngine {
   /** Once a second: record every price in its ring (unchanged symbols carry over) and publish the changed rows. */
   private tick(): void {
     const ts = this.opts.now();
-    const sec = Math.floor(ts / 1000);
+    const sec = this.priceSec(ts);
+    this.pricesUpTo = sec;
     const mode = this.impulseMode();
     const changed: TickerRow[] = [];
     const impulseEvents: ImpulseEvent[] = [];
@@ -350,7 +374,7 @@ export class ScreenerEngine {
     const focus = this.focus();
     const breakoutEvents = this.breakoutStep(ts, focus);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
-    this.publish({ type: "tickers", data: { ts, tickers: changed } });
+    this.publish({ type: "tickers", data: { ts, tickers: changed, ...this.late() } });
     const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
@@ -835,7 +859,7 @@ export class ScreenerEngine {
   private backfill(symbol: string, candles: Candle[]): void {
     const state = this.states.get(symbol);
     if (!state || candles.length === 0) return;
-    const nowSec = Math.floor(this.opts.now() / 1000);
+    const nowSec = this.priceSec(this.opts.now());
     for (const c of candles) {
       const start = Math.floor(c.t / 1000);
       const span = Math.min(MINUTE_SPAN, nowSec - 1 - start); // the forming candle only reaches up to now

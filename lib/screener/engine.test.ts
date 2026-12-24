@@ -60,6 +60,57 @@ describe("ScreenerEngine", () => {
     engine.stop();
   });
 
+  test("while the prices come too late, every `tickers` and the `snapshot` say by how much", async () => {
+    const ws = new WsManager({
+      baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog, lagOf: (m) => Date.now() - (m as { E: number }[])[0].E,
+    });
+    const engine = new ScreenerEngine({ ws, loadListed: async () => [info("BTCUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
+    const events: TickersEvent[] = [];
+    engine.onTickers((e) => events.push(e));
+    engine.start();
+    await advance(100);
+    frame({ ...mini("BTCUSDT", 100), E: Date.now() - 400 });
+    await advance(1000);
+    expect(events.at(-1)).not.toHaveProperty("lateMs");
+    expect(engine.snapshot()).not.toHaveProperty("lateMs");
+    frame({ ...mini("BTCUSDT", 101), E: Date.now() - 20_000 });
+    await advance(1000);
+    expect(events.at(-1)!.lateMs).toBeGreaterThanOrEqual(20_000);
+    expect(engine.snapshot().lateMs).toBeGreaterThanOrEqual(20_000);
+    // once told, until the prices are clearly on time again: a lag around the limit does not blink
+    frame({ ...mini("BTCUSDT", 101), E: Date.now() - 3500 });
+    await advance(1000);
+    expect(events.at(-1)).toHaveProperty("lateMs");
+    frame({ ...mini("BTCUSDT", 101), E: Date.now() - 400 });
+    await advance(1000);
+    expect(events.at(-1)).not.toHaveProperty("lateMs");
+    engine.stop();
+  });
+
+  test.each([0, 60])("a steady rise below 5% in 5 minutes stays one when prices %i s late come on time again", async (lagSec) => {
+    const ws = new WsManager({
+      baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog, lagOf: (m) => Date.now() - (m as { E: number }[])[0].E,
+    });
+    const engine = new ScreenerEngine({ ws, loadListed: async () => [info("BTCUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
+    engine.start();
+    await advance(100);
+    const t0 = Date.now();
+    // 0.92% a minute: 4.7% in 5 minutes, 5.6% in 6
+    const priceAt = (t: number) => 100 * 1.0092 ** ((t - t0) / 60_000);
+    const run = async (seconds: number, lagMs: number) => {
+      for (let i = 0; i < seconds; i++) {
+        frame({ ...mini("BTCUSDT", priceAt(Date.now() - lagMs)), E: Date.now() - lagMs });
+        await advance(1000);
+      }
+    };
+    await run(400, 300);
+    for (let lag = 0; lag < lagSec; lag += 0.5) await run(1, lag * 1000);
+    // the replacement of the connection is left out: `retrySec` can let a lag grow this far
+    await run(400, 300);
+    expect(engine.snapshot().impulses).toEqual([]);
+    engine.stop();
+  });
+
   test("a liquidation reaches the listeners as `liquidations` within a second, once", async () => {
     const db = new Database(":memory:");
     migrate(db);
