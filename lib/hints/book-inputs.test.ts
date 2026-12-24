@@ -38,7 +38,7 @@ describe("BookFeed", () => {
 
   test("only a live, recent frame of the symbol is read, and only confirmed Walls", () => {
     const feed = new BookFeed();
-    const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 0, distPct: 1, distAtr: null, absorbSec: null };
+    const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 0, distPct: 1, distAtr: null, absorbSec: null, pulls: 0 };
     feed.update(frame(0, { walls: [{ ...wall, confirmed: false }, { ...wall, confirmed: true }] }), 0);
     expect(feed.read("BTCUSDT", 2000)!.walls).toHaveLength(1);
     expect(feed.read("BTCUSDT", 2001)).toBeNull();
@@ -48,6 +48,19 @@ describe("BookFeed", () => {
     feed.update(null, 200);
     expect(feed.read("BTCUSDT", 200)).toBeNull();
   });
+});
+
+test("repeated: a Wall near the price, new or confirmed, that stood 5 s where Walls were pulled 3 times", () => {
+  const wall = { side: "bid" as const, from: 1, to: 2, price: 1.5, usdt: 1, z: 9, firstSeen: 0, ageSec: 5, confirmed: false, distPct: 0.5, distAtr: null, absorbSec: null, pulls: 3 };
+  const repeated = (over: Partial<typeof wall>) => {
+    const feed = new BookFeed();
+    feed.update({
+      symbol: "BTCUSDT", status: "live", source: "sum", exchanges: [], step: 1, bins: [], maxUsdt: 0, coverage: [], rpi: false, ts: 0, mid: 1000,
+      walls: [{ ...wall, ...over }], pulled: [], vanished: [], imbalance: [],
+    }, 0);
+    return feed.read("BTCUSDT", 0)!.repeated.length;
+  };
+  expect([{}, { confirmed: true, ageSec: 60 }, { pulls: 2 }, { ageSec: 4.9 }, { distPct: 0.51 }].map(repeated)).toEqual([1, 1, 0, 0, 0]);
 });
 
 test("withoutTrades: from half a second before the Wall was last whole until it was gone, in its bin and on its side", () => {

@@ -133,6 +133,9 @@ export const DEFAULTS = {
       pulledFarPct: 0.1,
       pulledFrac: 0.5,
       pulledShowSec: 5,
+      // Pulls of a level over the last windowMin, of Walls that had stood minAgeSec: a quick spoof does not wait for persistSec.
+      // From minPulls on the label of a Wall standing there says so, and H29 comes
+      repeat: { minAgeSec: 5, windowMin: 10, minPulls: 3 },
       // sum labels only on Walls whose bar is at least this long (bins are ≈ 4 px high by design, PRD §6)
       labelMinPx: 10,
       colors: { bid: "#00e5b0", ask: "#ff3d5a", pulled: "#ffb74d" },
@@ -712,7 +715,7 @@ export const DEFAULTS = {
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it
-    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30 },
+    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10 },
     // Cooldowns in candles of the chart's timeframe. H08: the grid moves with every candle, and one candle gave 81 a day on 5m
     cooldownBars: { H08: 6, H12: 1, H15: 3 },
     // A reload of the page does not forget what its rules said in the last hours

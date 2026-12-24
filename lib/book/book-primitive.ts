@@ -3,6 +3,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { barFraction, formatUsdt, type BookScale } from "./bins";
 import type { BookStatus } from "./book-engine";
 import type { BookExchange, BookFrame } from "./order-book";
+import type { Wall } from "./walls";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -13,6 +14,15 @@ const EXCHANGE_NAME: Record<BookExchange, string> = { bybit: "Bybit", binance: "
 
 /** USDT the aggressors filled over the last minute at `[from, to)`: sells for a bid Wall, buys for an ask Wall. */
 export type WallFilled = (side: "bid" | "ask", from: number, to: number) => number;
+
+/** Sum of a Wall and what is said of it: «новая», and from the third Pull of its level «снимали ×3» in the colour of «снята». */
+export function wallLabel({ side, usdt, confirmed, pulls }: Pick<Wall, "side" | "usdt" | "confirmed" | "pulls">): { text: string; color: string } {
+  const repeated = pulls >= WALL.repeat.minPulls;
+  return {
+    text: `${formatUsdt(usdt)}${confirmed ? "" : " новая"}${repeated ? ` · снимали ×${pulls}` : ""}`,
+    color: repeated ? WALL.colors.pulled : WALL.colors[side],
+  };
+}
 
 /** Suffix of a Wall label: `· исп. 120K` when its last minute ate into it (PRD §8), nothing below 1 USDT. */
 export function fillText(usdt: number): string {
@@ -185,8 +195,8 @@ export class BookStripPrimitive implements ISeriesPrimitive<Time> {
           }
           ctx.globalAlpha = STRIP.alpha;
           if (w >= WALL.labelMinPx) {
-            const text = wall.confirmed ? formatUsdt(wall.usdt) : `${formatUsdt(wall.usdt)} новая`;
-            labels.push({ y: top + height / 2, x: right - w, color: wallColor, usdt: wall.usdt, text: text + fillText(this.wallFill(frame, side, bin.from, bin.to)) });
+            const { text, color } = wallLabel(wall);
+            labels.push({ y: top + height / 2, x: right - w, color, usdt: wall.usdt, text: text + fillText(this.wallFill(frame, side, bin.from, bin.to)) });
           }
         }
       }

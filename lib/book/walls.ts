@@ -33,6 +33,8 @@ export interface Wall extends WallCandidate {
   distAtr: number | null;
   /** «Время на поглощение»: USDT ÷ average 1m turnover over the last hour, seconds; null without turnover. */
   absorbSec: number | null;
+  /** How many times a Wall was pulled at its level over the last `repeat.windowMin` minutes (`PullHistory`). */
+  pulls: number;
 }
 
 /** A confirmed Wall that vanished while price was more than 0.1% away: pulled, not filled (possible spoofing). */
@@ -199,6 +201,7 @@ export class WallTracker {
         distPct: (dist / mid) * 100,
         distAtr: ctx.atr && ctx.atr > 0 ? dist / ctx.atr : null,
         absorbSec: ctx.qvPerMin && ctx.qvPerMin > 0 ? (t.usdt / ctx.qvPerMin) * 60 : null,
+        pulls: 0,
       });
     }
     return { walls, pulled: [...this.pulledList] };
@@ -219,6 +222,12 @@ export function formatAbsorb(sec: number): string {
   if (sec < 60) return `≈ ${Math.max(1, Math.round(sec))} с`;
   if (sec < 3600) return `≈ ${Math.round(sec / 60)} мин`;
   return `≈ ${Number((sec / 3600).toFixed(1))} ч`;
+}
+
+/** «снимали 3 раза»: how many times a Wall was pulled at this level. */
+export function pullsText(pulls: number): string {
+  const few = pulls % 10 >= 2 && pulls % 10 <= 4 && !(pulls % 100 >= 12 && pulls % 100 <= 14);
+  return `снимали ${pulls} ${few ? "раза" : "раз"}`;
 }
 
 /**

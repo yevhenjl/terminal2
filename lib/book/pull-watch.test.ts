@@ -3,7 +3,7 @@ import { PullWatch, type LevelPart } from "./pull-watch";
 import type { Wall } from "./walls";
 
 const wallOf = (over: Partial<Wall> = {}): Wall => ({
-  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 0.5, distAtr: null, absorbSec: null, ...over,
+  side: "bid", from: 98, to: 99, price: 98.5, usdt: 100, z: 9, firstSeen: 0, ageSec: 60, confirmed: true, distPct: 0.5, distAtr: null, absorbSec: null, pulls: 0, ...over,
 });
 
 interface Part { usdt: number; best: number | null; known: boolean }
@@ -12,8 +12,7 @@ interface Part { usdt: number; best: number | null; known: boolean }
  * A Wall of 100 USDT on Bybit in the bin 98–99 (step 1), best bid 100; each step sets what is left of it and where the
  * best bids are. `bins`: USDT of other bins.
  */
-function setup(wall = wallOf()) {
-  const watch = new PullWatch();
+function setup(wall = wallOf(), watch = new PullWatch()) {
   const book: Record<string, Part> = { bybit: { usdt: 100, best: 100, known: true }, binance: { usdt: 0, best: 100, known: true } };
   const others = new Map<number, number>();
   let size = 1;
@@ -141,6 +140,15 @@ test("a new Wall is not watched; another zoom, a new coverage and a reset start 
   step(200, { usdt: 0 });
   watch.reset();
   expect(step(2400)).toEqual([]);
+});
+
+test("the count of Pulls watches Walls by their age instead", () => {
+  for (const [ageSec, found] of [[4.9, 0], [5, 1]] as const) {
+    const { step } = setup(wallOf({ confirmed: false, ageSec }), new PullWatch((w) => w.ageSec >= 5));
+    step(0);
+    step(200, { usdt: 0 });
+    expect(step(2200)).toHaveLength(found);
+  }
 });
 
 test("only Walls within 0.5% of the price are watched", () => {

@@ -7,7 +7,7 @@ export function disabledFor({ events }: Pick<BacktestParams, "events">): Backtes
   const reversal = events.includes("reversal");
   const strength = events.includes("breakout15m") || rating;
   return [
-    { component: "Стакан", effect: `Уровней стакана в архиве нет: глубина на исполнение не влияет${hint ? ", подсказки H06, H07 и H13 отключены" : ""}` },
+    { component: "Стакан", effect: `Уровней стакана в архиве нет: глубина на исполнение не влияет${hint ? ", подсказки H06, H07, H13 и H29 отключены" : ""}` },
     { component: "Ликвидации", effect: `Истории ликвидаций нет${hint ? ": подсказка H11 отключена" : ", каскадов в прогоне не бывает"}` },
     { component: "Спред", effect: `Истории спреда нет: проскальзывание одно для всех монет, из параметров запуска${hint ? "; подсказка H19 отключена" : ""}` },
     ...(strength || hint || reversal ? [{

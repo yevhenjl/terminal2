@@ -4,7 +4,7 @@ import { above, CLIENT_RULES, HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings, SER
 import { hintText } from "./texts";
 
 /** A chart with fresh data and nothing in its book. */
-const CALM: ClientHintContext = { nowMs: 0, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold: 61.8 };
+const CALM: ClientHintContext = { nowMs: 0, chart: null, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold: 61.8 };
 const AT = { symbol: "BTCUSDT", tf: "5m" as const };
 /** A rule on one number, over 10, with a cooldown. */
 const rule = (cooldownSec: number): HintRule<{ x: number }> => ({
@@ -225,10 +225,11 @@ test("the book and spread rules know no timeframe: switching it repeats nothing"
   const engine = new HintEngine(CLIENT_RULES);
   const ctx: ClientHintContext = {
     ...CALM, walls: [wall("bid", 996, 0.1)], pulledWalls: [{ side: "bid", price: 1, usdt: 1, leftUsdt: 0 }],
+    repeatedWalls: [{ side: "bid", from: 995, to: 997, price: 996, usdt: 1, pulls: 3 }],
     imbalance: { value: 0.9, heldMs: 60_000 }, spread: { bps: 9, medianBps: 1, ticks: 9, wideSec: 5 },
   };
   const { raised } = engine.step({ symbol: "BTCUSDT", tf: "1m" }, ctx, 0);
-  expect(raised.map((h) => h.ruleId)).toEqual(["H06", "H07", "H13", "H19"]);
+  expect(raised.map((h) => h.ruleId)).toEqual(["H06", "H07", "H29", "H13", "H19"]);
   for (const h of raised) expect(h).not.toHaveProperty("tf");
   engine.release();
   expect(engine.step({ symbol: "BTCUSDT", tf: "5m" }, ctx, 1000).raised).toEqual([]);
@@ -243,6 +244,20 @@ test("H07: the largest pulled Wall; repeats after 3 minutes", () => {
   expect(step({}, 6).ended).toBe(1);
   expect(step({ pulledWalls: [pulled(97.5, 300_000)] }, 179)).toEqual(NOTHING);
   expect(step({ pulledWalls: [pulled(97.5, 300_000)] }, 180).raised).toBe(1);
+});
+
+test("H29: a Wall standing where Walls were pulled; keeps to its Wall, ends with it; repeats after 10 minutes", () => {
+  const step = clientRule("H29");
+  const wall = (price: number, usdt: number, pulls: number) => ({ side: "ask" as const, from: price - 0.5, to: price + 0.5, price, usdt, pulls });
+  expect(step({ repeatedWalls: [wall(101, 2_000_000, 3), wall(103, 1_200_000, 4)] }, 0).hint).toMatchObject({
+    severity: "warning", text: "Плотность 1.2M на 103: снимали 4 раза за 10 мин, возможен спуфинг", payload: { wall: "ask", price: 103, pulls: 4 },
+  });
+  // another level is pulled more often now: the card's own Wall still stands; at another zoom its bin is another one
+  expect(step({ repeatedWalls: [wall(101, 2_000_000, 9), wall(103.2, 1_200_000, 4)] }, 1)).toEqual(NOTHING);
+  expect(step({ repeatedWalls: [wall(101, 2_000_000, 9)] }, 2)).toMatchObject({ raised: 0, ended: 1 });
+  expect(step({}, 3)).toEqual(NOTHING);
+  expect(step({ repeatedWalls: [wall(101, 2_000_000, 9)] }, 599)).toEqual(NOTHING);
+  expect(step({ repeatedWalls: [wall(101, 2_000_000, 9)] }, 600).hint?.text).toContain("снимали 9 раз ");
 });
 
 test("H13: |I| from 0.4 for more than 10 s; lets go under 0.34; the other side is another case; repeats after 2 minutes", () => {

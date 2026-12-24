@@ -4,11 +4,14 @@ import type { VanishedWall } from "@/lib/book/pull-watch";
 import type { Wall, WallSide } from "@/lib/book/walls";
 
 const CFG = DEFAULTS.hints;
+const REPEAT = DEFAULTS.book.wall.repeat;
 
 /** What the book rules read of the chart's order book. */
 export interface BookReading {
   /** Walls that have held their 30 s. */
   walls: readonly Wall[];
+  /** Walls near the price that stand where Walls were pulled again and again; a repeated one need not have held its 30 s. */
+  repeated: readonly Wall[];
   /** Walls that left the book in the last few seconds with price away from them. */
   vanished: readonly VanishedWall[];
   /** Imbalance of the ±`hints.imbalance.bandPct` band, and for how long it has been past the threshold on this side; null when unknown. */
@@ -43,6 +46,7 @@ export class BookFeed {
     const value = bandValue(frame);
     return {
       walls: frame.walls.filter((w) => w.confirmed),
+      repeated: frame.walls.filter((w) => w.pulls >= REPEAT.minPulls && w.ageSec >= REPEAT.minAgeSec && w.distPct <= CFG.wall.pulledNearPct),
       vanished: frame.vanished,
       imbalance: value === null ? null : { value, heldMs: this.run ? now - this.run.since : 0 },
     };

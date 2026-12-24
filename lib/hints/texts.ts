@@ -1,5 +1,6 @@
 import { DEFAULTS } from "@/config/defaults";
 import { formatUsdt } from "@/lib/book/bins";
+import { pullsText } from "@/lib/book/walls";
 import { HTF_LABEL } from "@/lib/levels/period";
 import type { HtfTF } from "@/lib/types";
 import type { HintPayload, HintRuleId } from "./rules";
@@ -25,6 +26,7 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
   // «плотность», not the PRD's «стена»: the UI has one word for a Wall (GLOSSARY)
   H06: (p) => `Цена у плотности на ${p.wall === "ask" ? "продажу" : "покупку"}: ${formatUsdt(Number(p.usdt))} на ${num(p.price)}`,
   H07: (p) => `Плотность ${formatUsdt(Number(p.usdt))} на ${num(p.price)} снята, возможен спуфинг`,
+  H29: (p) => `Плотность ${formatUsdt(Number(p.usdt))} на ${num(p.price)}: ${pullsText(Number(p.pulls))} за ${DEFAULTS.book.wall.repeat.windowMin} мин, возможен спуфинг`,
   H08: () => "Цена в зоне Fib 1.414–1.618, частая зона разворота/фиксации",
   H09: () => "OI растёт вместе с ценой, движение поддержано",
   H10: () => "Рост на закрытии шортов (сквиз), импульс может угаснуть",

@@ -103,7 +103,7 @@ export class HintReplay {
     const chart = this.reading(part);
     const { symbol } = this.history;
     const client: ClientHintContext = {
-      nowMs: ts, chart, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null,
+      nowMs: ts, chart, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null,
       chopThreshold: this.chopThreshold,
     };
     const raised = [

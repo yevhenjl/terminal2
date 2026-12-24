@@ -134,6 +134,7 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
         dataAgeMs,
         bookLostMs: book.lostMs(now),
         walls: reading?.walls ?? [],
+        repeatedWalls: reading?.repeated ?? [],
         // without the trades' socket «no trades» would only mean that none were heard
         pulledWalls: browserWsManager().getStatus("market") === "open" ? withoutTrades(reading?.vanished ?? [], filled) : [],
         imbalance: reading?.imbalance ?? null,

@@ -68,7 +68,7 @@ interface Watched {
 }
 
 /**
- * Finds the Walls of H07: at least `hints.wall.pulledFrac` of a confirmed Wall gone within `hints.wall.pulledSec`. It is
+ * Finds the pulled Walls, for H07 and, with Walls that never got to 30 s, for the count of Pulls (`PullHistory`): at least `hints.wall.pulledFrac` of a confirmed Wall gone within `hints.wall.pulledSec`. It is
  * a stricter question than the strip's «снята» (`WallTracker`), so it follows the exact bin of each Wall:
  * - only Walls within `hints.wall.pulledNearPct` of the price are watched: farther ones come and go all the time;
  * - price at the level (the best price of a book that holds a part of the Wall is in its bin or past it) may have filled
@@ -84,6 +84,9 @@ export class PullWatch {
   private step = 0;
   private last = -Infinity;
 
+  /** Which Walls to watch; H07 takes the confirmed ones. */
+  constructor(private readonly takes: (wall: Wall) => boolean = (wall) => wall.confirmed) {}
+
   reset(): void {
     this.watched = [];
     this.reported = [];
@@ -97,8 +100,9 @@ export class PullWatch {
     this.step = step;
     this.last = now;
     const near = { bid: new Set<number>(), ask: new Set<number>() };
-    for (const { side, from, to, price, confirmed, distPct } of walls) {
-      if (!confirmed || distPct > CFG.pulledNearPct) continue;
+    for (const wall of walls) {
+      const { side, from, to, price, distPct } = wall;
+      if (!this.takes(wall) || distPct > CFG.pulledNearPct) continue;
       const bin = binIndex(price, step);
       near[side].add(bin);
       if (this.watched.some((w) => w.side === side && w.bin === bin)) continue;

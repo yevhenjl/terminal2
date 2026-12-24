@@ -109,7 +109,7 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     const barriers = Object.keys(report.metrics).filter((event) => !event.startsWith("reversal"));
     expect(report.grid).toHaveLength(36 * barriers.length);
     expect(report.reversal!.variants).toHaveLength(16);
-    expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07 и H13 отключены");
+    expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07, H13 и H29 отключены");
 
     const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
     expect(some.trades).toEqual(report.trades.filter((t) => t.event === "ratingTop").slice(0, 7));

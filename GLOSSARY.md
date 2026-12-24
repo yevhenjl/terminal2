@@ -95,6 +95,9 @@ _Avoid_: «Разворот» or «как в TradingView» for the Fib mode
 A price bin of resting limit orders that is abnormally large against its neighbours and against book depth, and that has persisted for at least 30 s. UI «плотность».
 _Avoid_: стена, density, cluster
 
+**Pull**:
+A Wall whose USDT leaves the book at once while price has not reached its level: taken back, not filled. Repeated Pulls at one level are the terminal's sign of possible spoofing. UI «плотность сняли», «снимали 3 раза».
+
 **Book Source**:
 The exchange(s) whose order book feeds walls and the heatmap: Bybit, Binance or Sum. UI «источник стакана».
 

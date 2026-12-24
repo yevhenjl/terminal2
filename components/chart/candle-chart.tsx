@@ -44,7 +44,7 @@ import { formatUsdt, type BookScale } from "@/lib/book/bins";
 import { setImbalance } from "@/lib/book/imbalance-store";
 import type { BookFrame } from "@/lib/book/order-book";
 import { StripHoverStore, useStripHover } from "@/lib/book/hover-store";
-import { formatAbsorb, hourTurnoverPerMin, wallMarketContext } from "@/lib/book/walls";
+import { formatAbsorb, hourTurnoverPerMin, pullsText, wallMarketContext } from "@/lib/book/walls";
 import { TapeBubblesPrimitive } from "@/lib/tape/bubbles-primitive";
 import type { TapeStore } from "@/lib/tape/tape-store";
 import { LiquidationFeed } from "@/lib/liquidations/feed";
@@ -966,7 +966,7 @@ export function CandleChart({
     // the previous symbol's frame must not be read as this one's
     for (const key of [
       "bookStatus", "bookBins", "bookStep", "bookCoverage", "bookTs", "bookSource", "bookExchanges", "bookRpi", "bookWalls",
-      "bookPulled", "bookImbalance", "bookWallFills",
+      "bookPulled", "bookImbalance", "bookWallFills", "bookWallPulls",
     ] as const) {
       container.dataset[key] = "";
     }
@@ -1036,6 +1036,7 @@ export function CandleChart({
       container.dataset.bookTs = String(frame.ts);
       container.dataset.bookWalls = frame.walls
         .map((w) => `${w.side}:${w.from}:${Math.round(w.usdt)}:${w.confirmed ? "on" : "new"}:${Math.round(w.ageSec)}`).join(" ");
+      container.dataset.bookWallPulls = frame.walls.filter((w) => w.pulls > 0).map((w) => `${w.side}:${w.from}:${w.pulls}`).join(" ");
       container.dataset.bookWallFills = tapeRef.current
         ? frame.walls.map((w) => `${w.side}:${w.from}:${Math.round(tapeRef.current!.tape.filled(w.side, w.from, w.to, fillNow()))}`).join(" ")
         : "";
@@ -1417,6 +1418,7 @@ function BookTooltip({ store, symbol, tape, alerts }: { store: StripHoverStore; 
                 {wall.confirmed ? "Плотность" : "Плотность (новая)"}, живёт {Math.round(wall.ageSec)} с · {wall.distPct.toFixed(2)}%
                 {wall.distAtr !== null && ` · ${wall.distAtr.toFixed(1)} ATR`}
                 {wall.absorbSec !== null && ` · поглощение ${formatAbsorb(wall.absorbSec)}`}
+                {wall.pulls > 0 && ` · ${pullsText(wall.pulls)} за ${DEFAULTS.book.wall.repeat.windowMin} мин`}
                 {tape?.symbol === symbol && ` · исполнено за 1 мин ${formatUsdt(tape.tape.filled(wall.side, wall.from, wall.to, fillNow()))}`}
               </div>
             )}

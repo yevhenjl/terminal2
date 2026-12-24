@@ -156,6 +156,22 @@ test("the book rules read the strip's frames; a Wall that trades hit is not pull
   unmount();
 });
 
+test("H29: a Wall, confirmed or not, that stands where three were pulled", () => {
+  const { result, data, unmount } = setup();
+  const second = (pulls: number) => act(() => {
+    data.at = Date.now();
+    result.current.bookFrame(frameOf({ walls: [{
+      side: "bid", from: 995, to: 996, price: 995.5, usdt: 500_000, z: 9, firstSeen: 0, ageSec: 6, confirmed: false, distPct: 0.45, distAtr: null, absorbSec: null, pulls,
+    }] }));
+    vi.advanceTimersByTime(1000);
+  });
+  second(2);
+  expect(result.current.history).toEqual([]);
+  second(3);
+  expect(result.current.history.map((h) => h.ruleId)).toEqual(["H29"]);
+  unmount();
+});
+
 test("H19 follows `<symbol>@bookTicker` of the chart's symbol, and only while the rule is on", () => {
   socket.streams.length = 0;
   const { result, rerender, data, unmount } = setup();

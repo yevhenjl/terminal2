@@ -100,7 +100,7 @@ function byDefinition(): Told[] {
       const before = last && known.find((p) => p.t === last.t - 15 * MIN_MS);
       const raised = [
         ...chart.step({ symbol: "AUSDT", tf: "5m" }, {
-          nowMs: ts, chart: reading, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], imbalance: null, spread: null, chopThreshold: CHOP,
+          nowMs: ts, chart: reading, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold: CHOP,
         }, ts).raised,
         ...server.step({ symbol: "AUSDT" }, {
           oiChg15mPct: before ? (last.oi / before.oi - 1) * 100 : null,
@@ -175,7 +175,7 @@ test("the side of a trade: what each Hint speaks for", () => {
 
 test("the Hints of the PRD that history cannot raise are left out", () => {
   const without = HINT_RULE_IDS.filter((id) => !isHistoryHint(id));
-  expect(without).toEqual(expect.arrayContaining(["H06", "H07", "H11", "H13", "H16", "H18", "H19"]));
+  expect(without).toEqual(expect.arrayContaining(["H06", "H07", "H11", "H13", "H16", "H18", "H19", "H29"]));
   expect(isHistoryHint("H21") && isHistoryHint("H22")).toBe(true);
 });
 
