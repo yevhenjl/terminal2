@@ -6,9 +6,9 @@ import type { TickerRow } from "@/lib/screener/events";
 const row = (symbol: string, quoteVolume24h: number): TickerRow => ({
   symbol, last: 1, change5mPct: null, change24hPct: 0, quoteVolume24h,
 });
-const feed = vi.hoisted(() => ({ rows: [] as TickerRow[] }));
+const feed = vi.hoisted(() => ({ rows: [] as TickerRow[], lateSec: null as number | null }));
 vi.mock("@/lib/assets/use-asset-feed", () => ({
-  useAssetFeed: () => ({ rows: feed.rows, connected: true, precision: {}, loadError: false }),
+  useAssetFeed: () => ({ rows: feed.rows, connected: true, lateSec: feed.lateSec, precision: {}, loadError: false }),
 }));
 
 import { AssetList } from "./asset-list";
@@ -133,4 +133,13 @@ test("import replaces the list with the file's; a broken file changes nothing", 
   fireEvent.change(input, { target: { files: [file('{"favorites":["SOLUSDT","ETHUSDT"]}')] } });
   await screen.findByText("Импортировано: 2");
   expect(onFavoritesChange).toHaveBeenCalledWith(["SOLUSDT", "ETHUSDT"]);
+});
+
+test("says that the prices are late, and by how much", () => {
+  feed.lateSec = 98;
+  const { rerender } = render(<AssetList activeSymbol="BTCUSDT" onSelect={() => {}} {...noFavs} />);
+  expect(screen.getByTestId("asset-late").textContent).toContain("отстают от биржи на 98 с");
+  feed.lateSec = null;
+  rerender(<AssetList activeSymbol="ETHUSDT" onSelect={() => {}} {...noFavs} />);
+  expect(screen.queryByTestId("asset-late")).toBeNull();
 });

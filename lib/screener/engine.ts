@@ -226,10 +226,16 @@ export class ScreenerEngine {
       if (row) tickers.push(row);
     }
     return {
-      ts, tickers, impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
+      ts, tickers, ...this.late(), impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
       rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, reversals: this.opts.reversal?.rows() ?? [],
       endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
+  }
+
+  /** A page has to know when the prices, and with them the Signals and the alerts, are late (PRD §15). */
+  private late(): Pick<TickersEvent, "lateMs"> {
+    const ageMs = this.opts.ws.dataAgeMs("market");
+    return ageMs !== null && ageMs > DEFAULTS.ws.lag.maxSec * 1000 ? { lateMs: ageMs } : {};
   }
 
   private alertsSnapshot(): Pick<SnapshotEvent, "alerts" | "firings"> {
@@ -350,7 +356,7 @@ export class ScreenerEngine {
     const focus = this.focus();
     const breakoutEvents = this.breakoutStep(ts, focus);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
-    this.publish({ type: "tickers", data: { ts, tickers: changed } });
+    this.publish({ type: "tickers", data: { ts, tickers: changed, ...this.late() } });
     const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));

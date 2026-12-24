@@ -30,5 +30,6 @@ export function useAssetFeed() {
 
   const rows = useSyncExternalStore(store.subscribe, store.getRows, store.getRows);
   const connected = useSyncExternalStore(store.subscribe, store.getConnected, store.getConnected);
-  return { rows, connected, precision, loadError };
+  const lateSec = useSyncExternalStore(store.subscribe, store.getLateSec, store.getLateSec);
+  return { rows, connected, lateSec, precision, loadError };
 }

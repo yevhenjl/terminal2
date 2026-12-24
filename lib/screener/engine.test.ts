@@ -60,6 +60,26 @@ describe("ScreenerEngine", () => {
     engine.stop();
   });
 
+  test("while the prices come too late, every `tickers` and the `snapshot` say by how much", async () => {
+    const ws = new WsManager({
+      baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog, lagOf: (m) => Date.now() - (m as { E: number }[])[0].E,
+    });
+    const engine = new ScreenerEngine({ ws, loadListed: async () => [info("BTCUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog });
+    const events: TickersEvent[] = [];
+    engine.onTickers((e) => events.push(e));
+    engine.start();
+    await advance(100);
+    frame({ ...mini("BTCUSDT", 100), E: Date.now() - 400 });
+    await advance(1000);
+    expect(events.at(-1)).not.toHaveProperty("lateMs");
+    expect(engine.snapshot()).not.toHaveProperty("lateMs");
+    frame({ ...mini("BTCUSDT", 101), E: Date.now() - 20_000 });
+    await advance(1000);
+    expect(events.at(-1)!.lateMs).toBeGreaterThanOrEqual(20_000);
+    expect(engine.snapshot().lateMs).toBeGreaterThanOrEqual(20_000);
+    engine.stop();
+  });
+
   test("a liquidation reaches the listeners as `liquidations` within a second, once", async () => {
     const db = new Database(":memory:");
     migrate(db);

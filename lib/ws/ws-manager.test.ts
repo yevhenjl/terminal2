@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DEFAULTS } from "@/config/defaults";
 import { FakeWsServer } from "./testing/fake-ws-server";
 import { backoffDelayMs, BINANCE_PROTOCOL, WsManager } from "./ws-manager";
 
@@ -216,6 +217,79 @@ describe("WsManager hardening", () => {
     expect(reconnected).toEqual(["market"]);
     // 23 simulated hours fire ~8000 idle probes; on a busy machine that can pass the default 5 s
   }, 30_000);
+
+  describe("data that comes later and later", () => {
+    const LAG = DEFAULTS.ws.lag;
+    function late() {
+      const manager = new WsManager({
+        baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog,
+        lagOf: (m) => { const { E } = m as { E?: number }; return E === undefined ? null : Date.now() - E; },
+      });
+      manager.subscribe("market", ["!miniTicker@arr"], () => {});
+      /** One message a second, each `lagMs` old. */
+      const run = async (seconds: number, lagMs: number) => {
+        for (let i = 0; i < seconds; i++) {
+          server.push("market", { E: Date.now() - lagMs });
+          await advance(1000);
+        }
+      };
+      return { manager, run };
+    }
+
+    test("the connection is replaced and its subscriptions are restored, though messages never stopped", async () => {
+      const { manager, run } = late();
+      const reconnected: string[] = [];
+      manager.onReconnected((r) => reconnected.push(r));
+      await advance(100);
+      const first = server.live[0];
+      await run(LAG.holdSec, 20_000);
+      expect(first.open).toBe(true);
+      await run(2, 20_000);
+      expect(first.open).toBe(false);
+      expect(server.live).toHaveLength(1);
+      expect(server.subscriptionsOf("market")).toEqual(["!miniTicker@arr"]);
+      expect(reconnected).toEqual(["market"]);
+      expect(manager.health()[0]).toMatchObject({ status: "open", lagReconnects: 1, drops: 0 });
+    });
+
+    test("a short burst, or a lag within the limit, leaves the connection alone", async () => {
+      const { manager, run } = late();
+      await advance(100);
+      const first = server.live[0];
+      for (let i = 0; i < 5; i++) {
+        await run(LAG.holdSec - 1, 20_000);
+        await run(1, 300);
+      }
+      await run(60, LAG.maxSec * 1000);
+      expect(first.open).toBe(true);
+      expect(manager.health()[0]).toMatchObject({ lagMs: LAG.maxSec * 1000, lagReconnects: 0 });
+    });
+
+    test("on a network that stays slow there is at most one new connection in `retrySec`", async () => {
+      const { manager, run } = late();
+      await advance(100);
+      await run(LAG.retrySec * 3, 20_000);
+      expect(manager.health()[0].lagReconnects).toBe(3);
+    });
+
+    test("the age of the data goes on growing in silence", async () => {
+      const { manager, run } = late();
+      expect(manager.dataAgeMs("market")).toBeNull();
+      await advance(100);
+      await run(1, 300);
+      expect(manager.dataAgeMs("market")).toBe(1300);
+      await advance(3000);
+      expect(manager.dataAgeMs("market")).toBe(4300);
+    });
+
+    test("messages without a time change nothing", async () => {
+      const { manager } = late();
+      await advance(100);
+      server.push("market", { n: 1 });
+      expect(manager.dataAgeMs("market")).toBeNull();
+      expect(manager.health()[0].lagMs).toBeNull();
+    });
+  });
 
   test("an invalid message is logged and skipped, the stream keeps working", async () => {
     const { manager } = setup();

@@ -142,7 +142,7 @@ const NO_BADGES: ReadonlyMap<string, string> = new Map();
 
 /** Right column (PRD §9): live, virtualised list with search, sorting, a liquidity filter and favorites. */
 export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange, badges = NO_BADGES }: AssetListProps) {
-  const { rows, connected, precision, loadError } = useAssetFeed();
+  const { rows, connected, lateSec, precision, loadError } = useAssetFeed();
   const [tab, setTab] = useState<AssetTab>(readAssetTab); // view state: the tab the trader left on
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "turnover", dir: "desc" });
@@ -407,6 +407,11 @@ export function AssetList({ activeSymbol, onSelect, favorites, onFavoritesChange
       {!connected && rows.length > 0 && (
         <p className="border-t border-border px-3 py-1 text-[11px] text-yellow-500" data-testid="asset-offline">
           Нет связи с сервером, цены устарели
+        </p>
+      )}
+      {connected && lateSec !== null && (
+        <p className="border-t border-border px-3 py-1 text-[11px] text-yellow-500" data-testid="asset-late">
+          Цены отстают от биржи на {lateSec} с: импульсы, подсказки и алерты опаздывают
         </p>
       )}
     </div>

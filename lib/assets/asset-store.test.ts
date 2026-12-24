@@ -59,3 +59,17 @@ test("start-up numbers that arrive after the stream's snapshot are dropped, so t
   store.seed([row("DELISTEDUSDT")]);
   expect(names(store)).toEqual(["BTCUSDT"]);
 });
+
+test("tells how late the server's prices are, also in a heartbeat without rows, and when they are on time again", () => {
+  const store = new AssetStore();
+  const listener = vi.fn();
+  store.subscribe(listener);
+  expect(store.getLateSec()).toBeNull();
+  store.applyTickers({ ts: 1, tickers: [], lateMs: 7400 });
+  expect(store.getLateSec()).toBe(7);
+  expect(listener).toHaveBeenCalledTimes(1);
+  store.applySnapshot({ ts: 2, tickers: [], lateMs: 98_000 });
+  expect(store.getLateSec()).toBe(98);
+  store.applyTickers({ ts: 3, tickers: [] });
+  expect(store.getLateSec()).toBeNull();
+});

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ClockSync, type TimeSample } from "@/lib/clock/clock-sync";
 import { createServerSocket } from "@/lib/fixtures/server-socket";
 import { fixturesEnabled } from "@/lib/fixtures/server";
+import { eventTimeOf } from "@/lib/exchange/binance/event-time";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
@@ -105,6 +106,13 @@ export function serverClock(): ClockSync {
   return clock;
 }
 
+/** How late a Binance message came, ms; null until the clocks are compared. A recording (FIXTURES=1) is old by nature. */
+function binanceLag(message: unknown): number | null {
+  const sentAt = fixturesEnabled() ? null : eventTimeOf(message);
+  const clock = serverClock();
+  return sentAt === null || clock.state().offsetMs === null ? null : clock.exchangeNow() - sentAt;
+}
+
 /**
  * The one screener engine of this process (PRD §3). Created on first use and kept on `globalThis`, so
  * `instrumentation.ts` and the Route Handlers get the same instance even when Next.js loads this module twice.
@@ -116,6 +124,7 @@ export function screenerEngine(): ScreenerEngine {
       baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
       // FIXTURES=1: the recording stands in for Binance, nothing leaves the process
       createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+      lagOf: binanceLag,
     });
     registerWsManager("screener", ws);
     const clock = serverClock();
@@ -225,6 +234,7 @@ function createReversalEngine(rating: RatingEngine, settings: () => Settings): R
     baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
     protocol: ON_DEMAND_PROTOCOL,
     createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+    lagOf: binanceLag,
   });
   registerWsManager("reversal", ws as unknown as WsManager<string>);
   const clock = serverClock();
@@ -254,6 +264,7 @@ function createBreakoutScreener(): BreakoutScreener {
     baseUrl: process.env.BINANCE_WS ?? BINANCE_WS,
     protocol: KLINE_PROTOCOL,
     createSocket: (url) => (fixturesEnabled() ? createServerSocket() : new WebSocket(url)),
+    lagOf: binanceLag,
   });
   registerWsManager("klines", ws as unknown as WsManager<string>);
   return new BreakoutScreener({

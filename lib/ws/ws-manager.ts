@@ -67,6 +67,11 @@ export interface WsManagerOptions {
   random?: () => number;
   /** Wire protocol; Binance by default. */
   protocol?: WsProtocol;
+  /**
+   * How late a data message came, ms; null when it does not say. With it a connection that falls behind (`ws.lag`) is
+   * replaced; the watchdog cannot see that, the messages keep coming.
+   */
+  lagOf?: (message: unknown) => number | null;
 }
 
 /** What `/api/health` reports per route (PRD §15 «Наблюдаемость»). */
@@ -78,6 +83,10 @@ export interface WsRouteHealth<R extends string = WsRoute> {
   /** Connections that carried data and then were lost (not the failed attempts after one, not planned reconnects). */
   drops: number;
   lastDropAt: number | null;
+  /** How late the newest message was, ms; null when unknown (`lagOf`). */
+  lagMs: number | null;
+  /** Connections replaced because their data came too late (`ws.lag`); not among the drops. */
+  lagReconnects: number;
 }
 
 const CFG = DEFAULTS.ws;
@@ -109,6 +118,13 @@ interface Route<R extends string> {
   /** The current connection has delivered data: only such a connection counts as a drop when it is lost. */
   dataSeen: boolean;
   lastMessageAt: number | null;
+  /** How late the newest message that says so was, ms, and when it came. */
+  lagMs: number | null;
+  lagAt: number;
+  /** Since when the data of this connection has come too late; null when it is on time. */
+  lateSince: number | null;
+  lagReconnects: number;
+  lagReconnectAt: number;
   /** Outgoing messages waiting for a free slot in the per-second budget. */
   queue: string[];
   sentAt: number[];
@@ -184,7 +200,14 @@ export class WsManager<R extends string = WsRoute> {
     return [...this.routes.values()].map((r) => ({
       route: r.route, status: r.status, lastMessageAt: r.lastMessageAt, streams: r.streams.size,
       drops: r.drops, lastDropAt: r.lastDropAt,
+      lagMs: r.lagMs, lagReconnects: r.lagReconnects,
     }));
+  }
+
+  /** How old the newest data of `route` is by the exchange's clock, ms, silence included; null when unknown (`lagOf`). */
+  dataAgeMs(route: R): number | null {
+    const r = this.routes.get(route);
+    return !r || r.lagMs === null ? null : r.lagMs + Date.now() - r.lagAt;
   }
 
   /** Closes every connection and stops all timers. */
@@ -201,7 +224,8 @@ export class WsManager<R extends string = WsRoute> {
     if (!r) {
       r = {
         route, status: "idle", socket: null, streams: new Map(), listeners: new Set(), onServer: new Set(), pending: new Map(),
-        attempt: 0, failedSinceData: false, connectedBefore: false, drops: 0, lastDropAt: null, dataSeen: false, lastMessageAt: null, queue: [], sentAt: [], nextId: 1,
+        attempt: 0, failedSinceData: false, connectedBefore: false, drops: 0, lastDropAt: null, dataSeen: false, lastMessageAt: null,
+        lagMs: null, lagAt: 0, lateSince: null, lagReconnects: 0, lagReconnectAt: -Infinity, queue: [], sentAt: [], nextId: 1,
         reconnectTimer: null, syncTimer: null, sendTimer: null, watchdogTimer: null, probeTimer: null, heartbeatTimer: null, plannedTimer: null,
       };
       this.routes.set(route, r);
@@ -291,6 +315,28 @@ export class WsManager<R extends string = WsRoute> {
         this.log.warn("ws: listener failed", { route: r.route, error: String(error) });
       }
     }
+    this.checkLag(r, message);
+  }
+
+  /** Replaces a connection whose data has come too late for a while (`ws.lag`). */
+  private checkLag(r: Route<R>, message: unknown): void {
+    const lagMs = this.opts.lagOf?.(message) ?? null;
+    if (lagMs === null) return;
+    const now = Date.now();
+    r.lagMs = lagMs;
+    r.lagAt = now;
+    if (lagMs <= CFG.lag.maxSec * 1000) {
+      r.lateSince = null;
+      return;
+    }
+    r.lateSince ??= now;
+    if (now - r.lateSince < CFG.lag.holdSec * 1000 || now - r.lagReconnectAt < CFG.lag.retrySec * 1000) return;
+    if (!r.socket) return; // a listener has just closed it
+    r.lagReconnectAt = now;
+    r.lagReconnects += 1;
+    this.log.warn("ws: data comes too late, reconnecting", { route: r.route, lagMs });
+    this.detach(r);
+    this.connect(r);
   }
 
   /** Socket died (close, error or watchdog): schedule a reconnect with backoff. */
@@ -325,6 +371,7 @@ export class WsManager<R extends string = WsRoute> {
     r.pending = new Map();
     r.queue = [];
     r.sentAt = [];
+    r.lateSince = null;
     for (const key of ["sendTimer", "watchdogTimer", "probeTimer", "heartbeatTimer", "plannedTimer"] as const) {
       if (r[key]) clearTimeout(r[key]);
       r[key] = null;
@@ -342,6 +389,7 @@ export class WsManager<R extends string = WsRoute> {
     r.reconnectTimer = r.syncTimer = null;
     r.attempt = 0;
     r.connectedBefore = false;
+    r.lagMs = null;
     this.setStatus(r, "idle");
   }
 

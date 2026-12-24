@@ -19,6 +19,8 @@ export interface TickerRow {
 export interface TickersEvent {
   ts: number;
   tickers: TickerRow[];
+  /** Only while the server's own prices are older than `ws.lag.maxSec` (PRD §15): how old, ms. */
+  lateMs?: number;
 }
 
 const tickerRow = z.object({
@@ -30,7 +32,7 @@ const tickerRow = z.object({
 });
 
 /** What the browser accepts from `snapshot` and `tickers` events. */
-export const tickersEvent = z.object({ ts: z.number(), tickers: z.array(tickerRow) });
+export const tickersEvent = z.object({ ts: z.number(), tickers: z.array(tickerRow), lateMs: z.number().optional() });
 
 /**
  * One row of the «Импульс ≥5%/5m» tab (PRD §10.2): the latest Impulse Signal of a symbol. `active`
