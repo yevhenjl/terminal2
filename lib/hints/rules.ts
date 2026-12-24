@@ -110,8 +110,11 @@ export function hintRuleSettings(settings: Settings["hints"], id: string): Setti
 }
 
 /** Whether a new Hint makes a sound: its rule's switch, and for a Trade Plan (H24, H25) that it pays its costs. */
-export const hintSounds = (settings: Settings["hints"], { ruleId, payload }: Pick<Hint, "ruleId" | "payload">): boolean =>
-  hintRuleSettings(settings, ruleId).sound && (payload.unpaid === undefined || CFG.soundUnpaidPlans);
+export const hintSounds = (settings: Settings["hints"], hint: Pick<Hint, "ruleId" | "payload">): boolean =>
+  hintRuleSettings(settings, hint.ruleId).sound && !isQuietPlan(hint);
+
+/** A Trade Plan (H24, H25) that does not pay its costs: on the chart, but it calls nobody. */
+export const isQuietPlan = ({ payload }: Pick<Hint, "payload">): boolean => payload.unpaid !== undefined && !CFG.soundUnpaidPlans;
 
 /** `value > threshold`, let go only `hysteresisFrac` below it once the condition holds (PRD §11.2). */
 export const above = (value: number, threshold: number, active: boolean): boolean =>

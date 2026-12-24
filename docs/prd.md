@@ -928,10 +928,12 @@ p^{*} = \frac{1}{2} + \frac{c}{2 \cdot k \cdot ATR_5}
 ### 13.2. Telegram
 
 - Отправка с сервера через `POST https://api.telegram.org/bot{TOKEN}/sendMessage` (`chat_id`, `text`, `parse_mode: "HTML"`), обычный fetch, без библиотек. Включается, только если заданы `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`.
-- Формат: `⚡ BTCUSDT 15m · Пробой вверх подтверждён · SR 82 · объём ×2.4` + ссылка на терминал с символом и ТФ.
-- Лимит: не чаще 1 сообщения в 3 секунды и не больше 20 в минуту; при ответе 429 ждать `retry_after`. Очередь в памяти, при переполнении (> 100) старые info-сообщения выбрасываются.
-- Фильтры те же, что для браузера, но отдельные настройки (по умолчанию только critical и SR ≥ 75).
-- Кнопка «Тест» в настройках отправляет пробное сообщение.
+- Источник — серверные подсказки (раздел 11, в том числе производные от сигналов) и ценовые алерты. Подсказки, которые считает браузер (график, стакан), в Telegram не уходят.
+- Формат: `⚡ BTCUSDT 15m · Пробой вверх подтверждён · SR 82 · объём ×2.4` + ссылка на терминал с символом и ТФ (`/?symbol=…&tf=…`). Адрес терминала — `TERMINAL_URL`, без него `http://127.0.0.1:<порт>`: ссылку на хост без точки (`localhost`) Telegram выбрасывает.
+- Лимит: не чаще 1 сообщения в 3 секунды и не больше 20 в минуту; при ответе 429 ждать `retry_after`. Очередь в памяти, при переполнении (> 100) выбрасывается самое старое из наименее важных сообщений, первыми info; ценовой алерт — только если кроме алертов ничего нет.
+- Ошибка сети или сервера — повтор через 5 с, пауза удваивается до 60 с; отказ (неверный токен или чат) не повторяется. Ценовые алерты идут вне очереди. Сообщение, которое ждало от 2 минут, говорит «N мин назад»; от 10 минут не отправляется, кроме ценового алерта.
+- Фильтры те же, что для браузера, но отдельные настройки `telegram` (по умолчанию только critical и SR ≥ 75), плюс выключатель правила из 11.1. Порог SR не касается Импульса (H05), пампа у 4ч уровня (H28) и разворотов (H23–H25): после сильного движения SR снижен штрафом «перегрет». Отмена плана (H25) приходит, только если пришёл его Триггер (H24). Ценовой алерт фильтры не проходит, его останавливает только выключатель; выключение отбрасывает и то, что уже в очереди.
+- Кнопка «Тест» в настройках отправляет пробное сообщение и показывает ответ Telegram. API: `GET /api/telegram` → `{ configured, queued, lastError }`, `POST /api/telegram` → пробное сообщение. Токен и чат сервер не отдаёт.
 
 ### 13.3. Мульти-график 2×2
 
@@ -1338,8 +1340,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
     overheatAtr: number; crowdedFunding8hPct: number; fundingSoonMin: number; chopThreshold: number;
     penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
   takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR; 10.7: издержки плана
-  notify: { browser: boolean; telegram: boolean;
-  minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
+  notify: { browser: boolean; minSr: number; favoritesOnly: boolean; sound: boolean; volume: number };
+  telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean }; // 13.2: свои фильтры; работает, только если заданы токен и чат
+  layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] }; // 5: V — обе линии; полосы σ; якоря Alt+Shift+клик, один на символ
   riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан
@@ -1425,6 +1428,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | notify.browser.volume | 0.6 (громкость звука сигналов 0..1; вкл/выкл — `notify.sound`, клавиша M) | 13 |
 | notify.telegram.minSr | 75, только critical | 13 |
 | notify.telegram.rate | 1 сообщение / 3 с, ≤ 20 / мин | 13 |
+| notify.telegram.queueMax / lateFromMin / staleMin | 100 сообщений / «N мин назад» от 2 мин / не отправлять от 10 мин | 13.2 |
+| notify.telegram.retry / timeoutSec / testMaxWaitSec | 5 с → ×2 → максимум 60 с / 10 с / 10 с | 13.2 |
 | ws.staleSec | 5 | 5, H16 |
 | ws.reconnectBackoffMs | 1000 → ×2 → максимум 30 000, разброс ±20% | 15 |
 | levels.htf | 1d (варианты 4h, 1d, 1w, off) | 5 |
@@ -1480,6 +1485,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | DB\_PATH | ./data/terminal.db | файл SQLite |
 | BASIC\_AUTH\_USER / BASIC\_AUTH\_PASS | — | если заданы, `proxy.ts` (замена middleware в Next.js 16) включает Basic Auth (терминал однопользовательский) |
 | TELEGRAM\_BOT\_TOKEN / TELEGRAM\_CHAT\_ID | — | уведомления в Telegram (раздел 13) |
+| TERMINAL\_URL | http://192.168.1.10:3000 | адрес терминала в ссылках из Telegram; без него `http://127.0.0.1:<порт>` |
 | LOG\_LEVEL | info | уровень pino |
 
 Секреты никогда не коммитятся; в репозитории только `.env.example`.

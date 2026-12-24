@@ -98,7 +98,7 @@ test("a trade crosses the level: Hint, sound, notification, the line is gone and
     ({ id: "x", symbol: "BTCUSDT", kind: "cross", trigger: "tick", repeat: false, price: 45_000, createdTs: 1, active: true, ...over });
   // what fired an hour ago, with the page closed, is told when it opens
   const missed = { ts: Date.now() - 3_600_000, id: "m:0", side: "short", price: 2999, alert: alert({ id: "m", symbol: "ETHUSDT", price: 3000, active: false, firedTs: Date.now() - 3_600_000 }) };
-  const backend = await mockBackend(page, { settings: { notify: { browser: true, telegram: false, sound: true, volume: 0.5, minSr: 70, favoritesOnly: false } } });
+  const backend = await mockBackend(page, { settings: { notify: { browser: true, sound: true, volume: 0.5, minSr: 70, favoritesOnly: false } } });
   const server = await mockAlerts(page, [alert({ id: "once", kind: "crossUp" }), alert({ id: "again", price: 45_010, repeat: true })], [missed]);
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");

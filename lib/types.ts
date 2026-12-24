@@ -195,8 +195,9 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
     overheatAtr: number; crowdedFunding8hPct: number; fundingSoonMin: number; chopThreshold: number;
     penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
   takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR; 10.7: издержки плана
-  notify: { browser: boolean; telegram: boolean;
-  minSr: number; favoritesOnly: boolean; sound: boolean; volume: number }; layout: '1x1' | '2x2';
+  notify: { browser: boolean; minSr: number; favoritesOnly: boolean; sound: boolean; volume: number };
+  telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean }; // 13.2: свои фильтры; работает, только если заданы токен и чат
+  layout: '1x1' | '2x2';
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан
