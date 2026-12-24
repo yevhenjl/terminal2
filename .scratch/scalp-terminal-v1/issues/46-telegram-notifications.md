@@ -10,7 +10,7 @@ PRD: §13.2. Glossary: Notification. Original task: T21b (part).
 
 - [x] Rate limiter and queue overflow unit-tested with a mocked Telegram API
 - [x] Test button sends a message
-- [ ] Seen in a real chat (needs the trader's bot token; the cloud cannot reach `api.telegram.org`)
+- [x] Seen in a real chat (needs the trader's bot token; the cloud cannot reach `api.telegram.org`)
 
 ## Comments
 

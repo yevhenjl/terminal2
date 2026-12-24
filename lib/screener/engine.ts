@@ -29,7 +29,7 @@ import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, Ti
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { minutePath, MINUTE_SPAN } from "./minute-path";
 import { PriceRing } from "./price-ring";
-import { PumpLevelWatch } from "./pump-levels";
+import { PumpLevelWatch, PumpRise, type PumpRow } from "./pump-levels";
 
 export interface ScreenerEngineOptions {
   /** The server's WebSocket manager; the engine subscribes `!miniTicker@arr` on its `market` route. */
@@ -94,6 +94,8 @@ interface SymbolState {
   ring: PriceRing;
   /** Sliding-window min/max of the Impulse (PRD §10.2). */
   window: ImpulseWindow;
+  /** Its rise for H28, also while its Impulse is a fall. */
+  rise: PumpRise;
   /** The first price of each minute, as Bybit's OI samples are taken: H09 and H10 compare the two over the same 15 minutes. */
   minutes: PriceRing;
   last: number | null;
@@ -307,7 +309,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), rise: new PumpRise(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -466,7 +468,7 @@ export class ScreenerEngine {
   private pumpLevelStep(ts: number): Hint[] {
     if (!this.pumpLevels || !this.pricesLive(ts, 0)) return [];
     try {
-      return this.pumpLevels.step(ts, this.impulses.rows(), (symbol) => {
+      return this.pumpLevels.step(ts, this.pumpRows(ts), (symbol) => {
         const state = this.states.get(symbol);
         const low = state?.window.low() ?? null;
         const tickSize = this.tickSizes.get(symbol);
@@ -476,6 +478,11 @@ export class ScreenerEngine {
       this.log.warn("screener: pump levels step failed", { error: String(error) });
       return [];
     }
+  }
+
+  /** The coins H28 watches: the Impulses up of the table, and the rises of coins that have the row of a fall there. */
+  private pumpRows(ts: number): PumpRow[] {
+    return this.impulses.rows().flatMap((row) => (row.side === "long" ? row : (this.states.get(row.symbol)?.rise.row(row.symbol, ts) ?? [])));
   }
 
   /** The rule Hints of this second (PRD §11.3) for every listed symbol. */
@@ -623,6 +630,7 @@ export class ScreenerEngine {
   private impulseStep(symbol: string, state: SymbolState, sec: number, ts: number, mode: ImpulseMode): ImpulseEvent[] {
     const scanned = state.quoteVolume24h >= DEFAULTS.impulse.minQuoteVol24h;
     const metrics = scanned && state.last !== null ? state.window.metrics(state.last) : null;
+    state.rise.step(metrics?.upPct ?? null, ts);
     const condition = metrics ? impulseCondition(metrics, mode) : null;
     const r5 = state.ring.changePct(sec, IMPULSE.windowSec);
     return this.impulses.step(symbol, condition, r5, ts);
