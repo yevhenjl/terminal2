@@ -60,6 +60,10 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
         onChange={(v) => onChange({ fibForming: v === "forming" })}
       />
       <FibLevelsField levels={settings.fibLevels} onChange={(fibLevels) => onChange({ fibLevels })} />
+      <CheckboxField label="Откат импульса: 0.382 / 0.5 / 0.618" checked={settings.impulsePullback} onChange={(impulsePullback) => onChange({ impulsePullback })} />
+      <p className="text-xs text-muted-foreground">
+        Своя сетка на последнем Импульсе от 5% за 5 минут, 4 часа или пока цена не вернётся к его началу. На истории преимущества у этих уровней нет.
+      </p>
       <SelectField
         label="Направление рейтинга" value={settings.directionMode}
         options={[["auto", "Авто"], ["momentum", "Импульс"], ["meanReversion", "Возврат к среднему"]]}

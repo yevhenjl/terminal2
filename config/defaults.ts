@@ -225,6 +225,9 @@ export const DEFAULTS = {
     // §7 «Крайние случаи»: a candle with R < 0.15·ATR(14) or R < 3 ticks is a doji; the grid takes the nearest
     // adequate candle before it, looking back at most maxLookback candles
     doji: { atrFrac: 0.15, atrPeriod: 14, minTicks: 3, maxLookback: 50 },
+    // «Откат импульса»: levels of the pullback after an Impulse, as they were tested. The leg begins at the extreme of the
+    // beforeMin minutes before the Signal and holds for liveMin; the history is both and the Impulse's own 5 minutes
+    pullback: { levels: [0.382, 0.5, 0.618], beforeMin: 60, liveMin: 240, historyMin: 310, color: "#4dd0e1", grabPx: 5 },
     // How long the 1.414–1.618 fill blinks after the price entered the zone, and the blink period
     flashMs: 1500,
     blinkMs: 250,

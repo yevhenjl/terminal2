@@ -491,6 +491,15 @@ P_{bull}(k) = Low + R \cdot k, \qquad P_{bear}(k) = High - R \cdot k, \qquad k \
 
 **Критерии приёмки.** Уровни совпадают с расчётом по формуле до 1 тика. Зона 1.414–1.618 видна на экране при автомасштабе всегда. Сетка перестраивается не позже чем через 1 с после закрытия свечи.
 
+### Откат импульса
+
+Отдельная сетка, переключатель «Откат импульса» в настройках, по умолчанию выключена; от сетки Фибо, H08 и силы зон не зависит. Расчёт в `lib/fib/impulse-pullback.ts` по 1m-свечам.
+
+- **Импульс**: условие раздела 10.2 с видом импульса из настроек, без порога оборота; цена внутри минуты идёт как в бэктесте.
+- **Сетка**: от A (крайняя цена за 60 минут до сигнала) к B (самая дальняя после, движется вслед за ценой), уровни 0.382 / 0.5 / 0.618 от B назад.
+- **Срок**: 4 часа от сигнала или до возврата цены к A. Из нескольких действующих импульсов берётся самый ранний, поэтому резкий откат, который сам стал Импульсом, сетку не меняет.
+- Импульса нет — сетки нет, на графике «откат импульса: импульса нет». При наведении на уровень «На истории преимущества нет». Подсказок нет.
+
 ## 8. Панели объёма и Open Interest
 
 Обе панели — отдельные panes того же графика lightweight-charts (`chart.addSeries(HistogramSeries, opts, 1)` и `chart.addSeries(LineSeries, opts, 2)`), высота задаётся `pane.setHeight()`, пользователь может тянуть границу. Общая ось времени гарантирует, что столбик объёма и точка OI стоят ровно под своей свечой.
@@ -1346,6 +1355,7 @@ export interface SrCalibration { runId: string; weights: Settings['srWeights']; 
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
+  impulsePullback: boolean;     // 7: сетка отката последнего Импульса 0.382 / 0.5 / 0.618
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components'];
   srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов
@@ -1384,6 +1394,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
 | book.rangePct | ±3% от цены | 6 |
 | book.wall.zRobust | 4 | 6 |
 | book.wall.persistSec | 30 | 6 |
+| fib.pullback | 0.382 / 0.5 / 0.618; A за 60 мин до сигнала; 4 ч | 7 |
 | levels.sloping | 4ч: 90 свечей, от 3 касаний, ATR: касание 0.25, пробой 0.15, уход 0.35, возврат 0.15, отмена 0.4; 48 ч | 5, H30 |
 | book.wall.repeat | снятия плотностей от 5 с за 10 мин; метка и H29 с 3-го | 6, H29 |
 | book.imbalance.bandPct | 0.5% | 6, H13 |

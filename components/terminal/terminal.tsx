@@ -432,7 +432,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels} slopingLines={settings.slopingLines} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
+            htfLevels={settings.htfLevels} slopingLines={settings.slopingLines} pullback={settings.impulsePullback ? settings.impulseMode : null} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
             hints={hints.history} scrollTo={scrollTo} moment={moment} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={onTickSize}
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">

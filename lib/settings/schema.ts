@@ -47,6 +47,7 @@ export const settingsSchema = {
   fibShow: z.boolean(),
   fibForming: z.boolean(),
   fibLevels: z.array(finite).refine((list) => new Set(list).size === list.length, "a level is listed twice"),
+  impulsePullback: z.boolean(),
   hints: z.record(z.string(), z.object({ enabled: z.boolean(), sound: z.boolean(), minSeverity: severity })),
   srWeights,
   srThresholds,
@@ -105,6 +106,7 @@ export function defaultSettings(): Settings {
     fibShow: true,
     fibForming: false, // PRD §7: the last closed candle; the forming one makes the levels jump on every tick
     fibLevels: [...DEFAULTS.fib.levels],
+    impulsePullback: false, // its levels showed no edge on history: the trader asks for them
     hints: {}, // per-rule entries appear with the hint rules; a rule without one uses its own default
     srWeights: { ...DEFAULTS.rating.weights },
     srThresholds: defaultSrThresholds(),

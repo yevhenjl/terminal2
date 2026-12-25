@@ -189,6 +189,7 @@ export interface SrCalibration { runId: string; weights: Settings['srWeights']; 
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
+  impulsePullback: boolean;     // 7: сетка отката последнего Импульса 0.382 / 0.5 / 0.618
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components'];
   srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов

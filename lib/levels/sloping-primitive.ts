@@ -1,15 +1,13 @@
 import type {
-  IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, Logical, PrimitiveHoveredItem, SeriesAttachedParameter, Time,
+  IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, PrimitiveHoveredItem, SeriesAttachedParameter, Time,
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
+import { timeOnAxis, type TimeAnchor } from "@/lib/chart/time-x";
 import { linePrice, slopingLabel, type SlopingLine } from "./sloping";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 const { color: COLOR, grabPx: GRAB_PX } = DEFAULTS.levels.sloping.style;
-
-/** The newest candle of the chart: open time and length, ms. The rest of the time axis is counted from it. */
-export interface TimeAnchor { t: number; tfMs: number }
 
 interface Drawn { line: SlopingLine; x1: number; y1: number; x2: number; y2: number }
 
@@ -78,20 +76,16 @@ export class SlopingPrimitive implements ISeriesPrimitive<Time> {
 
   /** The lines in px, cut at the left edge of the pane. */
   private drawn(): Drawn[] {
-    const anchor = this.anchor();
-    if (!this.params || !anchor) return [];
+    if (!this.params) return [];
     const { series, chart } = this.params;
     const scale = chart.timeScale();
-    const index = scale.timeToIndex((anchor.t / 1000) as Time, true);
-    const x0 = index === null ? null : scale.logicalToCoordinate(Number(index) as Logical);
-    const before = index === null ? null : scale.logicalToCoordinate((index - 1) as Logical);
-    if (x0 === null || before === null || x0 <= before) return [];
-    const msPerPx = anchor.tfMs / (x0 - before);
+    const axis = timeOnAxis(scale, this.anchor());
+    if (!axis) return [];
     const right = scale.width();
     return this.lines.flatMap((line) => {
-      const x1 = Math.max(0, x0 + (line.t1 - anchor.t) / msPerPx);
+      const x1 = Math.max(0, axis.x(line.t1));
       if (x1 >= right) return [];
-      const y = (x: number) => series.priceToCoordinate(linePrice(line, anchor.t + (x - x0) * msPerPx));
+      const y = (x: number) => series.priceToCoordinate(linePrice(line, axis.t(x)));
       const [y1, y2] = [y(x1), y(right)];
       return y1 === null || y2 === null ? [] : [{ line, x1, y1, x2: right, y2 }];
     });

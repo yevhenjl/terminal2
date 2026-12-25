@@ -43,7 +43,7 @@ test("«Наклонные»: off at first; the lines, H30 once, the tooltip; th
 
   // under the pointer the line says what it is, and that it has no edge
   const pane = (await chart(page).locator("canvas").first().boundingBox())!;
-  const tooltip = page.getByTestId("sloping-tooltip");
+  const tooltip = page.getByTestId("line-tooltip");
   await expect(async () => {
     for (let y = pane.y + 5; y < pane.y + pane.height && !(await tooltip.isVisible()); y += 8) await page.mouse.move(pane.x + pane.width * 0.7, y);
     await expect(tooltip).toHaveText(/4ч наклонная, 3 касания, пробита\s*На истории преимущества нет/, { timeout: 500 });
