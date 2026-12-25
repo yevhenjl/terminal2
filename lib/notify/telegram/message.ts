@@ -1,6 +1,9 @@
 import type { AlertFiring } from "@/lib/alerts/events";
 import { chartHref } from "@/lib/chart/chart-link";
 import { alertHint } from "@/lib/hints/derived";
+import { num } from "@/lib/hints/texts";
+import { touchesText } from "@/lib/levels/sloping";
+import type { Retest } from "@/lib/screener/retest";
 import type { Hint, Severity, TF } from "@/lib/types";
 
 const ICON: Record<Severity, string> = { info: "ℹ️", warning: "⚠️", critical: "⚡" };
@@ -24,10 +27,25 @@ export function hintMessage(hint: Hint, sr: number | undefined, baseUrl: string)
   // H03's own text gives no side: on the chart its marker shows it
   const confirmed = ruleId === "H03";
   parts.push(confirmed ? `Пробой ${payload.side === "long" ? "вверх" : "вниз"} подтверждён` : hint.text);
+  // «Возможен пробой» is chosen by its Breakout Strength, so it says it next to the SR
+  const likely = ruleId === "H01" || ruleId === "H02";
   if (sr !== undefined) parts.push(`SR ${Math.round(sr)}`);
-  else if (typeof payload.strength === "number") parts.push(`сила ${Math.round(payload.strength)}`);
+  if ((sr === undefined || likely) && typeof payload.strength === "number") parts.push(`сила ${Math.round(payload.strength)}`);
   if (confirmed && typeof payload.rvol === "number") parts.push(`объём ×${payload.rvol.toFixed(1)}`);
   return (lateMin) => compose(ICON[severity], parts, symbol, tf, baseUrl, lateMin);
+}
+
+/** The price is back at what it broke. No word of a side to trade: such returns showed no edge on history. */
+export function retestMessage(retest: Retest, baseUrl: string): (lateMin: number) => string {
+  const { symbol, side, price } = retest;
+  const level = retest.kind === "level";
+  const parts = [
+    `${symbol} ${level ? "15m" : "4h"}`,
+    level ? `Ретест пробитого уровня ${num(price)}` : `Ретест пробитой 4ч наклонной ${num(price)} (${touchesText(retest.touches)})`,
+    `пробой был ${side === "long" ? "вверх" : "вниз"}`,
+  ];
+  // the chart has no 4h: a line's link opens the trader's own timeframe
+  return (lateMin) => compose("↩️", parts, symbol, level ? "15m" : undefined, baseUrl, lateMin);
 }
 
 /** A fired Price Alert: the words of its Hint, and the trader's note. */

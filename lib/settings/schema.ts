@@ -58,6 +58,8 @@ export const settingsSchema = {
   }),
   telegram: z.object({
     enabled: z.boolean(), minSeverity: severity, minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
+    // added later: without a default a `telegram` stored before them would not fit, and the trader's choices would be lost
+    likelyBreakout: z.boolean().default(true), levelRetest: z.boolean().default(true), slopingRetest: z.boolean().default(true),
   }),
   layout: z.enum(["1x1", "2x2"]),
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
@@ -118,6 +120,7 @@ export function defaultSettings(): Settings {
     // on: the token and the chat in the environment are the switch (PRD §13.2)
     telegram: {
       enabled: true, minSeverity: DEFAULTS.notify.telegram.minSeverity, minSr: DEFAULTS.notify.telegram.minSr, favoritesOnly: false,
+      likelyBreakout: true, levelRetest: true, slopingRetest: true,
     },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,

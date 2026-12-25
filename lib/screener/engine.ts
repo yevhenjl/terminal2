@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
 import type { SymbolInfo } from "@/lib/exchange/binance/symbols";
 import { parseMiniTickerFrame, type Ticker24h } from "@/lib/exchange/binance/tickers";
@@ -30,6 +31,7 @@ import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, typ
 import { minutePath, MINUTE_SPAN } from "./minute-path";
 import { PriceRing } from "./price-ring";
 import { PumpLevelWatch, PumpRise, type PumpRow } from "./pump-levels";
+import { LevelRetestWatch, SlopingRetestWatch, type Retest } from "./retest";
 
 export interface ScreenerEngineOptions {
   /** The server's WebSocket manager; the engine subscribes `!miniTicker@arr` on its `market` route. */
@@ -52,8 +54,12 @@ export interface ScreenerEngineOptions {
   lastHints?: (sinceTs: number) => Pick<Hint, "ruleId" | "symbol" | "tf" | "ts">[];
   /** Hints of one rule since a time, from the `hints` table: H28 does not tell of the same level again after a restart. */
   hintsSince?: (ruleId: string, sinceTs: number) => Pick<Hint, "symbol" | "ts" | "payload">[];
-  /** 4h candles of a coin that pumps, for H28 (PRD §10.9); without it there is no H28. */
+  /** 4h candles of a coin that pumps, for H28 (PRD §10.9), and of the Universe for the Sloping Line retest; without it there is neither. */
   loadKlines?: (symbol: string, tf: HtfTF, limit: number) => Promise<Candle[]>;
+  /** Lines of the Breakout Signals in the journal since a time, read once at start: the confirmed ones are watched for a retest. */
+  loadBreakouts?: (sinceTs: number) => Pick<JournalRow, "state" | "payload">[];
+  /** Whether the broken 4h Sloping Lines are watched, read every second; without it they are not. */
+  slopingRetests?: () => boolean;
   /** Funding per 8 h of a symbol in percent (H14); null when unknown. */
   funding8hPct?: (symbol: string) => number | null;
   /** Accounts long / short of a symbol (H14); null when unknown. */
@@ -77,7 +83,7 @@ export interface ScreenerEngineOptions {
   log?: Logger;
 }
 
-/** What the engine publishes; `/api/stream` turns each into an SSE event of the same name. */
+/** What the engine publishes; `/api/stream` turns each into an SSE event of the same name, but `retest`, which is for Telegram. */
 export type EngineEvent =
   | { type: "tickers"; data: TickersEvent }
   | { type: "diff"; data: DiffEvent }
@@ -88,6 +94,7 @@ export type EngineEvent =
   | { type: "liquidations"; data: LiquidationsEvent }
   | { type: "hint"; data: HintEvent }
   | { type: "alert"; data: AlertFiring }
+  | { type: "retest"; data: { ts: number; retests: Retest[] } }
   | { type: "alerts"; data: AlertsEvent };
 
 interface SymbolState {
@@ -111,6 +118,11 @@ interface SymbolState {
 }
 
 const CFG = DEFAULTS.screener;
+/** What a journal line of a confirmed Breakout has to hold to be watched for a retest. */
+const confirmedLine = z.object({
+  id: z.string(), symbol: z.string(), side: z.enum(["long", "short"]), level: z.number(),
+  memo: z.object({ atr: z.number().positive(), confirmedAt: z.number() }),
+});
 const IMPULSE = CFG.impulse;
 const OI_MIN = DEFAULTS.bybit.oiChangeMin;
 const BTC = DEFAULTS.rating.benchmark;
@@ -164,6 +176,8 @@ export class ScreenerEngine {
   private inPlay: InPlayEvent | null = null;
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private readonly pumpLevels: PumpLevelWatch | null;
+  private readonly levelRetests = new LevelRetestWatch();
+  private readonly slopingWatch: SlopingRetestWatch | null;
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
   private tickers24hLoaded = false;
   private tickers24hAt = Infinity;
@@ -178,6 +192,7 @@ export class ScreenerEngine {
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
     this.pumpLevels = opts.loadKlines ? new PumpLevelWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
+    this.slopingWatch = opts.loadKlines && opts.slopingRetests ? new SlopingRetestWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
     // a plan cancelled by a trade does not wait for the next second
     opts.reversal?.listen((step) => this.publishHints(step.event.ts, this.publishReversal(step), []));
     opts.alerts?.listen({
@@ -196,6 +211,7 @@ export class ScreenerEngine {
     this.started = true;
     this.restoreHints();
     this.restoreImpulses();
+    this.restoreBreakoutRetests();
     this.unsubscribe = this.opts.ws.subscribe("market", ["!miniTicker@arr"], (message) => this.onFrame(message));
     this.tickTimer = setInterval(() => this.tick(), DEFAULTS.stream.tickersMs);
     this.opts.breakout?.start(this.opts.now());
@@ -381,6 +397,7 @@ export class ScreenerEngine {
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
     derived.push(...this.pumpLevelStep(ts));
+    this.retestStep(ts);
     this.ratingStep(ts);
     this.inPlayStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
@@ -451,6 +468,49 @@ export class ScreenerEngine {
       for (const row of this.impulses.rows()) this.emittedImpulses.set(row.symbol, "");
     } catch (error) {
       this.log.warn("screener: journal unreadable, open Impulses not taken back", { error: String(error) });
+    }
+  }
+
+  private restoreBreakoutRetests(): void {
+    try {
+      const lines = this.opts.loadBreakouts?.(this.opts.now() - CFG.levelRetest.hours * 3_600_000) ?? [];
+      this.levelRetests.restore(lines.flatMap(({ state, payload }) => {
+        const line = state === "confirmed" ? confirmedLine.safeParse(payload) : null;
+        if (!line?.success) return [];
+        const { memo, ...breakout } = line.data;
+        return [{ ...breakout, ...memo }];
+      }));
+    } catch (error) {
+      this.log.warn("screener: journal unreadable, confirmed Breakouts not watched for a retest", { error: String(error) });
+    }
+  }
+
+  /** The retests of this second, for Telegram (PRD §13.2). Only live prices: ones carried over a gap would make a false one. */
+  private retestStep(ts: number): void {
+    if (!this.pricesLive(ts, 0)) return;
+    const priceOf = (symbol: string) => {
+      const state = this.states.get(symbol);
+      return this.listed?.has(symbol) && state?.tickAt != null && state.tickAt >= this.gapEndedAt ? state.last : null;
+    };
+    try {
+      const retests = this.levelRetests.step(ts, this.gapEndedAt, priceOf);
+      if (this.slopingWatch) {
+        const coins = (this.slopingWanted() && this.opts.breakout?.members()) || new Set<string>();
+        retests.push(...this.slopingWatch.step(ts, coins, this.gapEndedAt, priceOf));
+      }
+      if (retests.length > 0) this.publish({ type: "retest", data: { ts, retests } });
+    } catch (error) {
+      this.log.warn("screener: retest step failed", { error: String(error) });
+    }
+  }
+
+  /** A failure to tell must not throw away the level retests already found in this second. */
+  private slopingWanted(): boolean {
+    try {
+      return this.opts.slopingRetests!();
+    } catch (error) {
+      this.log.warn("screener: Sloping Line retest switch unreadable", { error: String(error) });
+      return false;
     }
   }
 
@@ -690,6 +750,9 @@ export class ScreenerEngine {
         // the memo lets a restart take the Signal back instead of raising it again
         payload: event.type === "expired" ? row : { ...row, memo: event.memo },
       });
+      if (event.type === "state" && row.state === "confirmed" && event.memo.confirmedAt !== null) {
+        this.levelRetests.add({ id: row.id, symbol: row.symbol, side: row.side, level: row.level, atr: event.memo.atr, confirmedAt: event.memo.confirmedAt });
+      }
       // what a trader acts on reaches the browser as `signal` (pulse, later the notifications of PRD §10.4): a break
       // and its confirmation. «Готовится» and «Ложный пробой» are journaled and shown, but do not pulse
       if (event.type !== "expired" && (row.state === "breaking" || row.state === "confirmed")) signals.push({ ts, signal: event.signal });

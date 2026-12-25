@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { Candle, ReversalPlan } from "@/lib/types";
+import { planNumbers } from "./plan";
 import { checkTrade, minuteAtr, type MarginTier } from "./trade-check";
 
 const TIERS: MarginTier[] = [{ maxNotional: 5_000, rate: 0.01, maxLeverage: 75 }, { maxNotional: 50_000, rate: 0.025, maxLeverage: 20 }];
@@ -64,6 +65,25 @@ test("costs as a share of the stop: 20% and a third are the borders, and the win
   expect(costs(0.38).level).toBe("bad");
   // dearer than the stop: no share of wins pays
   expect(costs(0.1)).toMatchObject({ level: "bad", hitRate: 1 });
+});
+
+test.each(["long", "short"] as const)("TP1 of a %s: the share of trades that has to reach it, next to that of a random entry", (side) => {
+  const d = side === "long" ? 1 : -1;
+  const tp1 = (stop: number, take: number) => check(plan(side, stop, { tp: [100 + d * take, 100 + d * 20, 100 + d * 30] })).tp1;
+  // half of the way to the stop, costs of 3.5% of it: the trades of the signal bot
+  expect(tp1(3.71, 1.855)).toEqual({ level: "warn", needed: expect.closeTo(0.69, 2), chance: expect.closeTo(2 / 3) });
+  // as far as the stop, costs of 20% of it: what the costs row asks for at 1:1
+  expect(tp1(0.65, 0.65)).toEqual({ level: "ok", needed: expect.closeTo(0.6), chance: expect.closeTo(0.5) });
+  expect(tp1(0.65, 0.64).level).toBe("warn");
+  // nearer than the costs, at the entry or on the wrong side of it: no share of trades pays
+  for (const take of [0.13, 0.1, 0, -1]) expect(tp1(0.65, take)).toMatchObject({ level: "bad", needed: 1 });
+  expect(tp1(0.65, 0.14).level).toBe("warn");
+});
+
+test("the share TP1 needs is the one its R:R after costs pays at", () => {
+  const p = plan("long", 2, { tp: [103, 104, 105] });
+  const { rrNet } = planNumbers({ side: p.side, entry: p.entry, sl: p.sl, tp: p.tp, cost: 0.0013, riskUsdt: 10 });
+  expect(check(p).tp1.needed).toBeCloseTo(1 / (1 + rrNet[0]));
 });
 
 const MIN = 60_000;

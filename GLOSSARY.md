@@ -109,6 +109,10 @@ _Avoid_: level, line
 A straight line of the 4h chart through at least three falling highs or rising lows, whole until a 4h close goes beyond it, then broken. It marks a place, not a side: its return has shown no edge. UI «наклонная».
 _Avoid_: trendline, level
 
+**Retest**:
+The price leaving what it broke (the level of a confirmed Breakout, or a broken Sloping Line) and coming back to it. It is told in Telegram only and marks a place, not a side. UI «ретест».
+_Avoid_: pullback (that is «Откат импульса»), entry
+
 **Zone Strength (S)**:
 A 0–10 measure of how reliable an HTF Zone is. UI «сила зоны».
 _Avoid_: strength (alone)

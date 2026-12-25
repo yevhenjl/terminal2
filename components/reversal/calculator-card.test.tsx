@@ -68,10 +68,10 @@ test("takes in R, and what could not be loaded", () => {
 });
 
 const TIERS = [{ maxNotional: 50_000, rate: 0.01, maxLeverage: 75 }];
-const levels = () => ["check-noise", "check-margin", "check-costs"].map((id) => screen.getByTestId(id).getAttribute("data-level"));
+const levels = () => ["check-noise", "check-margin", "check-costs", "check-tp1"].map((id) => screen.getByTestId(id).getAttribute("data-level"));
 const answer = (tiers: unknown, ok = true) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ tiers }), { status: ok ? 200 : 502 })));
 
-test("«Проверка»: three rows that follow a dragged stop", async () => {
+test("«Проверка»: four rows that follow a dragged stop", async () => {
   answer(TIERS);
   const { edits } = setup(state(), { plan: { ...plan, atr1m: 0.5 }, takes: "leg" });
   expect(screen.getByTestId("check-margin").textContent).toBe("загружаю данные Binance…");
@@ -80,11 +80,18 @@ test("«Проверка»: three rows that follow a dragged stop", async () => 
   expect(screen.getByTestId("check-noise").textContent).toBe("стоп внутри шума: 1.0 минутной свечи, нужно от 3 (106.5)");
   expect(screen.getByTestId("check-margin").textContent).toBe("изолированная: плечо до ×63, нужно от ×9");
   expect(screen.getByTestId("check-costs").textContent).toBe("издержки 29% стопа: при тейке 1:1 нужно 65% удачных");
-  expect(levels()).toEqual(["bad", "ok", "warn"]);
+  // 1.33 to TP1
+  expect(screen.getByTestId("check-tp1").textContent).toBe("нужно 35% сделок, случайный вход даёт 27%");
+  expect(levels()).toEqual(["bad", "ok", "warn", "ok"]);
 
   act(() => edits.set("manual:1", { sl: 106.5, tp: plan.tp }));
   expect(screen.getByTestId("check-noise").textContent).toBe("стоп 3.0 минутной свечи");
-  expect(levels()).toEqual(["ok", "ok", "ok"]);
+  expect(screen.getByTestId("check-tp1").textContent).toBe("ближе стопа: нужно 58% сделок, случайный вход даёт 53%");
+  expect(levels()).toEqual(["ok", "ok", "ok", "warn"]);
+
+  act(() => edits.set("manual:1", { sl: 106.5, tp: [104.9, plan.tp[1], plan.tp[2]] }));
+  expect(screen.getByTestId("check-tp1").textContent).toBe("ближе издержек: не окупит их никогда");
+  expect(screen.getByTestId("check-tp1").getAttribute("data-level")).toBe("bad");
 });
 
 test("«Проверка»: what is not known is said, never green", async () => {
@@ -93,5 +100,5 @@ test("«Проверка»: what is not known is said, never green", async () =>
   await act(async () => {});
   expect(screen.getByTestId("check-noise").textContent).toBe("нет данных: мало 1m-свечей до входа");
   expect(screen.getByTestId("check-margin").textContent).toBe("нет данных Binance о ликвидации");
-  expect(levels()).toEqual(["warn", "warn", "warn"]);
+  expect(levels()).toEqual(["warn", "warn", "warn", "ok"]);
 });

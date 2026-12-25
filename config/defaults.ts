@@ -311,6 +311,14 @@ export const DEFAULTS = {
       // §10.2 «Волатильность»: by default the move is measured from the window's extreme to the current price
       mode: "move" as Settings["impulseMode"],
     },
+    // «Ретест» of the level of a confirmed Breakout, for Telegram only (PRD §13.2). Distances in the ATR(15m) frozen with
+    // the Breakout: left by leaveAtr in the direction of the break, then back within nearAtr; dropped by failAtr back
+    // through the level, or `hours` after the confirmation
+    levelRetest: { leaveAtr: 0.35, nearAtr: 0.15, failAtr: 0.4, hours: 4 },
+    // The same for the broken 4h Sloping Lines of the Universe, with the thresholds of `levels.sloping`. Candles are asked
+    // for this long after a 4h period opens, this many coins at a time, again retrySec after a failure; a line that was
+    // told is remembered for memoryHours (a broken line lives 48)
+    slopingRetest: { reloadDelaySec: 60, concurrency: 4, retrySec: 300, memoryHours: 72 },
     // H28 «Памп дошёл до 4ч уровня» (§10.9): coins that rise 5% in 5 minutes: an Impulse up in the table, its tail included, or a rise under the row of a larger fall
     pumpLevels: {
       htf: "4h" as HtfTF,
@@ -818,6 +826,8 @@ export const DEFAULTS = {
     telegram: {
       minSr: 75,
       minSeverity: "critical" as Severity,
+      // H01 / H02 with at least this Breakout Strength are «высокая вероятность пробоя» and pass the two filters above
+      likelyBreakoutMinStrength: 60,
       rate: { minIntervalMs: 3000, maxPerMin: 20 },
       // Above this many waiting messages the oldest of the lowest severity is dropped
       queueMax: 100,

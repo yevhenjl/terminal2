@@ -90,6 +90,8 @@ test("Shift+click, then a click: the plan of the pure function on the same candl
   // «Проверка»: half a point to the stop, and the minutes of the pump are 0.4 long
   await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", "bad");
   await expect(page.getByTestId("check-margin")).toContainText("изолированная: плечо до ×");
+  const needed = (rr: number) => `нужно ${Math.round(100 / (1 + rr))}% сделок`;
+  await expect(page.getByTestId("check-tp1")).toContainText(needed(plan.rrNet[0]));
 
   // its lines are dragged like those of a Trigger
   await page.waitForTimeout(600);
@@ -104,6 +106,7 @@ test("Shift+click, then a click: the plan of the pure function on the same candl
   expect(moved).toBeGreaterThan(sl + 0.2);
   await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", "warn");
   const costs = costShare(plan.costs) * entry;
+  await expect(page.getByTestId("check-tp1")).toContainText(needed((entry - tp[0] - costs) / (moved - entry + costs)));
   await expect(page.getByTestId("plan-rr")).toHaveText(tp.map((p) => ((entry - p - costs) / (moved - entry + costs)).toFixed(2)).join(" / "));
 
   await page.keyboard.press("Escape");

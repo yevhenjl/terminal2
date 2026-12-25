@@ -13,15 +13,16 @@ const TONE: Record<CheckLevel, { text: string; dot: string; word: string }> = {
   bad: { text: "font-semibold text-red-400", dot: "bg-red-400", word: "опасно" },
 };
 
-/** «Проверка» of a plan as it is drawn, dragged stop included. It only warns: nothing is hidden or forbidden by it. */
+/** «Проверка» of a plan as it is drawn, dragged lines included. It only warns: nothing is hidden or forbidden by it. */
 export function TradeCheck({ plan, symbol, depositUsdt }: { plan: ReversalPlan; symbol: string; depositUsdt: number }) {
   const tiers = useMarginTiers(symbol);
-  const { noise, margin, costs } = checkTrade(plan, { tiers: tiers ?? null, depositUsdt });
+  const { noise, margin, costs, tp1 } = checkTrade(plan, { tiers: tiers ?? null, depositUsdt });
   return (
     <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 border-t border-border/60 pt-1.5 tabular-nums" aria-label="Проверка сделки" data-testid="trade-check">
       <Row name="Шум" testId="check-noise" level={noise.level}>{noiseText(noise)}</Row>
       <Row name="Маржа" testId="check-margin" level={margin.level}>{tiers === undefined ? "загружаю данные Binance…" : marginText(margin)}</Row>
       <Row name="Затраты" testId="check-costs" level={costs.level}>{costsText(costs)}</Row>
+      <Row name="TP1" testId="check-tp1" level={tp1.level}>{tp1Text(tp1)}</Row>
     </dl>
   );
 }
@@ -58,4 +59,9 @@ function costsText({ level, share, hitRate }: TradeChecks["costs"]): string {
   const part = `издержки ${Math.round(share * 100)}% стопа`;
   if (level === "ok") return part;
   return hitRate >= 1 ? `${part}: тейк 1:1 не окупит их никогда` : `${part}: при тейке 1:1 нужно ${Math.round(hitRate * 100)}% удачных`;
+}
+
+function tp1Text({ level, needed, chance }: TradeChecks["tp1"]): string {
+  if (level === "bad") return "ближе издержек: не окупит их никогда";
+  return `${level === "warn" ? "ближе стопа: " : ""}нужно ${Math.round(needed * 100)}% сделок, случайный вход даёт ${Math.round(chance * 100)}%`;
 }

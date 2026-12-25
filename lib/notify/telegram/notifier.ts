@@ -1,9 +1,10 @@
+import { DEFAULTS } from "@/config/defaults";
 import { hintRuleSettings, isQuietPlan, severityRank } from "@/lib/hints/rules";
 import { isWatched } from "@/lib/notify/filter";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { Hint, Settings } from "@/lib/types";
-import { alertMessage, hintMessage } from "./message";
+import { alertMessage, hintMessage, retestMessage } from "./message";
 import type { TelegramSender } from "./sender";
 
 /**
@@ -12,6 +13,9 @@ import type { TelegramSender } from "./sender";
  */
 const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H28"];
 
+/** «Возможен пробой вверх / вниз»: a Breakout in «Готовится». */
+const LIKELY: readonly string[] = ["H01", "H02"];
+
 /** The Reversal Setup of a Hint: its `eventId` is the Setup's id and the state it entered. */
 const setupOf = ({ eventId = "" }: Hint): string => eventId.slice(0, eventId.lastIndexOf(":"));
 
@@ -19,11 +23,17 @@ const setupOf = ({ eventId = "" }: Hint): string => eventId.slice(0, eventId.las
  * Whether a server Hint goes to Telegram (PRD §13.2): its rule is on, it is at least as severe as chosen, its coin passes
  * «только избранное» and has SR ≥ the threshold. A Breakout without an SR is judged by its Breakout Strength, as in the
  * browser. Plans that do not pay their costs are left out, as they are silent on the page. A cancelled plan (H25) is not
- * asked here: it goes when its Trigger did.
+ * asked here: it goes when its Trigger did. H01 and H02 are the trader's own switch: off, none goes; on, one with a high
+ * Breakout Strength goes whatever the severity and SR chosen, and a weaker one is asked like any other.
  */
 function passes(hint: Hint, sr: number | undefined, { telegram, hints, favorites }: Pick<Settings, "telegram" | "hints" | "favorites">): boolean {
   if (!telegram.enabled || !hintRuleSettings(hints, hint.ruleId).enabled || isQuietPlan(hint)) return false;
-  if (severityRank(hint.severity) < severityRank(telegram.minSeverity) || !isWatched(hint.symbol, telegram, favorites)) return false;
+  if (!isWatched(hint.symbol, telegram, favorites)) return false;
+  if (LIKELY.includes(hint.ruleId)) {
+    if (!telegram.likelyBreakout) return false;
+    if (Number(hint.payload.strength) >= DEFAULTS.notify.telegram.likelyBreakoutMinStrength) return true;
+  }
+  if (severityRank(hint.severity) < severityRank(telegram.minSeverity)) return false;
   if (ANY_SR.includes(hint.ruleId)) return true;
   const score = sr ?? hint.payload.strength;
   return typeof score === "number" && score >= telegram.minSr;
@@ -66,6 +76,16 @@ export class TelegramNotifier {
         // no filter: the trader asked for this very price
         if (this.opts.settings().telegram.enabled) sender.send({ severity: "critical", urgent: true, text: alertMessage(event.data, baseUrl) });
         return;
+      case "retest": {
+        // the trader's own choices: neither the severity nor the SR is asked
+        const { telegram, favorites } = this.opts.settings();
+        if (!telegram.enabled) return;
+        for (const retest of event.data.retests) {
+          if (!(retest.kind === "level" ? telegram.levelRetest : telegram.slopingRetest)) continue;
+          if (isWatched(retest.symbol, telegram, favorites)) sender.send({ severity: "warning", text: retestMessage(retest, baseUrl) });
+        }
+        return;
+      }
       case "hint": {
         const hints = event.data.hints.filter((h) => h.ruleId !== "H27"); // the `alert` event told of it, with its note
         if (hints.length === 0) return;

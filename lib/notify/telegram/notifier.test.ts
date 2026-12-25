@@ -3,6 +3,7 @@ import { fire } from "@/lib/alerts/crossing";
 import { alertHint } from "@/lib/hints/derived";
 import { makeHint } from "@/lib/hints/rules";
 import type { EngineEvent } from "@/lib/screener/engine";
+import type { Retest } from "@/lib/screener/retest";
 import { defaultSettings } from "@/lib/settings/schema";
 import type { PriceAlert, Settings } from "@/lib/types";
 import type { TelegramMessage } from "./sender";
@@ -94,7 +95,7 @@ test("a plan's cancellation goes when its Trigger did; a plan that does not pay 
 });
 
 test("a Price Alert goes once, ahead of the others and past every filter, with its note as plain text", () => {
-  const { notifier, sent, hint } = setup({ telegram: { enabled: true, minSeverity: "critical", minSr: 100, favoritesOnly: true } });
+  const { notifier, sent, hint } = setup({ telegram: { ...defaultSettings().telegram, minSr: 100, favoritesOnly: true } });
   const alert: PriceAlert = { id: "a", symbol: "龙虾USDT", kind: "cross", trigger: "close", tf: "1h", repeat: false, price: 0.5, note: "<b>шорт</b> & стоп", createdTs: 0, active: true };
   const firing = fire(alert, ts, "short", 0.49);
   notifier.handle({ type: "alert", data: firing });
@@ -105,4 +106,60 @@ test("a Price Alert goes once, ahead of the others and past every filter, with i
     `🔔 Алерт <b>龙虾USDT</b>: закрытие 1h ниже 0.5 · &lt;b&gt;шорт&lt;/b&gt; &amp; стоп · 3 мин назад\n`
     + `<a href="${URL_BASE}/?symbol=${encodeURIComponent("龙虾")}USDT&amp;tf=1h">Открыть график</a>`,
   );
+});
+
+const likely = (symbol: string, strength: number, ruleId: "H01" | "H02" = "H01") => makeHint({
+  ruleId, ts, symbol, tf: "15m", eventId: `b-${symbol}:preparing`, payload: { side: ruleId === "H01" ? "long" : "short", level: 100, dist: 0.1, strength },
+});
+
+test("a likely breakout (strength 60 and more) goes once, past the severity and SR chosen, and says its strength", () => {
+  const { hint, rating, texts } = setup();
+  rating({ AUSDT: 20 });
+  hint(likely("AUSDT", 60), likely("BUSDT", 59, "H02"), likely("CUSDT", 75, "H02"));
+  expect(texts().map((t) => t.split("\n")[0])).toEqual([
+    "⚠️ <b>AUSDT</b> 15m · Внимание! Возможен пробой вверх (100, 0.1%) · SR 20 · сила 60",
+    "⚠️ <b>CUSDT</b> 15m · Внимание! Возможен пробой вниз (100, 0.1%) · сила 75",
+  ]);
+});
+
+test("a weaker one is asked like any other Hint, and a strong one that passes anyway goes once", () => {
+  const { hint, rating, sent } = setup(fromWarning);
+  rating({ AUSDT: 90, BUSDT: 90 });
+  hint(likely("AUSDT", 40), likely("BUSDT", 80));
+  expect(sent).toHaveLength(2);
+});
+
+test("likely breakouts off: no H01 or H02 at all; the rule's switch, favorites and the Telegram switch still apply", () => {
+  const count = (over: Partial<Settings>) => {
+    const { hint, rating, sent } = setup(over);
+    rating({ AUSDT: 99 });
+    hint(likely("AUSDT", 90), likely("AUSDT", 40, "H02"));
+    return sent.length;
+  };
+  expect(count({ telegram: { ...fromWarning.telegram, likelyBreakout: false } })).toBe(0);
+  expect(count(fromWarning)).toBe(2);
+  expect(count({ hints: { H01: { enabled: false, sound: false, minSeverity: "info" } } })).toBe(0);
+  expect(count({ telegram: { ...defaultSettings().telegram, favoritesOnly: true } })).toBe(0);
+  expect(count({ telegram: { ...defaultSettings().telegram, enabled: false } })).toBe(0);
+});
+
+test("the retests go past the severity and SR, each by its own switch and «только избранное»", () => {
+  const retests: Retest[] = [
+    { kind: "level", symbol: "AUSDT", side: "long", price: 0.00000123 },
+    { kind: "sloping", symbol: "BUSDT", side: "short", price: 101.5, touches: 3 },
+  ];
+  const told = (over: Partial<Settings["telegram"]>, favorites: string[] = []) => {
+    const { notifier, texts } = setup({ telegram: { ...defaultSettings().telegram, minSr: 100, ...over }, favorites });
+    notifier.handle({ type: "retest", data: { ts, retests } });
+    return texts();
+  };
+  expect(told({})).toEqual([
+    `↩️ <b>AUSDT</b> 15m · Ретест пробитого уровня 0.00000123 · пробой был вверх\n<a href="${URL_BASE}/?symbol=AUSDT&amp;tf=15m">Открыть график</a>`,
+    `↩️ <b>BUSDT</b> 4h · Ретест пробитой 4ч наклонной 101.5 (3 касания) · пробой был вниз\n<a href="${URL_BASE}/?symbol=BUSDT">Открыть график</a>`,
+  ]);
+  expect(told({ levelRetest: false })).toHaveLength(1);
+  expect(told({ slopingRetest: false })[0]).toContain("AUSDT");
+  expect(told({ favoritesOnly: true }, ["BUSDT"])[0]).toContain("BUSDT");
+  expect(told({ favoritesOnly: true })).toEqual([]);
+  expect(told({ enabled: false })).toEqual([]);
 });

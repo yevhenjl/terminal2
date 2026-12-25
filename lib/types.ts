@@ -198,7 +198,8 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
     penalties: { overheat: number; crowdedFunding: number; fundingSoon: number; chop: number } };
   takerFeeBps: number; // 10.6: fee_taker в стоимости входа CR; 10.7: издержки плана
   notify: { browser: boolean; minSr: number; favoritesOnly: boolean; sound: boolean; volume: number };
-  telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean }; // 13.2: свои фильтры; работает, только если заданы токен и чат
+  telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean; // 13.2: свои фильтры; работает, только если заданы токен и чат
+    likelyBreakout: boolean; levelRetest: boolean; slopingRetest: boolean }; // эти три приходят при любых важности и SR
   layout: '1x1' | '2x2';
   slopingLines: boolean;        // 5: 4ч наклонные на графике и подсказка H30
   htfLevels: 'off' | HtfTF;
