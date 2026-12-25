@@ -1,5 +1,5 @@
 // «Проверка» of a Trade Plan: what is wrong with a trade whatever the price does next. The stop inside the noise of the 1m
-// candles, an isolated liquidation before the stop, costs that eat the risk. Pure; it warns and forbids nothing, and what is
+// candles, an isolated liquidation before the stop, costs that eat the risk, a TP1 that is reached often and pays little. Pure; it warns and forbids nothing, and what is
 // not known is never shown as fine.
 
 import { DEFAULTS } from "@/config/defaults";
@@ -29,15 +29,21 @@ export interface TradeChecks {
   margin: { level: CheckLevel; safe: number | null; needed: number | null };
   /** Costs as a share of the way to the stop, and the share of wins that pays them with a take as far as the stop. */
   costs: { level: CheckLevel; share: number; hitRate: number };
+  /** The share of trades that has to reach TP1 before the stop to pay the costs, and the share of random entries that does. */
+  tp1: { level: CheckLevel; needed: number; chance: number };
 }
 
 export function checkTrade(
   plan: Pick<ReversalPlan, "side" | "entry" | "sl" | "tp" | "sizeUsdt" | "costs" | "atr1m">,
   { tiers, depositUsdt }: { tiers: readonly MarginTier[] | null; depositUsdt: number },
 ): TradeChecks {
-  const { entry, sl } = plan;
+  const { side, entry, sl, tp } = plan;
   const stop = Math.abs(sl - entry);
-  return { noise: noiseOf(plan, stop), margin: marginOf(plan, stop / entry, tiers, depositUsdt), costs: costsOf(costShare(plan.costs) * entry / stop) };
+  const costs = costShare(plan.costs) * entry / stop;
+  return {
+    noise: noiseOf(plan, stop), margin: marginOf(plan, stop / entry, tiers, depositUsdt), costs: costsOf(costs),
+    tp1: tp1Of((side === "long" ? 1 : -1) * (tp[0] - entry) / stop, costs),
+  };
 }
 
 function noiseOf({ side, entry, sl, tp, atr1m }: Parameters<typeof checkTrade>[0], stop: number): TradeChecks["noise"] {
@@ -62,6 +68,17 @@ const costsOf = (share: number): TradeChecks["costs"] => ({
   level: share <= CFG.costs.ok + EPS ? "ok" : share <= CFG.costs.warn + EPS ? "warn" : "bad",
   share, hitRate: Math.min(1, (1 + share) / 2),
 });
+
+/**
+ * `take`: the way to TP1, `costs`: both as shares of the way to the stop. Without an edge the price reaches TP1 first in
+ * 1 / (1 + take) of the trades, and what is left of the position after TP1 is worth its price there however it is led, so
+ * neither the split of the exits nor the stop at break-even is in it. `needed` is the same as 1 / (1 + R:R after costs).
+ * The time stop is left out.
+ */
+function tp1Of(take: number, costs: number): TradeChecks["tp1"] {
+  const way = 1 + Math.max(0, take);
+  return { level: take <= costs + EPS ? "bad" : take < 1 - EPS ? "warn" : "ok", needed: Math.min(1, (1 + costs) / way), chance: 1 / way };
+}
 
 const atLeast = (value: number, { ok, warn }: { ok: number; warn: number }): CheckLevel =>
   (value >= ok - EPS ? "ok" : value >= warn - EPS ? "warn" : "bad");
