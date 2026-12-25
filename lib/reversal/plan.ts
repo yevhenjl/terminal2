@@ -25,6 +25,8 @@ export interface PlanInput {
   /** The trader's own stop (the manual calculator); without it the stop stands past B with a buffer. */
   sl?: number;
   atr: number;
+  /** The average 1m candle before the entry (`minuteAtr`); null = unknown. */
+  atr1m?: number | null;
   tickSize: string;
   /** Median spread, bps; null = unknown. */
   spreadBps: number | null;
@@ -92,7 +94,7 @@ export function tradePlan(x: PlanInput): ReversalPlan | null {
   if (!tp) return null;
   return complete({
     side: x.side, entry, sl, tp, riskUsdt: x.riskUsdt, timeStopBars: CFG.timeStopBars, anchorA: x.a, anchorB: x.b,
-    entryT: x.entryT, atr: x.atr, costs: planCosts(x.spreadBps, x.takerFeeBps),
+    entryT: x.entryT, atr: x.atr, ...(x.atr1m !== undefined && { atr1m: x.atr1m }), costs: planCosts(x.spreadBps, x.takerFeeBps),
   });
 }
 

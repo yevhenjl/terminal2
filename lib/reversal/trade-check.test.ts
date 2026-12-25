@@ -1,0 +1,86 @@
+import { expect, test } from "vitest";
+import type { Candle, ReversalPlan } from "@/lib/types";
+import { checkTrade, minuteAtr, type MarginTier } from "./trade-check";
+
+const TIERS: MarginTier[] = [{ maxNotional: 5_000, rate: 0.01, maxLeverage: 75 }, { maxNotional: 50_000, rate: 0.025, maxLeverage: 20 }];
+type In = Parameters<typeof checkTrade>[0];
+/** Stop `stopPct` % away; costs of 0.13% of the price unless said otherwise. */
+const plan = (side: ReversalPlan["side"], stopPct: number, over: Partial<In> = {}): In => ({
+  side, entry: 100, sl: 100 + (side === "long" ? -1 : 1) * stopPct, tp: [100, 100, 100], sizeUsdt: 1000, atr1m: 0.5,
+  costs: { feeBps: 10, spreadBps: 0, slippageBps: 3 }, ...over,
+});
+const check = (p: In, over: Partial<Parameters<typeof checkTrade>[1]> = {}) => checkTrade(p, { tiers: TIERS, depositUsdt: 200, ...over });
+
+test.each(["long", "short"] as const)("noise of a %s: the stop in average 1m candles, 3 and 1.5 are the borders", (side) => {
+  const noise = (stop: number) => check(plan(side, stop)).noise;
+  expect(noise(1.5)).toMatchObject({ level: "ok", ratio: expect.closeTo(3) });
+  expect(noise(1.49).level).toBe("warn");
+  expect(noise(0.75).level).toBe("warn");
+  expect(noise(0.74).level).toBe("bad");
+  // where a quiet stop begins, away from the entry
+  expect(noise(0.4).quietFrom).toBeCloseTo(side === "long" ? 98.5 : 101.5);
+});
+
+test("the quiet stop is rounded away from the entry", () => {
+  expect(check(plan("long", 0.4, { atr1m: 0.4999, entry: 100.01, sl: 99.61 })).noise.quietFrom).toBe(98.51);
+  expect(check(plan("short", 0.4, { atr1m: 0.5001, entry: 100.01, sl: 100.41 })).noise.quietFrom).toBe(101.52);
+});
+
+test("without the 1m candles the noise is unknown, never fine", () => {
+  for (const atr1m of [null, undefined, 0]) expect(check(plan("long", 5, { atr1m })).noise).toEqual({ level: "warn", ratio: null, quietFrom: null });
+});
+
+test("HOME of run 1: a stop of 1% in 1m candles of 1.25% is noise", () => {
+  expect(check(plan("long", 1, { atr1m: 1.25 })).noise).toMatchObject({ level: "bad", ratio: expect.closeTo(0.8) });
+});
+
+test("margin: the highest leverage whose isolated liquidation lies past the stop, 20% to spare", () => {
+  // ZEC of run 1: 0.67% to the stop, 1% maintenance
+  expect(check(plan("long", 0.67)).margin).toEqual({ level: "ok", safe: 55, needed: 5 });
+  // 1 / (1.2 · 0.1 + 0.01) = 7.69, and the position needs ×10
+  expect(check(plan("short", 10), { depositUsdt: 100 }).margin).toEqual({ level: "bad", safe: 7, needed: 10 });
+  expect(check(plan("short", 10), { depositUsdt: 143 }).margin).toEqual({ level: "ok", safe: 7, needed: 7 });
+});
+
+test("margin: the rate and the leverage of the tier the size falls in, the last one beyond them all", () => {
+  expect(check(plan("long", 0.1)).margin.safe).toBe(75);
+  expect(check(plan("long", 0.1, { sizeUsdt: 5_000 })).margin.safe).toBe(75);
+  expect(check(plan("long", 0.1, { sizeUsdt: 5_001 })).margin.safe).toBe(20);
+  expect(check(plan("long", 0.1, { sizeUsdt: 1e9 })).margin.safe).toBe(20);
+  expect(check(plan("long", 95)).margin.safe).toBe(1);
+});
+
+test("margin: no deposit or no tiers is not fine", () => {
+  expect(check(plan("long", 0.67), { depositUsdt: 0 }).margin).toEqual({ level: "warn", safe: 55, needed: null });
+  expect(check(plan("long", 0.67), { tiers: null }).margin).toEqual({ level: "warn", safe: null, needed: 5 });
+  expect(check(plan("long", 0.67), { tiers: [] }).margin.safe).toBeNull();
+});
+
+test("costs as a share of the stop: 20% and a third are the borders, and the wins they ask for at 1:1", () => {
+  const costs = (stop: number) => check(plan("long", stop)).costs;
+  expect(costs(0.65)).toEqual({ level: "ok", share: expect.closeTo(0.2), hitRate: expect.closeTo(0.6) });
+  expect(costs(0.64).level).toBe("warn");
+  expect(costs(0.39)).toEqual({ level: "warn", share: expect.closeTo(1 / 3), hitRate: expect.closeTo(2 / 3) });
+  expect(costs(0.38).level).toBe("bad");
+  // dearer than the stop: no share of wins pays
+  expect(costs(0.1)).toMatchObject({ level: "bad", hitRate: 1 });
+});
+
+const MIN = 60_000;
+const minutes = (n: number, range: (i: number) => number): Candle[] => Array.from({ length: n }, (_, i) => ({
+  t: i * MIN, o: 100, h: 100 + range(i), l: 100, c: 100, v: 1, qv: 100, takerBuyQv: 50, trades: 1, closed: true,
+}));
+
+test("the average 1m candle: the 14 that closed before the entry", () => {
+  const candles = minutes(30, (i) => (i < 6 ? 9 : i < 20 ? 0.5 : 7));
+  expect(minuteAtr(candles, 20 * MIN)).toBeCloseTo(0.5);
+  // the minute of the entry has not closed yet
+  expect(minuteAtr(candles, 20 * MIN + 30_000)).toBeCloseTo(0.5);
+});
+
+test("too few 1m candles, old ones or none: unknown", () => {
+  expect(minuteAtr([], 20 * MIN)).toBeNull();
+  expect(minuteAtr(minutes(13, () => 1), 13 * MIN)).toBeNull();
+  expect(minuteAtr(minutes(20, () => 1), 60 * MIN)).toBeNull();
+  expect(minuteAtr(minutes(20, () => 0), 20 * MIN)).toBeNull();
+});

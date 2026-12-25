@@ -123,10 +123,10 @@ test("a critical Hint of a server rule leaves when the server says its condition
   act(() => hub.disconnected());
   expect(result.current.toasts).toEqual([]);
   expect(result.current.history).toHaveLength(2);
-  // a derived one stays: the page itself sees when its Signal is over
-  act(() => hub.push([makeHint({ ruleId: "H05", ts: 3000, symbol: "BTCUSDT", tf: "5m", eventId: "i1", payload: { side: "long", pct: 6 } })]));
+  // a derived one stays: the page itself knows when it is over
+  act(() => hub.push([makeHint({ ruleId: "H27", ts: 3000, symbol: "BTCUSDT", eventId: "a1", payload: { symbol: "BTCUSDT", side: "long", price: 1, last: 1 } })]));
   act(() => hub.disconnected());
-  expect(result.current.toasts.map((h) => h.ruleId)).toEqual(["H05"]);
+  expect(result.current.toasts.map((h) => h.ruleId)).toEqual(["H27"]);
   unmount();
 });
 
@@ -208,7 +208,7 @@ test("the chart rules read the chart in front of the trader, and only while its 
   const { result, data, unmount } = setup({}, 300_000);
   const T = Math.floor((Date.now() + 300_000) / 300_000) * 300_000;
   const candle = { t: T, o: 100, h: 106, l: 100, c: 105, v: 1, qv: 100, takerBuyQv: 50, trades: 1, closed: false };
-  const chart = { symbol: "BTCUSDT", tf: "5m" as const, candles: [candle], fibZone: [104, 106] as const, levels: null, vwap: null };
+  const chart = { symbol: "BTCUSDT", tf: "5m" as const, candles: [candle], fibZone: [104, 106] as const, levels: null, vwap: null, sloping: [] };
   const second = (read: Parameters<typeof result.current.chartReader>[0], age = 0) => act(() => {
     result.current.chartReader(read);
     data.at = Date.now() - age;

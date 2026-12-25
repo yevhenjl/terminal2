@@ -210,3 +210,11 @@ test("Telegram: its filters are its own, and «Тест» shows what Telegram an
   fireEvent.click(screen.getByRole("button", { name: "Тест Telegram" }));
   expect(await screen.findByText(/Отправлено/)).toBeDefined();
 });
+
+test("«Откат импульса» is off by default and switched by itself, apart from the Fib settings", () => {
+  const { onChange } = setup();
+  const box = screen.getByLabelText(/^Откат импульса/) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  expect(onChange).toHaveBeenCalledWith({ impulsePullback: true });
+});

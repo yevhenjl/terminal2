@@ -6,6 +6,7 @@ import { inZone } from "@/lib/fib/levels";
 import { rvol } from "@/lib/indicators/core";
 import { cvdDivergence } from "@/lib/indicators/delta";
 import { choppiness, efficiencyRatio } from "@/lib/indicators/scalp";
+import { linePrice } from "@/lib/levels/sloping";
 import { isInside, isSwept, type SweepLevel } from "@/lib/levels/sweep";
 import type { Candle, Hint, Settings, Severity, Side, TF } from "@/lib/types";
 import { closedTail, type ChartReading } from "./chart-reading";
@@ -62,10 +63,11 @@ export interface HintSpec {
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
-  // silent by default: a confirmed Breakout and an Impulse already have the sound of their Signal (PRD §13.1)
-  H03: { severity: "critical", scope: "server", title: "Пробой подтверждён", sound: false },
+  // H03 and H05 lose after costs on history, so they are not critical; back by hand once a backtest shows a profit (DECISIONS.md, 2026-12-25).
+  // Silent by default: a confirmed Breakout and an Impulse already have the sound of their Signal (PRD §13.1)
+  H03: { severity: "warning", scope: "server", title: "Пробой подтверждён", sound: false },
   H04: { severity: "warning", scope: "server", title: "Ложный пробой", sound: true },
-  H05: { severity: "critical", scope: "server", title: "Импульс за 5 мин", sound: false },
+  H05: { severity: "warning", scope: "server", title: "Импульс за 5 мин", sound: false },
   // info rules are silent by default: PRD §13.1 has sounds for warning and critical
   H06: { severity: "info", scope: "client", title: "Цена у плотности", sound: false },
   H07: { severity: "warning", scope: "client", title: "Плотность снята", sound: true },
@@ -94,6 +96,7 @@ export const HINT_CATALOG = {
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },
   H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
   H29: { severity: "warning", scope: "client", title: "Плотность уже снимали", sound: true },
+  H30: { severity: "info", scope: "client", title: "Возврат к пробитой 4ч наклонной (при включённых наклонных)", sound: false },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;
@@ -370,6 +373,17 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     return above(sigmas, CFG.vwap.sigmas, active && held?.band === band)
       ? { band, sigmas: round(sigmas, 2), pct: round((off / vwap.vwap) * 100, 2) } : null;
   }, { anyTf: true, variant: (p) => String(p.band) }),
+  // it says where the price is and nothing of a side: such returns gave no more than a random entry
+  chartRule("H30", ({ chart, nowMs, active }) => {
+    const line = chart?.sloping[0];
+    if (!chart || !line?.left) return null;
+    const at = linePrice(line, nowMs);
+    return atMost(Math.abs(priceOf(chart) - at), DEFAULTS.levels.sloping.nearAtr * line.atr, active)
+      ? { edge: line.edge, price: Number(at.toPrecision(6)), touches: line.touches } : null;
+  }, {
+    anyTf: true,
+    split: (ctx) => new Map((ctx.chart?.sloping ?? []).filter((l) => l.brokenAt !== null).map((line) => [line.key, { ...ctx, chart: { ...ctx.chart!, sloping: [line] } }])),
+  }),
 ];
 
 /** What the server rules read about one symbol; null = unknown, and a rule without its input stays silent. */

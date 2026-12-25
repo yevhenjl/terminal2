@@ -5,6 +5,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
 import type { Candle, ReversalPlan } from "@/lib/types";
 import { atr5, M5_MS, recentLegs } from "./leg";
+import { minuteAtr } from "./trade-check";
 import { beforeZone, complete, costShare, minuteLevels, planCosts, tradePlan, type PlanInput } from "./plan";
 
 const CFG = DEFAULTS.reversal;
@@ -34,8 +35,9 @@ export function manualPlan({ candles5m, candles1m, ...x }: ManualInput): ManualP
   const atr = atr5(candles5m.filter((k) => k.t + M5_MS <= x.entryT));
   if (sl === entry || atr === null) return null;
   const side = sl > entry ? "short" : "long";
+  const atr1m = minuteAtr(candles1m, x.entryT);
   for (const { a, b } of recentLegs(candles5m, side === "short")) {
-    const plan = tradePlan({ ...x, side, sl, a, b, atr, ...minuteLevels(candles1m, { a, b, atr, entryT: x.entryT }) });
+    const plan = tradePlan({ ...x, side, sl, a, b, atr, atr1m, ...minuteLevels(candles1m, { a, b, atr, entryT: x.entryT }) });
     if (plan) return { plan, takes: "leg" };
   }
   const costs = planCosts(x.spreadBps, x.takerFeeBps);
@@ -43,7 +45,7 @@ export function manualPlan({ candles5m, candles1m, ...x }: ManualInput): ManualP
   const lines = { side, entry, sl } as const;
   const tp = beforeZone(takesInR(lines, costShare(costs) * entry, x.tickSize), { side, zones: x.zones, tickSize: x.tickSize }, entry);
   return {
-    plan: complete({ ...lines, tp, riskUsdt: x.riskUsdt, timeStopBars: CFG.timeStopBars, anchorA: here, anchorB: here, entryT: x.entryT, atr, costs }),
+    plan: complete({ ...lines, tp, riskUsdt: x.riskUsdt, timeStopBars: CFG.timeStopBars, anchorA: here, anchorB: here, entryT: x.entryT, atr, atr1m, costs }),
     takes: "r",
   };
 }

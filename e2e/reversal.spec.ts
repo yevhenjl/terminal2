@@ -144,8 +144,10 @@ test("dragging SL recalculates R:R and the size to the tick; Esc and the button 
   const toY = await priceToY(page);
   const x = await planX(page);
 
+  await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", "ok");
   await drag(page, x, toY(106.17), toY(105.4));
   await expect(chart(page)).not.toHaveAttribute("data-plan", /grey/); // now it pays
+  await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", /warn|bad/); // but it is near
   const [entry, sl, ...tp] = await drawn(page);
   expect(sl).toBeGreaterThan(105.3);
   expect(sl).toBeLessThan(105.5);

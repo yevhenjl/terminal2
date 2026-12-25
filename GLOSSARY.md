@@ -105,6 +105,10 @@ The exchange(s) whose order book feeds walls and the heatmap: Bybit, Binance or 
 A support or resistance band from a higher timeframe (4h/1d/1w), built from swing pivots. UI «зона старшего ТФ».
 _Avoid_: level, line
 
+**Sloping Line**:
+A straight line of the 4h chart through at least three falling highs or rising lows, whole until a 4h close goes beyond it, then broken. It marks a place, not a side: its return has shown no edge. UI «наклонная».
+_Avoid_: trendline, level
+
 **Zone Strength (S)**:
 A 0–10 measure of how reliable an HTF Zone is. UI «сила зоны».
 _Avoid_: strength (alone)

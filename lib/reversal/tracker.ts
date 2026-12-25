@@ -10,6 +10,7 @@ import {
 } from "./exhaustion";
 import { atr5, beyond, findMove, M5_MS, type ImpulseAt, type Move, type Point } from "./leg";
 import { breakEven, minuteLevels, paysOff, tradePlan } from "./plan";
+import { minuteAtr } from "./trade-check";
 import { breaksStructure, structureLevel, sweepsAtTop } from "./trigger";
 
 const CFG = DEFAULTS.reversal;
@@ -467,7 +468,7 @@ function planOf(s: Setup, input: ReversalInput, entry: { price: number; t: numbe
   const { a, b, side } = s.row;
   return tradePlan({
     side, entry: entry.price, entryT: entry.t, a, b, atr, tickSize: input.tickSize, spreadBps: input.spreadBps, takerFeeBps: input.takerFeeBps, riskUsdt: input.riskUsdt, zones: input.levels?.zones ?? [],
-    ...minuteLevels(minutes, { a, b, atr, entryT: nowMs }),
+    atr1m: minuteAtr(closed, nowMs), ...minuteLevels(minutes, { a, b, atr, entryT: nowMs }),
   });
 }
 

@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import type { BacktestMetrics, BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import type { PlanHistories } from "./plan-history";
 import type { RunTrade } from "./session";
+import type { SignalRun } from "./signal-history";
 
 // Trades written in one transaction or read at once; between two chunks the screener, on the same thread, gets its turn
 const CHUNK = 5000;
@@ -82,6 +83,17 @@ export class BacktestStore {
     const rows = this.db.prepare(`SELECT params, json_extract(report, '$.reversal.history') AS history FROM backtest_runs
       WHERE status = 'done' AND history IS NOT NULL ORDER BY created_ts DESC, rowid DESC LIMIT ?`).all(limit) as { params: string; history: string }[];
     return rows.map(({ params, history }) => ({ params: JSON.parse(params) as BacktestParams, history: JSON.parse(history) as PlanHistories }));
+  }
+
+  /** What the finished runs say of the Impulses and of the confirmed Breakouts, newest first. */
+  signalRuns(limit: number): SignalRun[] {
+    const rows = this.db.prepare(`SELECT params, json_array_length(report, '$.symbols') AS coins, json_extract(report, '$.metrics.impulse5m') AS impulse,
+      json_extract(report, '$.metrics."breakout15m:confirmed"') AS breakout FROM backtest_runs
+      WHERE status = 'done' AND (impulse IS NOT NULL OR breakout IS NOT NULL) ORDER BY created_ts DESC, rowid DESC LIMIT ?`)
+      .all(limit) as { params: string; coins: number; impulse: string | null; breakout: string | null }[];
+    const metrics = (json: string | null) => (json === null ? null : (JSON.parse(json) as BacktestMetrics));
+    return rows.map(({ params, coins, impulse, breakout }) =>
+      ({ params: JSON.parse(params) as BacktestParams, coins, impulse5m: metrics(impulse), breakout15m: metrics(breakout) }));
   }
 
   /** The trades of a run in the order of their entries, a chunk at a time: a run may have millions. Of all events or of `events` only. */

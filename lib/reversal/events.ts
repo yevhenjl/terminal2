@@ -62,7 +62,7 @@ const COMPONENT = ["vwap", "ema", "climax", "flow", "oiFunding", "liq", "level",
 
 const plan = z.object({
   side, entry: z.number(), sl: z.number(), tp: three, rrNet: three, sizeQty: z.number(), sizeUsdt: z.number(),
-  riskUsdt: z.number(), timeStopBars: z.number(), wideStop: z.boolean(), anchorA: point, anchorB: point, entryT: z.number(), atr: z.number(),
+  riskUsdt: z.number(), timeStopBars: z.number(), wideStop: z.boolean(), anchorA: point, anchorB: point, entryT: z.number(), atr: z.number(), atr1m: z.number().nullable().optional(),
   costs: z.object({ feeBps: z.number(), spreadBps: z.number().nullable(), slippageBps: z.number() }),
 });
 
