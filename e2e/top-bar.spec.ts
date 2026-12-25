@@ -19,7 +19,7 @@ test("at 1440 px the whole header is on screen", async ({ page }) => {
   await expect(page.getByTestId("context-ETHUSDT").getByTestId("context-price")).not.toHaveText("—");
   await whole(page, [
     "symbol", "tf-switcher", "last-price", "change-24h", "mark-price", "funding", "funding-timer",
-    "fib-toggle", "fib-anchor-toggle", "vwap-toggle", "book-toggle", "heatmap-toggle", "htf-levels", "book-imbalance",
+    "fib-toggle", "fib-anchor-toggle", "vwap-toggle", "book-toggle", "heatmap-toggle", "sloping-toggle", "htf-levels", "book-imbalance",
     "context-beta", "context-BTCUSDT", "context-ETHUSDT", ...PANEL_BUTTONS,
   ]);
   expect((await page.getByTestId("top-bar").boundingBox())?.height).toBe(48);

@@ -199,6 +199,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   notify: { browser: boolean; minSr: number; favoritesOnly: boolean; sound: boolean; volume: number };
   telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean }; // 13.2: свои фильтры; работает, только если заданы токен и чат
   layout: '1x1' | '2x2';
+  slopingLines: boolean;        // 5: 4ч наклонные на графике и подсказка H30
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан

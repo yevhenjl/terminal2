@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import klines from "@/fixtures/binance/klines-BTCUSDT-5m-120.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
+import type { SlopingLine } from "@/lib/levels/sloping";
 import type { ShownZone } from "@/lib/levels/zones";
 import type { Candle, Hint, TF } from "@/lib/types";
 import type { ChartReading } from "./chart-reading";
@@ -23,7 +24,7 @@ interface Step { candles?: readonly Candle[]; now: number; tf?: TF; chart?: Part
 function step({ candles = recorded, now, tf = "5m", chart = {}, nextFundingAt = null, chopThreshold = 61.8 }: Step): Hint[] {
   return engine.step({ symbol: "BTCUSDT", tf }, {
     nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold,
-    chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, ...chart },
+    chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, sloping: [], ...chart },
   }, now).raised;
 }
 const ids = (hints: Hint[]) => hints.map((h) => h.ruleId);
@@ -204,7 +205,7 @@ const endedAt = (c: number, sec: number, chart: Partial<ChartReading>) => {
   const candles = flat(2, [{ c, closed: false }]);
   return engine.step({ symbol: "BTCUSDT", tf: "5m" }, {
     nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold: 61.8,
-    chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, ...chart },
+    chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, sloping: [], ...chart },
   }, T0 + sec * 1000).ended.length;
 };
 
@@ -339,4 +340,29 @@ test("H26: beyond 2.5σ of the session VWAP, by side; again after 30 minutes; si
   expect(priceAt(44_980, 1803, vwap())).toEqual([]); // 2.4σ keeps a Hint but does not repeat it
   expect(priceAt(45_010, 1804, vwap())).toHaveLength(1);
   expect(priceAt(43_900, 4000, vwap())).toMatchObject([{ payload: { band: "lower" }, text: "Цена за VWAP -2.5σ (-1.35%), растяжение" }]);
+});
+
+const sloping = (over: Partial<SlopingLine> = {}): SlopingLine =>
+  ({ key: "high:1:2:3", edge: "high", t1: T0, p1: 45_000, slope: 0, atr: 1000, touches: 3, brokenAt: T0, left: true, ...over });
+
+test("H30: the price is back within 0.15 ATR(4h) of a broken line it had left; one Hint a line, on every timeframe", () => {
+  const h30 = (c: number, sec: number, lines: SlopingLine[], tf: TF = "5m") => step({ candles: flat(2, [{ c, closed: false }]), now: T0 + sec * 1000, tf, chart: { sloping: lines } }).filter((h) => h.ruleId === "H30");
+  expect(h30(45_160, 0, [sloping()])).toEqual([]);
+  expect(h30(45_140, 1, [sloping({ left: false })])).toEqual([]);
+  expect(h30(45_140, 2, [sloping({ brokenAt: null, left: false })])).toEqual([]);
+  const [hint, ...rest] = h30(45_140, 3, [sloping()]);
+  expect(rest).toEqual([]);
+  expect(hint).toMatchObject({ severity: "info", text: "Цена вернулась к пробитой 4ч наклонной 45000 (3 касания)", payload: { edge: "high", price: 45_000, touches: 3 } });
+  expect(hint.payload.side).toBeUndefined();
+  expect(hint.tf).toBeUndefined();
+  // away and back, another timeframe, a day later: the same line is not told of again; another one is
+  expect([...h30(47_000, 60, [sloping()]), ...h30(45_000, 120, [sloping()]), ...h30(45_000, 180, [sloping()], "1h"), ...h30(45_000, 86_400, [sloping()])]).toEqual([]);
+  expect(h30(45_000, 86_460, [sloping(), sloping({ key: "low:1:2:3", edge: "low" })])).toHaveLength(1);
+});
+
+test("H30 follows the slope: the line is where it is now, not where it was broken", () => {
+  const falling = sloping({ slope: -1 / 60_000 }); // 1 USDT a minute
+  const at = (c: number, min: number) => step({ candles: flat(2, [{ c, closed: false }]), now: T0 + min * 60_000, chart: { sloping: [falling] } }).filter((h) => h.ruleId === "H30");
+  expect(at(45_000, 600)).toEqual([]);
+  expect(at(44_400, 600)).toMatchObject([{ payload: { price: 44_400 } }]);
 });

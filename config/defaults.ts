@@ -724,8 +724,9 @@ export const DEFAULTS = {
     zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5, leftWidthFrac: 0.1 },
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
+    // H30 speaks once of a line: its state is per line, and a broken one is shown for 48 h
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it
-    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10 },
+    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10, H30: 2880 },
     // Cooldowns in candles of the chart's timeframe. H08: the grid moves with every candle, and one candle gave 81 a day on 5m
     cooldownBars: { H08: 6, H12: 1, H15: 3 },
     // A reload of the page does not forget what its rules said in the last hours
@@ -886,6 +887,16 @@ export const DEFAULTS = {
       resistance: "#ff5252",
       support: "#26a69a",
       alpha: { min: 0.1, max: 0.35 },
+    },
+    // 4h Sloping Lines (§5 «Наклонные»), by the rules they were tested with: distances in ATR(14) of 4h, spans in 4h candles.
+    // Pivots of the last lookBars; a touch within touchAtr; whole while no close is crossAtr beyond; broken by a close
+    // breakAtr beyond, and then shown for brokenBars (48 h) or until a close failAtr back. A return: leaveAtr away, then nearAtr
+    sloping: {
+      historyBars: 120, atrPeriod: 14, pivotK: 2, lookBars: 90, minSpanBars: 6, minTouches: 3, touchAtr: 0.25, touchGapBars: 3,
+      slopeAtr: 1, crossAtr: 0.1, breakAtr: 0.15, brokenBars: 12, failAtr: 0.4, leaveAtr: 0.35, nearAtr: 0.15,
+      // whole lines an edge, nearest to the price; two closer than sameAtr there are one
+      maxPerEdge: 2, sameAtr: 0.5,
+      style: { color: "#c0ca33", grabPx: 5 },
     },
     // §5 «Связь с подсказками и сигналами», breakout part: zones of this timeframe feed the Breakout Strength (the
     // screener runs for the whole Universe and does not follow the chart's switch)

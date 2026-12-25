@@ -93,6 +93,7 @@ function byDefinition(): Told[] {
         symbol: "AUSDT", tf: "5m", candles, fibZone,
         levels: { htf: "1d", ph: levels.ph, pl: levels.pl, zones: pickZones(scoreZones(zones, chartConfluences(lines, fibZone), TICK), zones.atr, price) },
         vwap: vwap ? { vwap: vwap.vwap, sigma: vwap.upper1 - vwap.vwap, minutes: today.length + 1 } : null,
+        sloping: [],
       };
       const btcNow = minutePath(btc[i])[j].price;
       const btcBefore = i >= 5 ? minutePath(btc[i - 5])[j].price : null;
@@ -175,7 +176,7 @@ test("the side of a trade: what each Hint speaks for", () => {
 
 test("the Hints of the PRD that history cannot raise are left out", () => {
   const without = HINT_RULE_IDS.filter((id) => !isHistoryHint(id));
-  expect(without).toEqual(expect.arrayContaining(["H06", "H07", "H11", "H13", "H16", "H18", "H19", "H29"]));
+  expect(without).toEqual(expect.arrayContaining(["H06", "H07", "H11", "H13", "H16", "H18", "H19", "H29", "H30"]));
   expect(isHistoryHint("H21") && isHistoryHint("H22")).toBe(true);
 });
 

@@ -52,16 +52,20 @@ import { candleLiquidations, liquidationMarkers } from "@/lib/liquidations/marke
 import { serverStream } from "@/lib/stream/server-stream";
 import { HtfCache, HtfLevelsFeed, type HtfLevelsModel } from "@/lib/levels/htf-levels-feed";
 import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
+import type { SlopingLine } from "@/lib/levels/sloping";
+import { SlopingFeed } from "@/lib/levels/sloping-feed";
+import { SlopingPrimitive } from "@/lib/levels/sloping-primitive";
 import { HintMarkerTooltip } from "@/components/hints/hint-marker-tooltip";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { ChartReader } from "@/lib/hints/chart-reading";
-import { HintHoverStore } from "@/lib/hints/marker-hover";
+import { HintHoverStore, HoverStore } from "@/lib/hints/marker-hover";
 import { momentMarker, type ChartMoment } from "@/lib/chart/moment";
 import { hintMarkers, hintMarks, type HintMark } from "@/lib/hints/markers";
 import { useAlertLines } from "@/components/chart/use-alert-lines";
 import { usePlanLines, type ChartReversal } from "@/components/chart/use-plan-lines";
 import { useCalculatorClicks, type ChartCalculator } from "@/components/chart/use-calculator-clicks";
 import { PlanPrimitive } from "@/lib/reversal/plan-primitive";
+import { SlopingTooltip, type SlopingHover } from "@/components/chart/sloping-tooltip";
 import { useLevelAlert } from "@/components/chart/use-level-alert";
 import { AlertButton } from "@/components/alerts/alert-button";
 import { wallAlertAt } from "@/lib/alerts/levels";
@@ -106,6 +110,8 @@ export interface CandleChartProps {
   heatmapRecord?: boolean;
   /** Higher-timeframe period levels (PRD §5, switch «Уровни», key `L`); none when "off" or absent. */
   htfLevels?: "off" | HtfTF;
+  /** The 4h Sloping Lines (switch «Наклонные»). */
+  slopingLines?: boolean;
   /**
    * Big-trade tape of the shown symbol (PRD §8): the chart gives it the hour's 1m turnover for its threshold, draws
    * its largest prints as circles and labels each Wall with what was filled at it over the last minute.
@@ -182,7 +188,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", tape, alerts, reversal, calculator,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", slopingLines = false, tape, alerts, reversal, calculator,
   hints = NO_HINTS, scrollTo = null, moment = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -196,6 +202,9 @@ export function CandleChart({
   const bookRef = useRef<BookStripPrimitive | null>(null);
   const heatmapRef = useRef<HeatmapPrimitive | null>(null);
   const htfRef = useRef<HtfLevelsPrimitive | null>(null);
+  const slopingRef = useRef<SlopingPrimitive | null>(null);
+  const slopingLinesRef = useRef<{ symbol: string; lines: readonly SlopingLine[] } | null>(null);
+  const [slopingHover] = useState(() => new HoverStore<SlopingHover>());
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
   const alertLinesRef = useRef<AlertLinesPrimitive | null>(null);
   const planRef = useRef<PlanPrimitive | null>(null);
@@ -338,6 +347,12 @@ export function CandleChart({
     const htfPrimitive = new HtfLevelsPrimitive();
     seriesRef.current.attachPrimitive(htfPrimitive);
     htfRef.current = htfPrimitive;
+    const slopingPrimitive = new SlopingPrimitive(() => {
+      const last = shownRef.current.at(-1);
+      return last ? { t: last.t, tfMs: tfMs(tfRef.current) } : null;
+    });
+    seriesRef.current.attachPrimitive(slopingPrimitive);
+    slopingRef.current = slopingPrimitive;
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
@@ -365,6 +380,7 @@ export function CandleChart({
       planRef.current = null;
       fibRef.current = null;
       htfRef.current = null;
+      slopingRef.current = null;
       bookRef.current = null;
       heatmapRef.current = null;
       vwapRef.current = null;
@@ -487,13 +503,16 @@ export function CandleChart({
     const onMove = ({ point, hoveredInfo }: MouseEventParams<Time>) => {
       const mark = point && hintMarksRef.current.find((m) => m.id === hoveredInfo?.objectId);
       hintHover.set(mark ? { x: point.x, y: point.y, hints: mark.hints } : null);
+      const line = point && slopingLinesRef.current?.lines.find((l) => `sloping|${l.key}` === hoveredInfo?.objectId);
+      slopingHover.set(line ? { x: point.x, y: point.y, line } : null);
     };
     chart.subscribeCrosshairMove(onMove);
     return () => {
       chart.unsubscribeCrosshairMove(onMove);
       hintHover.set(null);
+      slopingHover.set(null);
     };
-  }, [hintHover]);
+  }, [hintHover, slopingHover]);
 
   // The chart Hints (PRD §11) read what is on the screen once a second
   useEffect(() => {
@@ -506,6 +525,7 @@ export function CandleChart({
       return {
         symbol, tf, candles, fibZone: fibZoneRef.current, vwap: sessionVwapRef.current,
         levels: model && { htf: model.htf, ph: model.levels.ph, pl: model.levels.pl, zones: model.zones },
+        sloping: slopingLinesRef.current?.symbol === symbol ? slopingLinesRef.current.lines : [],
       };
     });
     return () => callbacks.current.onChartReader?.(null);
@@ -1167,6 +1187,7 @@ export function CandleChart({
     heatmapRef.current?.setLabelInset(beside);
     // the plan's labels stand left of the trigger candle, often the last one: right where the Fib labels are
     planRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
+    slopingRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
   }, [bookShow, htfOn, fibShow]);
 
   // Higher-timeframe period levels (PRD §5 Layer 1): their own HTF kline stream and REST history while shown; a switch
@@ -1207,6 +1228,33 @@ export function CandleChart({
       feed.stop();
     };
   }, [symbol, htfLevels, htfCache]);
+
+  // The 4h Sloping Lines: their own 4h candles while shown, the same lines on every timeframe
+  useEffect(() => {
+    const primitive = slopingRef.current;
+    const container = containerRef.current;
+    if (!primitive || !container) return;
+    const show = (lines: readonly SlopingLine[]) => {
+      slopingLinesRef.current = { symbol, lines };
+      primitive.setLines(lines);
+      // Read by the e2e tests: the lines themselves are drawn on the canvas
+      container.dataset.sloping = lines.map((l) => `${l.edge}:${l.touches}${l.brokenAt === null ? "" : l.left ? ":left" : ":broken"}`).join(" ");
+    };
+    show([]);
+    if (!slopingLines) return;
+    const controller = new AbortController();
+    const feed = new SlopingFeed({
+      symbol, stream: browserWsManager(), onChange: show,
+      fetchKlines: (tf, limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
+    });
+    feed.start();
+    return () => {
+      controller.abort();
+      feed.stop();
+      show([]);
+      slopingHover.set(null);
+    };
+  }, [symbol, slopingLines, slopingHover]);
 
   // tickSize of the symbol drives the price axis precision; until it is there the axis keeps lightweight-charts' default
   useEffect(() => loadTickSize(symbol, (tickSize) => {
@@ -1349,6 +1397,7 @@ export function CandleChart({
       )}
       {bookShow && <BookTooltip store={stripHover} symbol={symbol} tape={tape} alerts={alerts} />}
       <HintMarkerTooltip store={hintHover} />
+      <SlopingTooltip store={slopingHover} />
       {jump && (
         <div
           role="status" className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded border border-border bg-background/95 px-2 py-1 text-xs shadow"

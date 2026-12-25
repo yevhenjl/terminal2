@@ -6,6 +6,7 @@ import { inZone } from "@/lib/fib/levels";
 import { rvol } from "@/lib/indicators/core";
 import { cvdDivergence } from "@/lib/indicators/delta";
 import { choppiness, efficiencyRatio } from "@/lib/indicators/scalp";
+import { linePrice } from "@/lib/levels/sloping";
 import { isInside, isSwept, type SweepLevel } from "@/lib/levels/sweep";
 import type { Candle, Hint, Settings, Severity, Side, TF } from "@/lib/types";
 import { closedTail, type ChartReading } from "./chart-reading";
@@ -95,6 +96,7 @@ export const HINT_CATALOG = {
   H27: { severity: "critical", scope: "server", title: "Ценовой алерт", sound: false },
   H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
   H29: { severity: "warning", scope: "client", title: "Плотность уже снимали", sound: true },
+  H30: { severity: "info", scope: "client", title: "Возврат к пробитой 4ч наклонной (при включённых наклонных)", sound: false },
 } as const satisfies Record<string, HintSpec>;
 
 export type HintRuleId = keyof typeof HINT_CATALOG;
@@ -371,6 +373,17 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     return above(sigmas, CFG.vwap.sigmas, active && held?.band === band)
       ? { band, sigmas: round(sigmas, 2), pct: round((off / vwap.vwap) * 100, 2) } : null;
   }, { anyTf: true, variant: (p) => String(p.band) }),
+  // it says where the price is and nothing of a side: such returns gave no more than a random entry
+  chartRule("H30", ({ chart, nowMs, active }) => {
+    const line = chart?.sloping[0];
+    if (!chart || !line?.left) return null;
+    const at = linePrice(line, nowMs);
+    return atMost(Math.abs(priceOf(chart) - at), DEFAULTS.levels.sloping.nearAtr * line.atr, active)
+      ? { edge: line.edge, price: Number(at.toPrecision(6)), touches: line.touches } : null;
+  }, {
+    anyTf: true,
+    split: (ctx) => new Map((ctx.chart?.sloping ?? []).filter((l) => l.brokenAt !== null).map((line) => [line.key, { ...ctx, chart: { ...ctx.chart!, sloping: [line] } }])),
+  }),
 ];
 
 /** What the server rules read about one symbol; null = unknown, and a rule without its input stays silent. */
