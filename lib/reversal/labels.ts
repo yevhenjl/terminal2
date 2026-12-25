@@ -68,7 +68,7 @@ export function outcomeText({ outcome, plan }: Pick<EndedPlan, "outcome" | "plan
   }
 }
 
-const signedR = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(2).replace(".", ",")}`;
+export const signedR = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(2).replace(".", ",")}`;
 
 /** The line «В похожих случаях» of the plan card: the numbers, and what they mean for this plan. */
 export function historyText({ history, calibrated }: Pick<ReversalRow, "history" | "calibrated">): { text: string; verdict: string; tone: string } {

@@ -289,3 +289,18 @@ test("the plan card speaks from the runs that fit the settings, and again after 
   read.mockImplementation(() => { throw new Error("the database is locked"); });
   expect(runner.planHistories(now)).toEqual({ long: null, short: null });
 }, 30_000);
+
+test("the Signals' history comes from the finished runs that hold them, with the run's own numbers", async () => {
+  const { runner, over } = setup();
+  const now = { takerFeeBps: 5, impulseMode: "move" as const };
+  expect(runner.signalHistories(now)).toEqual({ impulse5m: null, breakout15m: null });
+  const { report } = await over(runner.start(request({ to: FROM + 6 * DAY_MS })));
+  await over(runner.start(request({ events: ["hint"] }))); // says nothing of them
+  const of = (event: string) => {
+    const m = report.metrics[event];
+    return m ? { n: m.n, avgR: m.avgR, seR: m.seR, coins: 2, from: report.params.from, to: report.params.to } : null;
+  };
+  expect(report.metrics["breakout15m:confirmed"].n).toBeGreaterThan(0);
+  expect(runner.signalHistories(now)).toEqual({ impulse5m: of("impulse5m"), breakout15m: of("breakout15m:confirmed") });
+  expect(runner.signalHistories({ ...now, takerFeeBps: 4 })).toEqual({ impulse5m: null, breakout15m: null });
+}, 30_000);

@@ -102,6 +102,36 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...CHART_HINTS_OFF, ...h16Off, H04: { enabled: false, sound: true, minSeverity: "info" } });
 });
 
+test("an Impulse and a confirmed Breakout say what such Signals gave on history, on the card and over the table", async ({ page }) => {
+  const last = makeCandles("5m", 1)[0].t;
+  const history = (n: number, avgR: number) => ({ n, avgR, seR: 0.03, coins: 30, from: Date.UTC(2026, 7, 23), to: Date.UTC(2026, 11, 21) });
+  await mockBackend(page, {
+    settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } },
+    signalHistory: { impulse5m: history(1200, -0.15), breakout15m: history(150, 0.4) },
+  });
+  const hints = [
+    makeHint({ ruleId: "H03", ts: last, symbol: "BTCUSDT", tf: "15m", eventId: "b1:confirmed", payload: { side: "long", level: 100.5, rvol: 2.1, strength: 77 } }),
+    makeHint({ ruleId: "H05", ts: last, symbol: "BTCUSDT", tf: "5m", eventId: "i1", payload: { side: "long", pct: 6.2 } }),
+  ];
+  const tickers = [{ symbol: "BTCUSDT", last: 100, change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 }];
+  await page.route("**/api/stream", (route) => route.fulfill({
+    status: 200, contentType: "text/event-stream",
+    body: `retry: 600000\n${sse("snapshot", { ts: Date.now(), tickers })}${sse("hint", { ts: Date.now(), hints })}`,
+  }));
+  await page.goto("/");
+  const card = (rule: string) => page.locator(`[data-testid="hint-toast"][data-rule="${rule}"]`);
+  await expect(card("H05")).toContainText(/На истории: −0,15 ± 0,06 R после издержек \(n = 1\s200\), сигнал убыточен/);
+  await expect(card("H03")).toContainText(/На истории: \+0,40 ± 0,06 R после издержек \(n = 150\), сделок мало/);
+  await expect(card("H05")).toHaveAttribute("data-severity", "warning");
+
+  await page.locator("body").press("r");
+  const panel = page.getByTestId("recommended-panel");
+  await panel.getByTestId("recommended-tab-impulse").click();
+  await expect(panel.getByTestId("signal-history")).toContainText("На истории: −0,15");
+  await panel.getByTestId("recommended-tab-breakoutLong").click();
+  await expect(panel.getByTestId("signal-history")).toContainText("Подтверждённый Пробой на истории: +0,40");
+});
+
 test("H16 within 6 s after the network is gone, away when the data is back, and stored on the server", async ({ page, context }) => {
   await mockBackend(page);
   const market = await serveMarketSocket(page);

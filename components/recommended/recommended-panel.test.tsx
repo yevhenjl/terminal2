@@ -293,3 +293,23 @@ test("«Монеты в игре»: range, low and high, turnover and funding, n
   rerender(panel({ ts: 2, rows: [] }));
   expect(screen.getByTestId("in-play-empty").textContent).toContain("от 5M USDT");
 });
+
+test("the Impulse and Breakout tabs say what such Signals gave on history; the other tabs and an unanswered request say nothing", () => {
+  const history = (n: number, avgR: number) => ({ n, avgR, seR: 0.03, coins: 30, from: Date.UTC(2026, 7, 23), to: Date.UTC(2026, 11, 21) });
+  const props = { impulses: [], activeSymbol: "BTCUSDT", onSelect: () => {}, onClose: () => {}, initialTab: "impulse" as const };
+  const { rerender } = render(<RecommendedPanel {...props} />);
+  expect(screen.queryByTestId("signal-history")).toBeNull();
+  rerender(<RecommendedPanel {...props} history={{ impulse5m: history(1200, -0.15), breakout15m: history(3000, -0.5) }} />);
+  const line = () => screen.getByTestId("signal-history").textContent;
+  expect(line()).toContain("На истории: −0,15 ± 0,06 R");
+  expect(line()).toContain("сигнал убыточен");
+  for (const tab of ["breakoutLong", "breakoutShort"]) {
+    fireEvent.click(screen.getByTestId(`recommended-tab-${tab}`));
+    expect(line()).toContain("Подтверждённый Пробой на истории: −0,50 ± 0,06 R");
+  }
+  fireEvent.click(screen.getByTestId("recommended-tab-top"));
+  expect(screen.queryByTestId("signal-history")).toBeNull();
+  rerender(<RecommendedPanel {...props} history={{ impulse5m: null, breakout15m: null }} />);
+  fireEvent.click(screen.getByTestId("recommended-tab-impulse"));
+  expect(line()).toBe("На истории: нет данных");
+});

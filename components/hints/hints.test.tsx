@@ -49,3 +49,17 @@ test("the history filters by severity, a click picks a Hint, the switch and Esc 
   fireEvent.keyDown(window, { key: "Escape" });
   expect(props.onClose).toHaveBeenCalled();
 });
+
+test("the cards of an Impulse and a confirmed Breakout have a second line with their result on history", () => {
+  const h03 = makeHint({ ruleId: "H03", ts: 3000, symbol: "BTCUSDT", tf: "15m", eventId: "b:confirmed", payload: { side: "long", level: 100, rvol: 2, strength: 70 } });
+  const h05 = makeHint({ ruleId: "H05", ts: 4000, symbol: "BTCUSDT", tf: "5m", eventId: "i", payload: { side: "long", pct: 6 } });
+  const history = { impulse5m: { n: 1200, avgR: -0.15, seR: 0.03, coins: 30, from: 1, to: 2 }, breakout15m: null };
+  const props = { toasts: [h05, h03, h01], symbol: "BTCUSDT", onDismiss: vi.fn(), onOpen: vi.fn() };
+  const { rerender } = render(<HintToasts {...props} />);
+  expect(screen.queryByTestId("signal-history")).toBeNull();
+  rerender(<HintToasts {...props} history={history} />);
+  const [impulse, breakout, preparing] = screen.getAllByTestId("hint-toast");
+  expect(impulse.textContent).toContain("На истории: −0,15 ± 0,06 R");
+  expect(breakout.textContent).toContain("На истории: нет данных");
+  expect(preparing.textContent).not.toContain("На истории");
+});

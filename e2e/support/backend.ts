@@ -1,6 +1,7 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
 import { CONTEXT_KLINES_LIMIT } from "../../lib/context/context-strip";
+import type { SignalHistories } from "../../lib/signals/history";
 import { mockPublicSocket } from "./public-socket";
 import { forceRealWebSocket } from "./real-websocket";
 import { CHART_HINTS_OFF, mockSettings } from "./settings";
@@ -56,6 +57,8 @@ export interface BackendOptions {
   assets?: boolean;
   /** Leave `/api/settings` to the real server (the restart test); default is an in-memory stand-in. */
   realSettings?: boolean;
+  /** What the backtests say of the Signals (default: no run). */
+  signalHistory?: SignalHistories;
   /** How Bybit's half of the OI sum answers (default `ok`; the sum then equals the Binance numbers). */
   bybit?: "ok" | "absent" | "unavailable";
 }
@@ -153,6 +156,7 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
   );
+  await page.route("**/api/backtest/signals*", (route) => route.fulfill({ json: opts.signalHistory ?? { impulse5m: null, breakout15m: null } }));
   await page.route("**/api/margin-tiers*", (route) =>
     route.fulfill({ json: { tiers: [{ maxNotional: 1_000_000, rate: 0.01, maxLeverage: 75 }] } }),
   );

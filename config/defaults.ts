@@ -765,6 +765,8 @@ export const DEFAULTS = {
     shownTrades: 200_000,
     // Runs in the list of the page (PRD §12.5)
     listedRuns: 20,
+    // «На истории» beside the Signals: asked for again this long after a failure
+    historyRetrySec: 30,
     // What one run may ask for
     // planCoinDays: coins × days of a run of Reversal Setups, whose baseline takes 23 KB for each (460 MB at the limit)
     limits: { symbols: 100, days: 400, horizonBars: 288, topN: 10, planCoinDays: 20_000 },
