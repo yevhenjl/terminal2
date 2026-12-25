@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { BreakoutRow } from "@/lib/screener/events";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { Hint } from "@/lib/types";
 import { HintCenter } from "./center";
 import { makeHint, type HintInput } from "./rules";
@@ -21,7 +21,7 @@ function setup() {
 
 test("cards leave on their own: info after 15 s, warning after 30 s, critical stays until clicked; the history keeps them", () => {
   const { center, toasts } = setup();
-  const [info, warning, critical] = [hint({ severity: "info" }), hint(), hint({ ruleId: "H03" })];
+  const [info, warning, critical] = [hint({ severity: "info" }), hint(), hint({ ruleId: "H16", eventId: undefined })];
   for (const h of [info, warning, critical]) center.add(h);
   expect(toasts()).toEqual([critical, warning, info]);
   vi.advanceTimersByTime(14_999);
@@ -39,7 +39,7 @@ test("cards leave on their own: info after 15 s, warning after 30 s, critical st
 
 test("at most three cards, the newest ones; a critical one that was pushed out comes back", () => {
   const { center, toasts } = setup();
-  const critical = hint({ ruleId: "H05" });
+  const critical = hint({ ruleId: "H16", eventId: undefined });
   const later = [hint(), hint(), hint()];
   for (const h of [critical, ...later]) center.add(h);
   expect(toasts()).toEqual([...later].reverse());
@@ -97,17 +97,28 @@ test("a rule that is off shows nothing; below its least severity a Hint only goe
 test("a critical card goes when its condition is over, a warning one runs out on its own", () => {
   const { center, toasts } = setup();
   const h16 = hint({ ruleId: "H16", eventId: undefined });
-  const h03 = hint({ ruleId: "H03", eventId: "b1:confirmed" });
+  const h24 = hint({ ruleId: "H24", eventId: "r1:trigger" });
   const h01 = hint({ eventId: "b1:preparing" });
-  for (const h of [h16, h03, h01]) center.add(h);
-  const row = { id: "b1", state: "confirmed" } as BreakoutRow;
-  center.syncSignals([], [row]);
+  for (const h of [h16, h24, h01]) center.add(h);
+  const row = { id: "r1", state: "trigger" } as ReversalRow;
+  center.syncSignals([], [], [row]);
   expect(toasts()).toHaveLength(3);
   center.syncSignals([], []);
   expect(toasts()).toEqual([h01, h16]);
   center.end(h16.id);
   center.end(h01.id);
   expect(toasts()).toEqual([h01]);
+});
+
+test("a confirmed Breakout (H03) and an Impulse (H05) are cards for 30 s, also when their Signal ends sooner", () => {
+  const { center, toasts } = setup();
+  const cards = [hint({ ruleId: "H03", eventId: "b1:confirmed" }), hint({ ruleId: "H05", tf: "5m", eventId: "i1" })];
+  for (const h of cards) center.add(h);
+  center.syncSignals([], []);
+  vi.advanceTimersByTime(29_999);
+  expect(toasts()).toHaveLength(2);
+  vi.advanceTimersByTime(1);
+  expect(toasts()).toEqual([]);
 });
 
 test("the history keeps the last 200 of the session", () => {
@@ -149,7 +160,7 @@ test("a pump at a 4h level (H28) shows on any symbol's chart; with «тольк�
 test("pumps of other coins leave a critical card of the chart where it is", () => {
   const { center, toasts } = setup();
   const pump = () => hint({ ruleId: "H28", symbol: "ETHUSDT", tf: "5m", payload: { symbol: "ETHUSDT", level: "PH", tf: "4h", from: 1, to: 1, beyond: 0 } });
-  const [critical, first, second, third] = [hint({ ruleId: "H05" }), pump(), pump(), pump()];
+  const [critical, first, second, third] = [hint({ ruleId: "H16", eventId: undefined }), pump(), pump(), pump()];
   for (const h of [critical, first, second, third]) center.add(h);
   expect(toasts()).toEqual([third, second, critical]);
 });

@@ -10,6 +10,8 @@ import { TelegramNotifier } from "./notifier";
 
 const ts = 1_800_000_000_000;
 const URL_BASE = "http://127.0.0.1:3000";
+/** Breakouts and Impulses are warnings: they go to a chat that asks for those. */
+const fromWarning = { telegram: { ...defaultSettings().telegram, minSeverity: "warning" as const } };
 
 function setup(over: Partial<Settings> = {}) {
   const sent: TelegramMessage[] = [];
@@ -31,23 +33,23 @@ const impulse = (symbol: string) => makeHint({ ruleId: "H05", ts, symbol, tf: "5
 const cascade = (symbol: string) => makeHint({ ruleId: "H11", ts, symbol, payload: { liquidated: "long", usdt: 2_000_000 } });
 
 test("a confirmed Breakout reads as in PRD §13.2, with the SR of its own Signal and a link to the chart", () => {
-  const { hint, rating, confirmedSignal, texts } = setup();
+  const { hint, rating, confirmedSignal, texts } = setup(fromWarning);
   rating({ BTCUSDT: 60 });
   confirmedSignal("BTCUSDT", 82.3);
   hint(confirmed("BTCUSDT"));
   expect(texts()).toEqual([
-    `⚡ <b>BTCUSDT</b> 15m · Пробой вверх подтверждён · SR 82 · объём ×2.4\n<a href="${URL_BASE}/?symbol=BTCUSDT&amp;tf=15m">Открыть график</a>`,
+    `⚠️ <b>BTCUSDT</b> 15m · Пробой вверх подтверждён · SR 82 · объём ×2.4\n<a href="${URL_BASE}/?symbol=BTCUSDT&amp;tf=15m">Открыть график</a>`,
   ]);
 });
 
-test("defaults: a Breakout needs SR ≥ 75, or Strength without an SR; an Impulse goes with any SR", () => {
-  const { hint, rating, texts } = setup();
+test("from warning: a Breakout needs SR ≥ 75, or Strength without an SR; an Impulse goes with any SR", () => {
+  const { hint, rating, texts } = setup(fromWarning);
   rating({ AUSDT: 74.9, BUSDT: 75, CUSDT: 20 });
   hint(confirmed("AUSDT", 99), confirmed("BUSDT"), impulse("CUSDT"), confirmed("DUSDT", 80), confirmed("EUSDT", 70));
   expect(texts().map((t) => t.split("\n")[0])).toEqual([
-    "⚡ <b>BUSDT</b> 15m · Пробой вверх подтверждён · SR 75 · объём ×2.4",
-    "⚡ <b>CUSDT</b> 5m · Импульс +6.2% за 5 мин, риск отката · SR 20",
-    "⚡ <b>DUSDT</b> 15m · Пробой вверх подтверждён · сила 80 · объём ×2.4",
+    "⚠️ <b>BUSDT</b> 15m · Пробой вверх подтверждён · SR 75 · объём ×2.4",
+    "⚠️ <b>CUSDT</b> 5m · Импульс +6.2% за 5 мин, риск отката · SR 20",
+    "⚠️ <b>DUSDT</b> 15m · Пробой вверх подтверждён · сила 80 · объём ×2.4",
   ]);
 });
 
@@ -59,21 +61,21 @@ test("another critical Hint is judged by the last rating; a coin without an SR i
   expect(texts()[0]).toContain("Каскад ликвидаций лонгов");
 });
 
-test("only critical by default; the severity, favorites and a rule's switch are respected", () => {
-  const warning = makeHint({ ruleId: "H28", ts, symbol: "SOLUSDT", tf: "5m", payload: { symbol: "SOLUSDT", level: "PH", from: 100, to: 100, beyond: 0, tf: "4h" } });
-  const base = defaultSettings().telegram;
-  const count = (over: Partial<Settings>) => {
-    const { hint, sent } = setup(over);
-    hint(warning, impulse("ETHUSDT"));
-    return sent.map((m) => m.severity);
+test("only critical by default, so no Breakout and no Impulse; the severity, favorites and a rule's switch are respected", () => {
+  const pump = makeHint({ ruleId: "H28", ts, symbol: "SOLUSDT", tf: "5m", payload: { symbol: "SOLUSDT", level: "PH", from: 100, to: 100, beyond: 0, tf: "4h" } });
+  const told = (over: Partial<Settings>) => {
+    const { hint, rating, texts } = setup(over);
+    rating({ BTCUSDT: 90, ETHUSDT: 90, SOLUSDT: 90 });
+    hint(pump, impulse("ETHUSDT"), confirmed("ETHUSDT"), cascade("BTCUSDT"));
+    return texts().map((t) => /Памп|Импульс|Пробой|Каскад/.exec(t)?.[0]);
   };
-  expect(count({})).toEqual(["critical"]);
-  expect(count({ telegram: { ...base, minSeverity: "warning" } })).toEqual(["warning", "critical"]);
-  expect(count({ telegram: { ...base, minSeverity: "warning", favoritesOnly: true }, favorites: ["SOLUSDT"] })).toEqual(["warning"]);
-  expect(count({ hints: { H05: { enabled: false, sound: false, minSeverity: "info" } } })).toEqual([]);
-  expect(count({ telegram: { ...base, enabled: false } })).toEqual([]);
+  expect(told({})).toEqual(["Каскад"]);
+  expect(told(fromWarning)).toEqual(["Памп", "Импульс", "Пробой", "Каскад"]);
+  expect(told({ telegram: { ...fromWarning.telegram, favoritesOnly: true }, favorites: ["SOLUSDT"] })).toEqual(["Памп"]);
+  expect(told({ ...fromWarning, hints: { H05: { enabled: false, sound: false, minSeverity: "info" } } })).toEqual(["Памп", "Пробой", "Каскад"]);
+  expect(told({ telegram: { ...fromWarning.telegram, enabled: false } })).toEqual([]);
   // the browser's own «только избранное» is another setting
-  expect(count({ notify: { ...defaultSettings().notify, favoritesOnly: true } })).toEqual(["critical"]);
+  expect(told({ notify: { ...defaultSettings().notify, favoritesOnly: true } })).toEqual(["Каскад"]);
 });
 
 test("a plan's cancellation goes when its Trigger did; a plan that does not pay its costs is left out", () => {

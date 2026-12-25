@@ -62,10 +62,11 @@ export interface HintSpec {
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
-  // silent by default: a confirmed Breakout and an Impulse already have the sound of their Signal (PRD §13.1)
-  H03: { severity: "critical", scope: "server", title: "Пробой подтверждён", sound: false },
+  // H03 and H05 lose after costs on history, so they are not critical; back by hand once a backtest shows a profit (DECISIONS.md, 2026-12-25).
+  // Silent by default: a confirmed Breakout and an Impulse already have the sound of their Signal (PRD §13.1)
+  H03: { severity: "warning", scope: "server", title: "Пробой подтверждён", sound: false },
   H04: { severity: "warning", scope: "server", title: "Ложный пробой", sound: true },
-  H05: { severity: "critical", scope: "server", title: "Импульс за 5 мин", sound: false },
+  H05: { severity: "warning", scope: "server", title: "Импульс за 5 мин", sound: false },
   // info rules are silent by default: PRD §13.1 has sounds for warning and critical
   H06: { severity: "info", scope: "client", title: "Цена у плотности", sound: false },
   H07: { severity: "warning", scope: "client", title: "Плотность снята", sound: true },

@@ -34,6 +34,10 @@ test("rule defaults: on, every severity; H03, H05 and H27 are silent (their Sign
   expect(HINT_CATALOG.H16.scope).toBe("client");
 });
 
+test("critical is what must not be missed; H03 and H05 have shown no profit on history and are not", () => {
+  expect(HINT_RULE_IDS.filter((id) => HINT_CATALOG[id].severity === "critical")).toEqual(["H11", "H16", "H24", "H27"]);
+});
+
 test("a Hint repeats no sooner than its cooldown: while the condition holds, and when it comes back", () => {
   const engine = new HintEngine([rule(60)]);
   const ids = (x: number, sec: number) => engine.step(AT, { x }, sec * 1000).raised.map((h) => h.ts / 1000);
