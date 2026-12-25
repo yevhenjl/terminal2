@@ -225,6 +225,9 @@ export const DEFAULTS = {
     // §7 «Крайние случаи»: a candle with R < 0.15·ATR(14) or R < 3 ticks is a doji; the grid takes the nearest
     // adequate candle before it, looking back at most maxLookback candles
     doji: { atrFrac: 0.15, atrPeriod: 14, minTicks: 3, maxLookback: 50 },
+    // «Откат импульса»: levels of the pullback after an Impulse, as they were tested. The leg begins at the extreme of the
+    // beforeMin minutes before the Signal and holds for liveMin; the history is both and the Impulse's own 5 minutes
+    pullback: { levels: [0.382, 0.5, 0.618], beforeMin: 60, liveMin: 240, historyMin: 310, color: "#4dd0e1", grabPx: 5 },
     // How long the 1.414–1.618 fill blinks after the price entered the zone, and the blink period
     flashMs: 1500,
     blinkMs: 250,
@@ -564,6 +567,16 @@ export const DEFAULTS = {
     // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
     // after costs when there is no leg to take them from
     manual: { bars: { m5: 300, m1: 1500 }, takesR: [1, 2, 3] as readonly [number, number, number] },
+    // «Проверка» of a plan (.scratch/signal-quality/spec.md). `ok` / `warn`: the borders of green and yellow.
+    // noise: the stop in average 1m candles (the last `candles` before the entry). Of 26 370 random entries on moving days
+    // a stop of 1 candle was hit within 15 minutes in 69%, of 1.5 in 56%, of 3 in 27%.
+    // costs: their share of the way to the stop; with a take as far as the stop 20% ask for 60% of wins, a third for 67%.
+    // margin: isolated liquidation has to lie this much further than the stop, the exchange counts it by the mark price
+    check: {
+      noise: { ok: 3, warn: 1.5, candles: 14 },
+      costs: { ok: 0.2, warn: 1 / 3 },
+      margin: { buffer: 1.2, cacheMin: 720, retrySec: 60, timeoutMs: 8000 },
+    },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],
     timeStopBars: 6,
@@ -717,8 +730,9 @@ export const DEFAULTS = {
     zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5, leftWidthFrac: 0.1 },
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
+    // H30 speaks once of a line: its state is per line, and a broken one is shown for 48 h
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it
-    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10 },
+    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10, H30: 2880 },
     // Cooldowns in candles of the chart's timeframe. H08: the grid moves with every candle, and one candle gave 81 a day on 5m
     cooldownBars: { H08: 6, H12: 1, H15: 3 },
     // A reload of the page does not forget what its rules said in the last hours
@@ -758,6 +772,8 @@ export const DEFAULTS = {
     shownTrades: 200_000,
     // Runs in the list of the page (PRD §12.5)
     listedRuns: 20,
+    // «На истории» beside the Signals: asked for again this long after a failure
+    historyRetrySec: 30,
     // What one run may ask for
     // planCoinDays: coins × days of a run of Reversal Setups, whose baseline takes 23 KB for each (460 MB at the limit)
     limits: { symbols: 100, days: 400, horizonBars: 288, topN: 10, planCoinDays: 20_000 },
@@ -877,6 +893,16 @@ export const DEFAULTS = {
       resistance: "#ff5252",
       support: "#26a69a",
       alpha: { min: 0.1, max: 0.35 },
+    },
+    // 4h Sloping Lines (§5 «Наклонные»), by the rules they were tested with: distances in ATR(14) of 4h, spans in 4h candles.
+    // Pivots of the last lookBars; a touch within touchAtr; whole while no close is crossAtr beyond; broken by a close
+    // breakAtr beyond, and then shown for brokenBars (48 h) or until a close failAtr back. A return: leaveAtr away, then nearAtr
+    sloping: {
+      historyBars: 120, atrPeriod: 14, pivotK: 2, lookBars: 90, minSpanBars: 6, minTouches: 3, touchAtr: 0.25, touchGapBars: 3,
+      slopeAtr: 1, crossAtr: 0.1, breakAtr: 0.15, brokenBars: 12, failAtr: 0.4, leaveAtr: 0.35, nearAtr: 0.15,
+      // whole lines an edge, nearest to the price; two closer than sameAtr there are one
+      maxPerEdge: 2, sameAtr: 0.5,
+      style: { color: "#c0ca33", grabPx: 5 },
     },
     // §5 «Связь с подсказками и сигналами», breakout part: zones of this timeframe feed the Breakout Strength (the
     // screener runs for the whole Universe and does not follow the chart's switch)

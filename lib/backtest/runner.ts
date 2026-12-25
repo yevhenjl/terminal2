@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import { consoleLogger, type Logger } from "@/lib/log";
 import { sameNumbers } from "@/lib/rating/calibration";
+import type { SignalHistories } from "@/lib/signals/history";
 import type { BacktestParams, BacktestReport, BacktestRunSummary, BacktestTrade } from "@/lib/types";
 import { calibrationProblem, finishedPeriod } from "./params";
 import { planHistories, type PlanHistories, type PlanSettings } from "./plan-history";
 import { runBacktest, type RunOptions } from "./run";
+import { signalHistories, type SignalSettings } from "./signal-history";
 import type { BacktestStore } from "./store";
 
 /** What the progress stream sends (PRD §12.5); after `done` or `error` nothing follows. */
@@ -113,6 +115,11 @@ export class BacktestRunner {
       this.histories = { settings, value };
     }
     return this.histories.value;
+  }
+
+  /** What the runs say of the Signals at the trader's costs; asked for by the page, not every second. */
+  signalHistories(settings: SignalSettings): SignalHistories {
+    return signalHistories(this.store().signalRuns(DEFAULTS.backtest.listedRuns), settings);
   }
 
   /** Progress of every run from now on; returns the unsubscribe function. */

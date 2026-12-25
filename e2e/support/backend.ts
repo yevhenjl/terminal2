@@ -1,6 +1,7 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { Candle, HtfTF, Settings, TF } from "../../lib/types";
 import { CONTEXT_KLINES_LIMIT } from "../../lib/context/context-strip";
+import type { SignalHistories } from "../../lib/signals/history";
 import { mockPublicSocket } from "./public-socket";
 import { forceRealWebSocket } from "./real-websocket";
 import { CHART_HINTS_OFF, mockSettings } from "./settings";
@@ -44,8 +45,8 @@ export interface BackendOptions {
   oiDepth?: number;
   /** Candles served for the first page (default 300, enough that the view is not at the left edge); older pages (with `endTime`) are always full. */
   initialBars?: number;
-  /** Candles served instead of the synthetic ones for a first page (no `endTime`) of a higher timeframe. */
-  htfCandles?: Partial<Record<HtfTF, (limit: number) => Candle[]>>;
+  /** Candles served instead of the synthetic ones for a first page (no `endTime`) of a higher timeframe, or of 1m. */
+  htfCandles?: Partial<Record<HtfTF | "1m", (limit: number) => Candle[]>>;
   /** Extra delay per `/api/klines` request, by timeframe. */
   klinesDelayMs?: (tf: TF | HtfTF, request: number) => number;
   /** funding interval served by `/api/funding`. */
@@ -56,6 +57,8 @@ export interface BackendOptions {
   assets?: boolean;
   /** Leave `/api/settings` to the real server (the restart test); default is an in-memory stand-in. */
   realSettings?: boolean;
+  /** What the backtests say of the Signals (default: no run). */
+  signalHistory?: SignalHistories;
   /** How Bybit's half of the OI sum answers (default `ok`; the sum then equals the Binance numbers). */
   bybit?: "ok" | "absent" | "unavailable";
 }
@@ -102,7 +105,7 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
     backend.klinesRequests.push({ tf, limit, ...(endTime && { endTime: Number(endTime) }) });
     const delay = opts.klinesDelayMs?.(tf, backend.klinesRequests.length) ?? 0;
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    const custom = !endTime && opts.htfCandles?.[tf as HtfTF];
+    const custom = !endTime && opts.htfCandles?.[tf as HtfTF | "1m"];
     const candles = custom ? custom(limit)
       : endTime ? makeCandles(tf, limit, Number(endTime)) : makeCandles(tf, Math.min(limit, opts.initialBars ?? 300));
     await route.fulfill({ json: { candles } });
@@ -152,6 +155,10 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   });
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
+  );
+  await page.route("**/api/backtest/signals*", (route) => route.fulfill({ json: opts.signalHistory ?? { impulse5m: null, breakout15m: null } }));
+  await page.route("**/api/margin-tiers*", (route) =>
+    route.fulfill({ json: { tiers: [{ maxNotional: 1_000_000, rate: 0.01, maxLeverage: 75 }] } }),
   );
   // the page asks for the stored liquidations at every (re)connection of `/api/stream`: none unless a test routes its own
   await page.route("**/api/liquidations*", (route) => route.fulfill({ json: { minutes: [] } }));

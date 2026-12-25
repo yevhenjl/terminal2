@@ -51,6 +51,7 @@ export interface ReversalPlan { side: Side; entry: number; sl: number;
   anchorB: { t: number; price: number };
   entryT: number; // момент входа: закрытие свечи-триггера
   atr: number;    // ATR₅ в момент входа: от него «широкий стоп» и «лимитом»
+  atr1m?: number | null; // средняя 1m-свеча перед входом для «Проверки»; null или нет поля — неизвестна
   costs: PlanCosts; }
 export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
   e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;
@@ -188,6 +189,7 @@ export interface SrCalibration { runId: string; weights: Settings['srWeights']; 
 export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string[];
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
+  impulsePullback: boolean;     // 7: сетка отката последнего Импульса 0.382 / 0.5 / 0.618
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components'];
   srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов
@@ -198,6 +200,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   notify: { browser: boolean; minSr: number; favoritesOnly: boolean; sound: boolean; volume: number };
   telegram: { enabled: boolean; minSeverity: Severity; minSr: number; favoritesOnly: boolean }; // 13.2: свои фильтры; работает, только если заданы токен и чат
   layout: '1x1' | '2x2';
+  slopingLines: boolean;        // 5: 4ч наклонные на графике и подсказка H30
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан

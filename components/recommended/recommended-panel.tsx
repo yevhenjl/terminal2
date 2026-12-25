@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { SignalHistoryLine } from "@/components/signals/signal-history-line";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
@@ -9,6 +10,7 @@ import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
 import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
+import type { SignalHistories } from "@/lib/signals/history";
 import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
 import { InPlayTable } from "./in-play-table";
@@ -28,6 +30,8 @@ export interface RecommendedPanelProps {
   rating?: RatingEvent;
   /** «Монеты в игре»; null until the server has the 24h numbers. */
   inPlay?: InPlayEvent | null;
+  /** What the Signals gave in the backtests, over the Impulse and Breakout tables; undefined while it loads. */
+  history?: SignalHistories;
   activeSymbol: string;
   onSelect: (symbol: string) => void;
   /** An Impulse row: opens the symbol with the plan of its Reversal Setup shown (PRD §10.2); `onSelect` when absent. */
@@ -110,7 +114,7 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, history, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -159,6 +163,13 @@ export function RecommendedPanel({
           </button>
         ))}
       </div>
+      {history && tab !== "top" && tab !== "inPlay" && (
+        <p className="shrink-0 border-b border-border px-4 py-1">
+          <SignalHistoryLine
+            history={tab === "impulse" ? history.impulse5m : history.breakout15m} label={tab === "impulse" ? undefined : "Подтверждённый Пробой на истории"}
+          />
+        </p>
+      )}
       {tab === "top" ? (
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "inPlay" ? (

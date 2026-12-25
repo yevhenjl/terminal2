@@ -1,0 +1,61 @@
+"use client";
+
+import { DEFAULTS } from "@/config/defaults";
+import { plainPrice } from "@/lib/chart/price-format";
+import { checkTrade, type CheckLevel, type TradeChecks } from "@/lib/reversal/trade-check";
+import { useMarginTiers } from "@/lib/reversal/use-margin-tiers";
+import type { ReversalPlan } from "@/lib/types";
+
+const { noise: NOISE } = DEFAULTS.reversal.check;
+const TONE: Record<CheckLevel, { text: string; dot: string; word: string }> = {
+  ok: { text: "", dot: "bg-emerald-400", word: "в норме" },
+  warn: { text: "text-yellow-400", dot: "bg-yellow-400", word: "внимание" },
+  bad: { text: "font-semibold text-red-400", dot: "bg-red-400", word: "опасно" },
+};
+
+/** «Проверка» of a plan as it is drawn, dragged stop included. It only warns: nothing is hidden or forbidden by it. */
+export function TradeCheck({ plan, symbol, depositUsdt }: { plan: ReversalPlan; symbol: string; depositUsdt: number }) {
+  const tiers = useMarginTiers(symbol);
+  const { noise, margin, costs } = checkTrade(plan, { tiers: tiers ?? null, depositUsdt });
+  return (
+    <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 border-t border-border/60 pt-1.5 tabular-nums" aria-label="Проверка сделки" data-testid="trade-check">
+      <Row name="Шум" testId="check-noise" level={noise.level}>{noiseText(noise)}</Row>
+      <Row name="Маржа" testId="check-margin" level={margin.level}>{tiers === undefined ? "загружаю данные Binance…" : marginText(margin)}</Row>
+      <Row name="Затраты" testId="check-costs" level={costs.level}>{costsText(costs)}</Row>
+    </dl>
+  );
+}
+
+function Row({ name, testId, level, children }: { name: string; testId: string; level: CheckLevel; children: React.ReactNode }) {
+  const tone = TONE[level];
+  return (
+    <>
+      <dt className="flex items-baseline gap-1 text-muted-foreground">
+        <span className={`inline-block size-1.5 shrink-0 rounded-full ${tone.dot}`} role="img" aria-label={tone.word} />
+        {name}
+      </dt>
+      <dd className={tone.text} data-testid={testId} data-level={level}>{children}</dd>
+    </>
+  );
+}
+
+function noiseText({ level, ratio, quietFrom }: TradeChecks["noise"]): string {
+  if (ratio === null) return "нет данных: мало 1m-свечей до входа";
+  const size = `${ratio.toFixed(1)} минутной свечи`;
+  if (level === "ok") return `стоп ${size}`;
+  return `${level === "bad" ? "стоп внутри шума" : "стоп близко"}: ${size}, нужно от ${NOISE.ok} (${plainPrice(quietFrom!)})`;
+}
+
+function marginText({ level, safe, needed }: TradeChecks["margin"]): string {
+  if (safe === null) return "нет данных Binance о ликвидации";
+  if (needed === null) return `изолированная: плечо до ×${safe}; депозит не задан`;
+  return level === "bad"
+    ? `изолированная: нужно ×${needed}, а с ×${safe + 1} ликвидация раньше стопа`
+    : `изолированная: плечо до ×${safe}, нужно от ×${needed}`;
+}
+
+function costsText({ level, share, hitRate }: TradeChecks["costs"]): string {
+  const part = `издержки ${Math.round(share * 100)}% стопа`;
+  if (level === "ok") return part;
+  return hitRate >= 1 ? `${part}: тейк 1:1 не окупит их никогда` : `${part}: при тейке 1:1 нужно ${Math.round(hitRate * 100)}% удачных`;
+}

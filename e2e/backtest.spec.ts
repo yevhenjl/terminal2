@@ -111,6 +111,13 @@ test("a backtest over the API: progress on the stream, a report with trades, the
     expect(report.reversal!.variants).toHaveLength(16);
     expect(report.disabled.map((d) => d.effect).join()).toContain("H06, H07, H13 и H29 отключены");
 
+    // what the terminal shows beside its Signals comes from this run, but not for another fee
+    const confirmed = report.metrics["breakout15m:confirmed"];
+    expect(confirmed.n).toBeGreaterThan(0);
+    const beside = async (feeBps: number) => (await fetch(`${api}/signals?feeBps=${feeBps}&impulseMode=move`)).json();
+    expect(await beside(5)).toMatchObject({ breakout15m: { n: confirmed.n, avgR: confirmed.avgR, coins: 1, from: report.params.from, to: report.params.to } });
+    expect(await beside(4)).toEqual({ impulse5m: null, breakout15m: null });
+
     const some = await (await fetch(`${api}/${report.runId}?trades=1&event=ratingTop&limit=7`)).json() as { trades: BacktestTrade[] };
     expect(some.trades).toEqual(report.trades.filter((t) => t.event === "ratingTop").slice(0, 7));
 

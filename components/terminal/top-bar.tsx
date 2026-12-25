@@ -50,6 +50,9 @@ export interface TopBarProps {
   /** Order book heatmap shown on this timeframe (PRD §6); the button and `T` switch it. */
   heatmapOn?: boolean;
   onToggleHeatmap?: () => void;
+  /** The 4h Sloping Lines shown; the button switches them. */
+  slopingOn?: boolean;
+  onToggleSloping?: () => void;
   /** Higher-timeframe period levels (PRD §5): the switch «Уровни: 4ч · 1д · 1н · Выкл», `L` cycles it. */
   htfLevels?: Settings["htfLevels"];
   onHtfLevelsChange?: (value: Settings["htfLevels"]) => void;
@@ -70,7 +73,7 @@ export function AppTitle() {
   return <h1 className="text-sm font-semibold tracking-tight whitespace-nowrap max-[1760px]:sr-only">Scalp Terminal</h1>;
 }
 
-export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, pricePrecision, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
+export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPrice, pricePrecision, status, clockOffsetMs = 0, clockWarningMs = null, soundOn, onToggleSound, fibOn, onToggleFib, fibLegOn, onToggleFibAnchor, vwapOn, onToggleVwap, bookOn, onToggleBook, heatmapOn, onToggleHeatmap, slopingOn, onToggleSloping, htfLevels, onHtfLevelsChange, onToggleHints, hintsOpen, hintsHidden, onOpenContext }: TopBarProps) {
   const { label, dot } = STATUS[status];
   // PRD §15: price latency ≤ 1 s at home, ≤ 300 ms on a VPS from the event time; shown on hover, and read by the 24 h run (`bun run soak`)
   const latency = usePriceLatency(ticker, clockOffsetMs);
@@ -135,7 +138,19 @@ export function TopBar({ symbol, tf, onTfChange, onOpenSettings, ticker, lastPri
         </div>
         {onHtfLevelsChange && (
           <div className="text-xs leading-4" role="group" aria-label="Уровни старшего ТФ (L)" title="Уровни старшего ТФ (L)" data-testid="htf-levels">
-            <div className="text-muted-foreground">Уровни</div>
+            {/* beside the label, where the header has room left at 1440 px */}
+            <div className="flex items-center gap-2 text-muted-foreground">
+              Уровни
+              {onToggleSloping && (
+                <button
+                  type="button" onClick={onToggleSloping} aria-pressed={!!slopingOn} title="4ч наклонные от трёх касаний. На истории преимущества нет"
+                  className={slopingOn ? "text-[#c0ca33]" : "underline decoration-dotted underline-offset-2 hover:text-foreground"}
+                  data-testid="sloping-toggle"
+                >
+                  Наклонные
+                </button>
+              )}
+            </div>
             <div className="-ml-1 flex items-center">
               {HTF_OPTIONS.map(({ value, label }) => (
                 <button

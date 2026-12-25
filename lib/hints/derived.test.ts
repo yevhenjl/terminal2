@@ -124,19 +124,19 @@ test("a Breakout's states give H01 / H02, H03, H04; «Пробивает» and t
   expect(of({})).toMatchObject({ ruleId: "H02", severity: "warning", tf: "15m", candleTime: 1_800_000, text: "Внимание! Возможен пробой вниз (2000, 0.2%)" });
   expect(of({ side: "long" })?.ruleId).toBe("H01");
   expect(of({ state: "breaking" })).toBeNull();
-  expect(of({ state: "confirmed" })).toMatchObject({ ruleId: "H03", severity: "critical", candleTime: 900_000, text: "Пробой подтверждён объёмом ×1.8" });
+  expect(of({ state: "confirmed" })).toMatchObject({ ruleId: "H03", severity: "warning", candleTime: 900_000, text: "Пробой подтверждён объёмом ×1.8" });
   expect(of({ state: "failed" })).toMatchObject({ ruleId: "H04", text: "Ложный пробой 2000, осторожно с входом" });
   expect(breakoutHint({ type: "expired", row: row() }, 1)).toBeNull();
 });
 
 test("a new Impulse gives H05; its later changes give none", () => {
   expect(impulseHint({ type: "raised", row: impulse, signal }, 1_000_000)).toMatchObject({
-    id: "H05:i1", ruleId: "H05", severity: "critical", tf: "5m", candleTime: 900_000, text: "Импульс -6.2% за 5 мин, риск отката",
+    id: "H05:i1", ruleId: "H05", severity: "warning", tf: "5m", candleTime: 900_000, text: "Импульс -6.2% за 5 мин, риск отката",
   });
   expect(impulseHint({ type: "expired", row: impulse }, 1)).toBeNull();
 });
 
-test("a critical Hint holds while its Signal says the same", () => {
+test("a derived Hint holds while its Signal says the same", () => {
   const h03 = breakoutHint({ type: "state", row: row({ state: "confirmed" }), memo, signal }, 1)!;
   expect(derivedHolds(h03, [], [row({ state: "confirmed" })])).toBe(true);
   expect(derivedHolds(h03, [], [row({ state: "failed" })])).toBe(false);

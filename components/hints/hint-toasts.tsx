@@ -1,16 +1,20 @@
+import { SignalHistoryLine } from "@/components/signals/signal-history-line";
 import { passWheel } from "@/lib/chart/pass-wheel";
 import { SEVERITY_STYLE } from "@/lib/hints/style";
+import { hintSignal, type SignalHistories } from "@/lib/signals/history";
 import type { Hint } from "@/lib/types";
 
 /**
  * Hint cards at the top left of the chart (PRD §11.1), under the verdict of a Reversal Setup, newest first. Info and warning cards let the pointer through and
  * leave on their own; a critical one stays until it is clicked or its condition is over. A pump at a 4h level (H28) of another
- * coin opens that coin.
+ * coin opens that coin. An Impulse and a confirmed Breakout say what such Signals gave on history.
  */
-export function HintToasts({ toasts, symbol, onDismiss, onOpen }: {
+export function HintToasts({ toasts, symbol, history, onDismiss, onOpen }: {
   toasts: readonly Hint[];
   /** The symbol on the chart. */
   symbol: string;
+  /** What the Signals gave in the backtests; undefined while it loads. */
+  history?: SignalHistories;
   onDismiss: (id: string) => void;
   onOpen: (symbol: string) => void;
 }) {
@@ -20,10 +24,14 @@ export function HintToasts({ toasts, symbol, onDismiss, onOpen }: {
         const { color, label } = SEVERITY_STYLE[hint.severity];
         const className = "flex w-full items-start gap-2 rounded-md border bg-background/75 px-2.5 py-1.5 text-left text-xs leading-4 shadow";
         const data = { "data-testid": "hint-toast", "data-rule": hint.ruleId, "data-severity": hint.severity };
+        const signal = hintSignal(hint.ruleId);
         const body = (
           <>
             <span className="shrink-0 font-mono" style={{ color }} title={label}>{hint.ruleId}</span>
-            <span>{hint.text}</span>
+            <span>
+              {hint.text}
+              {signal && history && <SignalHistoryLine history={history[signal]} className="block" />}
+            </span>
           </>
         );
         if (hint.ruleId === "H28" && hint.symbol !== symbol) {

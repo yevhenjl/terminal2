@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getJson, klinesUrl } from "@/lib/early/early-requests";
 import type { OiSource } from "@/lib/exchange/binance/open-interest";
+import type { MarginTier } from "@/lib/reversal/trade-check";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 import type { OiLive, OiPage } from "./oi-feed";
 
@@ -34,6 +35,17 @@ export async function fetchFundingInterval(symbol: string, signal?: AbortSignal)
   const res = await fetch(`/api/funding?${new URLSearchParams({ symbol })}`, { signal });
   if (!res.ok) throw new Error(`funding request failed: ${res.status}`);
   return fundingResponse.parse(await res.json()).intervalHours;
+}
+
+const marginTiersResponse = z.object({
+  tiers: z.array(z.object({ maxNotional: z.number(), rate: z.number(), maxLeverage: z.number() })).nullable(),
+});
+
+/** Maintenance margin and leverage of a symbol by position size; null when Binance lists none for it. */
+export async function fetchMarginTiers(symbol: string, signal?: AbortSignal): Promise<MarginTier[] | null> {
+  const res = await fetch(`/api/margin-tiers?${new URLSearchParams({ symbol })}`, { signal });
+  if (!res.ok) throw new Error(`margin tiers request failed: ${res.status}`);
+  return marginTiersResponse.parse(await res.json()).tiers;
 }
 
 const bybitState = z.enum(["ok", "absent", "unavailable"]).optional();

@@ -76,6 +76,9 @@ test("a pump and its fade: Trend Alive with the leg, Exhaustion when the first c
   const vwap = sinceA.reduce((s, k) => s + ((k.h + k.l + k.c) / 3) * k.v, 0) / sinceA.reduce((s, k) => s + k.v, 0);
   expect(vwap).toBeCloseTo(103.68, 2);
   expect(row.plan!.tp).toEqual([103.68, 102.95, 102.23]);
+  // for «Проверка» on the page: 14 minutes of the fixture before the Trigger
+  expect(row.plan!.atr1m).toBeGreaterThan(0.1);
+  expect(row.plan!.atr1m).toBeLessThan(1);
   const costs = 0.0014 * 104.8;
   expect(row.plan!.sizeQty).toBeCloseTo(10 / (1.37 + costs), 6);
   expect(row.plan!.rrNet[0]).toBeCloseTo((1.12 - costs) / (1.37 + costs), 6);

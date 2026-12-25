@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { makeHint, type HintInput } from "../lib/hints/rules";
-import type { BreakoutRow } from "../lib/screener/events";
 import { makeCandles, mockBackend } from "./support/backend";
 import { serveMarketSocket } from "./support/market-socket-server";
 import { CHART_HINTS_OFF } from "./support/settings";
@@ -23,35 +22,31 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   const hint = (over: Partial<HintInput>) =>
     makeHint({ ruleId: "H01", ts: last, symbol: "BTCUSDT", tf: "15m", eventId: `${over.ruleId}${over.ts}`, payload: { side: "long", level: 100.5, dist: 0.12 }, ...over });
   const old = last - 400 * 5 * MIN; // older than the 300 candles loaded first: the chart pages back to it
-  const breakout: BreakoutRow = {
-    id: "b1", symbol: "BTCUSDT", side: "long", state: "confirmed", level: 100.5, price: 101, distPct: 0.5, distAtr: 0.6, rvol: 2.1,
-    oiChg3Pct: null, strength: 77, overheated: false, since: last, stateSince: last,
-  };
   const hints = [
     hint({ ts: old, candleTime: quarter(old) }),
     hint({ ruleId: "H04", ts: last - 5 * MIN, candleTime: quarter(last - 5 * MIN), payload: { side: "long", level: 100.5 } }),
     hint({ ts: last - 60_000, eventId: "eth", symbol: "ETHUSDT" }),
-    hint({ ruleId: "H03", eventId: "b1:confirmed", payload: { side: "long", level: 100.5, rvol: 2.1, strength: 77 } }),
+    hint({ ruleId: "H27", tf: undefined, payload: { symbol: "BTCUSDT", side: "long", price: 100.5, last: 100.6 } }),
   ];
   const tickers = ["BTCUSDT", "ETHUSDT"].map((symbol) => ({ symbol, last: 100, change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 }));
   await page.route("**/api/stream", (route) => route.fulfill({
     status: 200, contentType: "text/event-stream",
-    body: `retry: 600000\n${sse("snapshot", { ts: Date.now(), tickers, breakouts: [breakout] })}${sse("hint", { ts: Date.now(), hints })}`,
+    body: `retry: 600000\n${sse("snapshot", { ts: Date.now(), tickers })}${sse("hint", { ts: Date.now(), hints })}`,
   }));
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
 
   // Cards, newest first; ETH's waits for its own chart. Markers on the candles the Hints are about
-  await expect.poll(() => toasts(page)).toEqual(["H03", "H04", "H01"]);
-  await expect(page.getByTestId("hint-toast").first()).toHaveText(/Пробой подтверждён объёмом ×2\.1/);
-  await expect(chart(page)).toHaveAttribute("data-hints", `${last - 5 * MIN}:H04 ${last}:H03`);
+  await expect.poll(() => toasts(page)).toEqual(["H27", "H04", "H01"]);
+  await expect(page.getByTestId("hint-toast").first()).toHaveText(/Алерт BTCUSDT: цена 100\.5/);
+  await expect(chart(page)).toHaveAttribute("data-hints", `${last - 5 * MIN}:H04 ${last}:H27`);
 
   // The cards do not stop the chart: the critical one hands the wheel on, the others let the pointer through
   await page.evaluate(() => {
     const el = document.querySelector<HTMLElement>('[data-testid="candle-chart"]')!;
     el.addEventListener("wheel", () => { el.dataset.wheels = String(Number(el.dataset.wheels ?? 0) + 1); }, { capture: true });
   });
-  await page.locator('[data-testid="hint-toast"][data-rule="H03"]').hover();
+  await page.locator('[data-testid="hint-toast"][data-rule="H27"]').hover();
   await page.mouse.wheel(0, -120);
   await expect(chart(page)).toHaveAttribute("data-wheels", "1");
   const under = await page.locator('[data-testid="hint-toast"][data-rule="H04"]').evaluate((el) => {
@@ -66,9 +61,9 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   await page.locator("body").press("Shift+H");
   const history = page.getByTestId("hint-history");
   await expect(history).toBeVisible();
-  await expect.poll(() => rows(page)).toEqual(["H03", "H04", "H01"]);
+  await expect.poll(() => rows(page)).toEqual(["H27", "H04", "H01"]);
   await page.getByTestId("hint-filter-critical").click();
-  await expect.poll(() => rows(page)).toEqual(["H03"]);
+  await expect.poll(() => rows(page)).toEqual(["H27"]);
   await page.getByTestId("hint-filter-all").click();
 
   // A click in the history scrolls the chart to the Hint's candle
@@ -86,7 +81,7 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   // The Hint of the other symbol joins when its chart is opened; a click on one of BTC's opens BTC at its candle
   await page.locator('[data-testid="asset-row"][data-symbol="ETHUSDT"]').click();
   await expect(chart(page)).toHaveAttribute("data-key", "ETHUSDT|5m");
-  await expect.poll(() => rows(page)).toEqual(["H03", "H01", "H04", "H01"]);
+  await expect.poll(() => rows(page)).toEqual(["H27", "H01", "H04", "H01"]);
   await expect.poll(() => toasts(page)).toEqual(["H01"]);
   await page.locator('[data-testid="hint-row"][data-rule="H04"]').click();
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|5m");
@@ -103,8 +98,38 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   // Settings: switching a rule off takes its card and marker away
   await page.getByTestId("settings-button").click();
   await page.getByLabel("H04: включена").uncheck();
-  await expect(chart(page)).toHaveAttribute("data-hints", `${last}:H03`);
+  await expect(chart(page)).toHaveAttribute("data-hints", `${last}:H27`);
   expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...CHART_HINTS_OFF, ...h16Off, H04: { enabled: false, sound: true, minSeverity: "info" } });
+});
+
+test("an Impulse and a confirmed Breakout say what such Signals gave on history, on the card and over the table", async ({ page }) => {
+  const last = makeCandles("5m", 1)[0].t;
+  const history = (n: number, avgR: number) => ({ n, avgR, seR: 0.03, coins: 30, from: Date.UTC(2026, 7, 23), to: Date.UTC(2026, 11, 21) });
+  await mockBackend(page, {
+    settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } },
+    signalHistory: { impulse5m: history(1200, -0.15), breakout15m: history(150, 0.4) },
+  });
+  const hints = [
+    makeHint({ ruleId: "H03", ts: last, symbol: "BTCUSDT", tf: "15m", eventId: "b1:confirmed", payload: { side: "long", level: 100.5, rvol: 2.1, strength: 77 } }),
+    makeHint({ ruleId: "H05", ts: last, symbol: "BTCUSDT", tf: "5m", eventId: "i1", payload: { side: "long", pct: 6.2 } }),
+  ];
+  const tickers = [{ symbol: "BTCUSDT", last: 100, change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 }];
+  await page.route("**/api/stream", (route) => route.fulfill({
+    status: 200, contentType: "text/event-stream",
+    body: `retry: 600000\n${sse("snapshot", { ts: Date.now(), tickers })}${sse("hint", { ts: Date.now(), hints })}`,
+  }));
+  await page.goto("/");
+  const card = (rule: string) => page.locator(`[data-testid="hint-toast"][data-rule="${rule}"]`);
+  await expect(card("H05")).toContainText(/На истории: −0,15 ± 0,06 R после издержек \(n = 1\s200\), сигнал убыточен/);
+  await expect(card("H03")).toContainText(/На истории: \+0,40 ± 0,06 R после издержек \(n = 150\), сделок мало/);
+  await expect(card("H05")).toHaveAttribute("data-severity", "warning");
+
+  await page.locator("body").press("r");
+  const panel = page.getByTestId("recommended-panel");
+  await panel.getByTestId("recommended-tab-impulse").click();
+  await expect(panel.getByTestId("signal-history")).toContainText("На истории: −0,15");
+  await panel.getByTestId("recommended-tab-breakoutLong").click();
+  await expect(panel.getByTestId("signal-history")).toContainText("Подтверждённый Пробой на истории: +0,40");
 });
 
 test("H16 within 6 s after the network is gone, away when the data is back, and stored on the server", async ({ page, context }) => {
