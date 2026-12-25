@@ -5,6 +5,7 @@ import { manualPlan, type ManualInput } from "./manual";
 import { minuteLevels, paysOff, tradePlan } from "./plan";
 import { candlesAt, MIN, priceAt, PUMP_AT, type Shape } from "./testing/pump-fade";
 import { ReversalTracker } from "./tracker";
+import { minuteAtr } from "./trade-check";
 
 /** The pump-and-fade fixture up to a minute, as the calculator loads it. */
 function at(minute: number, shape: Shape = {}): Pick<ManualInput, "candles5m" | "candles1m" | "entryT"> {
@@ -49,7 +50,8 @@ test("the numbers are those of the pure plan function on the same inputs", () =>
     const { plan } = manualPlan({ ...market, ...RULES, zones, entry: 104.8, sl })!;
     const { a, b } = recentLegs(market.candles5m, true)[0];
     expect(plan).toEqual(tradePlan({
-      ...RULES, zones, side: "short", entry: 104.8, entryT: market.entryT, a, b, sl, atr, ...minuteLevels(market.candles1m, { a, b, atr, entryT: market.entryT }),
+      ...RULES, zones, side: "short", entry: 104.8, entryT: market.entryT, a, b, sl, atr, atr1m: minuteAtr(market.candles1m, market.entryT),
+      ...minuteLevels(market.candles1m, { a, b, atr, entryT: market.entryT }),
     }));
     expect(plan.sl).toBe(sl);
     expect(plan.tp).toEqual([103.68, 103.22, 103.22]); // two ticks before the zone
@@ -102,4 +104,16 @@ test("no leg against the trade: the takes are 1R, 2R and 3R after costs, and the
 test("no plan with the stop on the entry, or before there is an ATR₅", () => {
   expect(manualPlan({ ...at(24), ...RULES, entry: 104.8, sl: 104.8004 })).toBeNull();
   expect(manualPlan({ ...at(24), ...RULES, entry: 104.8, sl: 106, candles5m: at(24).candles5m.slice(-10) })).toBeNull();
+});
+
+test("the average 1m candle before the entry goes with the plan, by a leg or in R; null without the 1m candles", () => {
+  const market = at(24);
+  const known = minuteAtr(market.candles1m, market.entryT)!;
+  expect(known).toBeGreaterThan(0);
+  expect(manualPlan({ ...market, ...RULES, entry: 104.8, sl: 105.4 })!.plan.atr1m).toBe(known);
+  // a steady rise has no leg against a long
+  const candles5m = series(Array.from({ length: 40 }, (_, i) => 80 + i * 0.5));
+  const inR = manualPlan({ ...RULES, spreadBps: null, candles5m, candles1m: market.candles1m, entryT: market.entryT, entry: 100, sl: 99 })!;
+  expect(inR).toMatchObject({ takes: "r", plan: { atr1m: known } });
+  expect(manualPlan({ ...market, candles1m: [], ...RULES, entry: 104.8, sl: 105.4 })!.plan.atr1m).toBeNull();
 });

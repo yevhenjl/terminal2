@@ -87,6 +87,9 @@ test("Shift+click, then a click: the plan of the pure function on the same candl
   const size = ((await page.getByTestId("plan-size").textContent()) ?? "").replace(/\s/g, "");
   expect(size).toBe(`${Number(plan.sizeQty.toPrecision(3))}PUMP·${Math.round(plan.sizeUsdt)}USDT·риск10USDT`);
   await expect(page.getByTestId("calculator-takes")).toContainText("Тейки по колену 99.9 → 106");
+  // «Проверка»: half a point to the stop, and the minutes of the pump are 0.4 long
+  await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", "bad");
+  await expect(page.getByTestId("check-margin")).toContainText("изолированная: плечо до ×");
 
   // its lines are dragged like those of a Trigger
   await page.waitForTimeout(600);
@@ -99,6 +102,7 @@ test("Shift+click, then a click: the plan of the pure function on the same candl
   await page.mouse.up();
   const [, moved] = await drawn(page);
   expect(moved).toBeGreaterThan(sl + 0.2);
+  await expect(page.getByTestId("check-noise")).toHaveAttribute("data-level", "warn");
   const costs = costShare(plan.costs) * entry;
   await expect(page.getByTestId("plan-rr")).toHaveText(tp.map((p) => ((entry - p - costs) / (moved - entry + costs)).toFixed(2)).join(" / "));
 

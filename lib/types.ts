@@ -51,6 +51,7 @@ export interface ReversalPlan { side: Side; entry: number; sl: number;
   anchorB: { t: number; price: number };
   entryT: number; // момент входа: закрытие свечи-триггера
   atr: number;    // ATR₅ в момент входа: от него «широкий стоп» и «лимитом»
+  atr1m?: number | null; // средняя 1m-свеча перед входом для «Проверки»; null или нет поля — неизвестна
   costs: PlanCosts; }
 export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
   e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;

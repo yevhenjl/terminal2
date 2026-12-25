@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { TradeCheck } from "@/components/reversal/trade-check";
 import { DEFAULTS } from "@/config/defaults";
 import { tickerOf } from "@/lib/assets/search";
 import { formatUsdt } from "@/lib/book/bins";
@@ -161,6 +162,8 @@ export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, de
             : `${second}% на TP2, ${rest}% на TP3; что осталось к ${after(CFG.maxPlanBars)} — закрыть`}
         </Line>
       </dl>
+      {/* once TP1 is taken the entry is past: nothing to check */}
+      {tp1At === null && <TradeCheck plan={plan} symbol={symbol} depositUsdt={depositUsdt} />}
       {onReset && (
         <button
           type="button" onClick={onReset} onWheel={passWheel} data-testid="plan-reset"

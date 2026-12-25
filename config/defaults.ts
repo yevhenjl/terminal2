@@ -561,6 +561,16 @@ export const DEFAULTS = {
     // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
     // after costs when there is no leg to take them from
     manual: { bars: { m5: 300, m1: 1500 }, takesR: [1, 2, 3] as readonly [number, number, number] },
+    // «Проверка» of a plan (.scratch/signal-quality/spec.md). `ok` / `warn`: the borders of green and yellow.
+    // noise: the stop in average 1m candles (the last `candles` before the entry). Of 26 370 random entries on moving days
+    // a stop of 1 candle was hit within 15 minutes in 69%, of 1.5 in 56%, of 3 in 27%.
+    // costs: their share of the way to the stop; with a take as far as the stop 20% ask for 60% of wins, a third for 67%.
+    // margin: isolated liquidation has to lie this much further than the stop, the exchange counts it by the mark price
+    check: {
+      noise: { ok: 3, warn: 1.5, candles: 14 },
+      costs: { ok: 0.2, warn: 1 / 3 },
+      margin: { buffer: 1.2, cacheMin: 720, retrySec: 60, timeoutMs: 8000 },
+    },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],
     timeStopBars: 6,

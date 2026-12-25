@@ -190,3 +190,14 @@ test("a click on the verdict hides the card, the verdict stays", () => {
   expect(screen.queryByTestId("reversal-card")).toBeNull();
   expect(badge()).toContain("Истощение роста");
 });
+
+test("«Проверка» stands in the card of a Trigger until TP1; a plan from an older journal has no 1m candle", () => {
+  setup({ row: row({ state: "trigger", plan: { ...plan, atr1m: 0.2 } }) });
+  expect(screen.getByTestId("check-noise").textContent).toBe("стоп 5.8 минутной свечи");
+  cleanup();
+  setup({ row: row({ state: "trigger", plan }) });
+  expect(screen.getByTestId("check-noise").getAttribute("data-level")).toBe("warn");
+  cleanup();
+  setup({ row: row({ state: "trigger", plan, tp1At: TRIGGER_AT + 1000 }) });
+  expect(screen.queryByTestId("trade-check")).toBeNull();
+});

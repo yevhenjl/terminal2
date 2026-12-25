@@ -153,6 +153,9 @@ export async function mockBackend(page: Page, opts: BackendOptions = {}): Promis
   await page.route("**/api/funding*", (route) =>
     route.fulfill({ json: { symbol: "BTCUSDT", intervalHours: opts.fundingIntervalHours ?? 8 } }),
   );
+  await page.route("**/api/margin-tiers*", (route) =>
+    route.fulfill({ json: { tiers: [{ maxNotional: 1_000_000, rate: 0.01, maxLeverage: 75 }] } }),
+  );
   // the page asks for the stored liquidations at every (re)connection of `/api/stream`: none unless a test routes its own
   await page.route("**/api/liquidations*", (route) => route.fulfill({ json: { minutes: [] } }));
   await page.route("**/api/health", (route) =>

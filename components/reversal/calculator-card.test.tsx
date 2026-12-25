@@ -8,7 +8,10 @@ import { tradePlan } from "@/lib/reversal/plan";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { CalculatorCard } from "./calculator-card";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const plan = tradePlan({
   side: "short", entry: 105, entryT: 1_797_954_240_000, a: { t: 0, price: 99.9 }, b: { t: 1, price: 106 }, sl: 105.5, atr: 0.6, tickSize: "0.01", spreadBps: 2,
@@ -62,4 +65,33 @@ test("takes in R, and what could not be loaded", () => {
   setup(state({ market: { candles5m: [], candles1m: null, zones: null } }), { plan, takes: "r" });
   expect(screen.getByTestId("calculator-takes").textContent)
     .toBe("Тейки 1R / 2R / 3R, но не дальше сильной зоны: колена против сделки нет. Без VWAP и POC и зон старшего ТФ: данные не загрузились");
+});
+
+const TIERS = [{ maxNotional: 50_000, rate: 0.01, maxLeverage: 75 }];
+const levels = () => ["check-noise", "check-margin", "check-costs"].map((id) => screen.getByTestId(id).getAttribute("data-level"));
+const answer = (tiers: unknown, ok = true) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ tiers }), { status: ok ? 200 : 502 })));
+
+test("«Проверка»: three rows that follow a dragged stop", async () => {
+  answer(TIERS);
+  const { edits } = setup(state(), { plan: { ...plan, atr1m: 0.5 }, takes: "leg" });
+  expect(screen.getByTestId("check-margin").textContent).toBe("загружаю данные Binance…");
+  await act(async () => {});
+  // 0.5 to the stop in candles of 0.5; 10 / 0.647 · 105 = 1623 USDT on a deposit of 200; costs 0.147
+  expect(screen.getByTestId("check-noise").textContent).toBe("стоп внутри шума: 1.0 минутной свечи, нужно от 3 (106.5)");
+  expect(screen.getByTestId("check-margin").textContent).toBe("изолированная: плечо до ×63, нужно от ×9");
+  expect(screen.getByTestId("check-costs").textContent).toBe("издержки 29% стопа: при тейке 1:1 нужно 65% удачных");
+  expect(levels()).toEqual(["bad", "ok", "warn"]);
+
+  act(() => edits.set("manual:1", { sl: 106.5, tp: plan.tp }));
+  expect(screen.getByTestId("check-noise").textContent).toBe("стоп 3.0 минутной свечи");
+  expect(levels()).toEqual(["ok", "ok", "ok"]);
+});
+
+test("«Проверка»: what is not known is said, never green", async () => {
+  answer(null, false);
+  setup(state(), { plan: { ...plan, atr1m: null }, takes: "leg" });
+  await act(async () => {});
+  expect(screen.getByTestId("check-noise").textContent).toBe("нет данных: мало 1m-свечей до входа");
+  expect(screen.getByTestId("check-margin").textContent).toBe("нет данных Binance о ликвидации");
+  expect(levels()).toEqual(["warn", "warn", "warn"]);
 });
