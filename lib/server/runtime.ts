@@ -206,6 +206,12 @@ export function screenerEngine(): ScreenerEngine {
         return (entries) => (journal ??= new SignalJournal(settingsDb())).record(entries);
       })(),
       loadImpulses: (sinceTs) => new SignalJournal(settingsDb()).since("impulse5m", sinceTs),
+      loadBreakouts: (sinceTs) => new SignalJournal(settingsDb()).since("breakout15m", sinceTs),
+      // nothing is loaded for them unless they can reach the chat
+      slopingRetests: () => {
+        const { enabled, slopingRetest } = settings().telegram;
+        return enabled && slopingRetest && telegramSender() !== null;
+      },
       hintJournal: (hints) => hintJournal().record(hints),
       lastHints: (sinceTs) => hintJournal().lastRaised(sinceTs),
       hintsSince: (ruleId, sinceTs) => hintJournal().since(ruleId, sinceTs),

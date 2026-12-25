@@ -7,7 +7,7 @@ import type { HtfTF } from "@/lib/types";
 import type { HintPayload, HintRuleId } from "./rules";
 
 /** Digits as the exchange writes them: no grouping, no exponent for a price like 0.00000123. */
-const num = (value: number | string | undefined, maximumFractionDigits = 12): string =>
+export const num = (value: number | string | undefined, maximumFractionDigits = 12): string =>
   typeof value === "number" ? value.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits }) : (value ?? "—");
 
 const signed = (value: number | string | undefined, digits: number): string =>

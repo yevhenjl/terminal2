@@ -108,3 +108,12 @@ test("a stored value that no longer fits the schema falls back to the default fo
   expect(settings.layout).toBe("1x1");
   expect(settings.riskUsdt).toBe(25);
 });
+
+test("`telegram` stored before the three later switches keeps the trader's choices, with the switches on", () => {
+  const db = openDb(":memory:");
+  const old = { enabled: false, minSeverity: "warning", minSr: 40, favoritesOnly: true };
+  db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('telegram', ?, 0)").run(JSON.stringify(old));
+  const store = new SettingsStore(db);
+  expect(store.get().telegram).toEqual({ ...old, likelyBreakout: true, levelRetest: true, slopingRetest: true });
+  expect(store.update({ telegram: { ...store.get().telegram, levelRetest: false } }).telegram).toMatchObject({ ...old, levelRetest: false, slopingRetest: true });
+});

@@ -211,6 +211,18 @@ test("Telegram: its filters are its own, and «Тест» shows what Telegram an
   expect(await screen.findByText(/Отправлено/)).toBeDefined();
 });
 
+test("Telegram: the likely breakout and the two retests are on by default and switched one by one", async () => {
+  telegram.mockImplementation(async () => Response.json({ configured: true, queued: 0, lastError: null }));
+  const { onChange } = setup();
+  const base = defaultSettings().telegram;
+  for (const [label, key] of [["Высокая вероятность пробоя", "likelyBreakout"], ["Ретест пробитого уровня", "levelRetest"], ["Ретест пробитой 4ч наклонной", "slopingRetest"]] as const) {
+    const box = await screen.findByLabelText<HTMLInputElement>(label);
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenLastCalledWith({ telegram: { ...base, [key]: false } });
+  }
+});
+
 test("«Откат импульса» is off by default and switched by itself, apart from the Fib settings", () => {
   const { onChange } = setup();
   const box = screen.getByLabelText(/^Откат импульса/) as HTMLInputElement;

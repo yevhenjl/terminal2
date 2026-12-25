@@ -75,6 +75,17 @@ test("forwards `diff` and `signal` under their own event names", async () => {
   expect(text()).toContain(`event: signal\ndata: ${JSON.stringify(signal)}\n\n`);
 });
 
+test("`retest` is for Telegram and does not reach the page", async () => {
+  const engine = fakeEngine();
+  const res = createStreamResponse({ engine, signal: new AbortController().signal });
+  const reader = res.body!.getReader();
+  await reader.read(); // snapshot
+  engine.emitEvent({ type: "retest", data: { ts: 1, retests: [] } });
+  engine.emit({ ts: 222, tickers: [row("ETHUSDT", 2000)] });
+  expect(new TextDecoder().decode((await reader.read()).value).split("\n")[0]).toBe("event: tickers");
+  await reader.cancel();
+});
+
 test("forwards each engine `tickers` event", async () => {
   const engine = fakeEngine();
   const res = createStreamResponse({ engine, signal: new AbortController().signal });

@@ -23,7 +23,9 @@ export interface StreamOptions {
 export function createStreamResponse({ engine, signal }: StreamOptions): Response {
   return createSseResponse(
     signal,
-    ({ send }) => engine.onEvent((event) => send(event.type, event.data)),
+    ({ send }) => engine.onEvent((event) => {
+      if (event.type !== "retest") send(event.type, event.data); // for Telegram only
+    }),
     ({ send }) => send("snapshot", engine.snapshot()),
   );
 }

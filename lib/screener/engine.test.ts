@@ -11,6 +11,7 @@ import { WsManager } from "@/lib/ws/ws-manager";
 import type { JournalEntry } from "@/lib/signals/journal";
 import type { Candle } from "@/lib/types";
 import type { TickersEvent } from "./events";
+import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import { ScreenerEngine, type EngineEvent } from "./engine";
@@ -924,6 +925,122 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     // −14% from 105 while +5.8% from 90
     expect(engine.snapshot().impulses).toMatchObject([{ symbol: "DOGEUSDT", side: "short" }]);
     expect(sent.flatMap((s) => s.hints)).toEqual(["H05 DOGEUSDT", "H28 DOGEUSDT"]);
+    engine.stop();
+  });
+});
+
+describe("ScreenerEngine: retests for Telegram (PRD §13.2)", () => {
+  const row = (state: "confirmed" | "breaking") => ({
+    id: "b1", symbol: "SOLUSDT", side: "long" as const, state, level: 100, price: 101, distPct: 1, distAtr: 1, rvol: 2, oiChg3Pct: null,
+    strength: 70, overheated: false, since: Date.now(), stateSince: Date.now(),
+  });
+  const memo = () => ({ atr: 1, breakCandleT: 0, confirmedAt: Date.now(), confirmRvol: 2, failedAt: null, seenClosedT: 0 });
+
+  function setupRetests(over: Partial<ConstructorParameters<typeof ScreenerEngine>[0]> = {}) {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const events: BreakoutEvent[] = [];
+    const breakout = {
+      start: () => {}, stop: () => {}, refreshUniverse: () => {}, tick: () => events.splice(0), members: () => new Set(["SOLUSDT"]),
+      rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null, closed5m: () => null,
+    } as unknown as BreakoutScreener;
+    const engine = new ScreenerEngine({
+      ws, loadListed: async () => [info("SOLUSDT")], loadTickers: async () => [], now: () => Date.now(), log: quietLog, breakout, ...over,
+    });
+    const told: string[] = [];
+    engine.onEvent((e) => {
+      if (e.type === "retest") told.push(...e.data.retests.map((r) => `${r.kind} ${r.symbol} ${r.price}`));
+    });
+    const price = async (p: number) => {
+      server.push("market", [mini("SOLUSDT", p)]);
+      await advance(1000);
+    };
+    return { engine, events, told, price };
+  }
+
+  const confirm = (): BreakoutEvent => ({
+    type: "state", row: row("confirmed"), memo: memo(),
+    signal: { id: "b1", ts: Date.now(), symbol: "SOLUSDT", kind: "breakout15m", side: "long", state: "confirmed" },
+  });
+
+  test("the level of a confirmed Breakout is watched after its row has gone", async () => {
+    const { engine, events, told, price } = setupRetests();
+    engine.start();
+    await advance(100);
+    await price(101);
+    events.push(confirm());
+    await price(101);
+    events.push({ type: "expired", row: { ...row("confirmed"), state: "expired" } });
+    await price(101);
+    await price(100.1);
+    await price(101);
+    await price(100);
+    expect(told).toEqual(["level SOLUSDT 100"]);
+    engine.stop();
+  });
+
+  test("after a restart the confirmed Breakouts come back from the journal; a price carried over a gap tells nothing", async () => {
+    const loadBreakouts = vi.fn(() => [
+      { state: "breaking", payload: { ...row("breaking"), id: "b0", memo: memo() } },
+      { state: "confirmed", payload: { ...row("confirmed"), memo: memo() } },
+    ]);
+    const { engine, told, price } = setupRetests({ loadBreakouts });
+    engine.start();
+    expect(loadBreakouts).toHaveBeenCalledWith(Date.now() - 4 * 3_600_000);
+    await advance(100);
+    await price(101);
+    await price(100.1);
+    expect(told).toEqual(["level SOLUSDT 100"]);
+    engine.stop();
+
+    const gapped = setupRetests({ loadBreakouts });
+    gapped.engine.start();
+    await advance(100);
+    await gapped.price(101);
+    await advance(120_000);
+    await gapped.price(100.1);
+    expect(gapped.told).toEqual([]);
+    gapped.engine.stop();
+  });
+
+  test("a coin that has not ticked since a gap is not looked at with its old price", async () => {
+    const { engine, events, told, price } = setupRetests();
+    engine.start();
+    await advance(100);
+    await price(101);
+    events.push(confirm());
+    await price(101);
+    await advance(120_000);
+    server.push("market", [mini("QUIETUSDT", 1)]); // the stream is back, this coin's price has not changed
+    await advance(2000);
+    await price(100.1); // its first look since the gap: at the level, so counted as told
+    await price(101);
+    await price(100);
+    expect(told).toEqual([]);
+    engine.stop();
+  });
+
+  test("while the stream is silent nothing is looked at, so nothing is loaded either", async () => {
+    const loadKlines = vi.fn(async (): Promise<Candle[]> => []);
+    const { engine, price } = setupRetests({ loadKlines, slopingRetests: () => true });
+    engine.start();
+    await advance(5000); // not a frame yet
+    expect(loadKlines).not.toHaveBeenCalled();
+    await price(100);
+    expect(loadKlines).toHaveBeenCalledTimes(1);
+    engine.stop();
+  });
+
+  test("Sloping Lines: the Universe's 4h candles are asked for only while the watch is wanted", async () => {
+    const loadKlines = vi.fn(async (): Promise<Candle[]> => []);
+    let wanted = false;
+    const { engine, price } = setupRetests({ loadKlines, slopingRetests: () => wanted });
+    engine.start();
+    await advance(100);
+    await price(100);
+    expect(loadKlines).not.toHaveBeenCalled();
+    wanted = true;
+    await price(100);
+    expect(loadKlines).toHaveBeenCalledWith("SOLUSDT", "4h", 120);
     engine.stop();
   });
 });

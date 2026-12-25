@@ -265,9 +265,17 @@ function TelegramSettings({ telegram, onChange }: {
           />
           <NumberField label="Telegram: SR не ниже (0–100)" value={telegram.minSr} min={0} max={100} onCommit={(minSr) => set({ minSr })} />
           <CheckboxField label="Telegram: только избранное" checked={telegram.favoritesOnly} onChange={(favoritesOnly) => set({ favoritesOnly })} />
+          <CheckboxField label="Высокая вероятность пробоя" checked={telegram.likelyBreakout} onChange={(likelyBreakout) => set({ likelyBreakout })} />
+          <CheckboxField label="Ретест пробитого уровня" checked={telegram.levelRetest} onChange={(levelRetest) => set({ levelRetest })} />
+          <CheckboxField label="Ретест пробитой 4ч наклонной" checked={telegram.slopingRetest} onChange={(slopingRetest) => set({ slopingRetest })} />
           <p className="text-muted-foreground">
             Ценовые алерты приходят при любых фильтрах. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
             движения SR почти всегда низкий. Отмена плана приходит, если пришёл его триггер. Правила, выключенные ниже, и подсказки по графику и стакану не приходят.
+          </p>
+          <p className="text-muted-foreground">
+            Высокая вероятность пробоя (сила от {DEFAULTS.notify.telegram.likelyBreakoutMinStrength}) и оба ретеста приходят при любых важности и SR;
+            «только избранное» действует и на них. Без первой галочки H01 и H02 не приходят совсем. Ретест уровня ждут 4 часа после
+            подтверждения пробоя, ретест наклонной ищут у монет вселенной.
           </p>
           <div className="flex items-center gap-2">
             <button
