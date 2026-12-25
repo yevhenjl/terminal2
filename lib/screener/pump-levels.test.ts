@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Candle, Hint } from "@/lib/types";
 import type { ImpulseRow } from "./events";
-import { PumpLevelWatch, type PumpMarket } from "./pump-levels";
+import { PumpLevelWatch, PumpRise, type PumpMarket } from "./pump-levels";
 
 const H4 = 14_400_000;
 const T0 = Date.UTC(2026, 11, 22, 8); // a 4h period opens here
@@ -128,4 +128,36 @@ test("a failed load is tried again after 15 s, and what was passed meanwhile is 
   fail = false;
   expect((await at(Array<number>(10).fill(45_420))).map((h) => h.payload.level)).toEqual(["PH"]);
   expect(loadKlines).toHaveBeenCalledTimes(2);
+});
+
+test("a rise is a row from 5% on, and for 30 s after it was last 5%", () => {
+  const rise = new PumpRise();
+  rise.step(null, START);
+  rise.step(4.9, START);
+  expect(rise.row("NOTUSDT", START)).toBeNull();
+  rise.step(6.754, START + 1000);
+  expect(rise.row("NOTUSDT", START + 1000)).toEqual({ symbol: "NOTUSDT", side: "long", state: "active", m5Pct: 6.75, since: START + 1000 });
+  rise.step(3, START + 2000);
+  expect(rise.row("NOTUSDT", START + 2000)).toMatchObject({ state: "tail", m5Pct: 6.75, since: START + 1000 });
+  rise.step(5.1, START + 20_000); // the same rise goes on
+  expect(rise.row("NOTUSDT", START + 20_000)).toMatchObject({ state: "active", since: START + 1000 });
+  expect(rise.row("NOTUSDT", START + 50_000)).not.toBeNull();
+  expect(rise.row("NOTUSDT", START + 51_000)).toBeNull();
+});
+
+test("a rise that lapses and comes back is the same pump: no level it was above all the time, but one reached anew", async () => {
+  const { at, loadKlines, skip } = setup();
+  // the PH is passed with the zone, which is nearer and told
+  expect((await at([45_300, 45_300, 45_810])).map((h) => h.payload.level)).toEqual(["zone"]);
+  await at([45_600, 45_600], []);
+  expect(await at([45_610, 45_650])).toEqual([]);
+  await at([45_350], []); // back under the PH
+  expect((await at([45_410])).map((h) => h.payload.level)).toEqual(["PH"]);
+  expect(loadKlines).toHaveBeenCalledTimes(1);
+
+  await at([45_410], []);
+  skip(301_000);
+  await at([45_410], []);
+  await at([45_410]);
+  expect(loadKlines).toHaveBeenCalledTimes(2); // forgotten after the 5 minutes of the window
 });

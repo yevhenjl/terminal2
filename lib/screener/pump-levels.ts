@@ -1,4 +1,4 @@
-// «Памп дошёл до 4ч уровня» (PRD §10.9, H28): the 4h levels of every coin with an Impulse up, and the moment its price comes
+// «Памп дошёл до 4ч уровня» (PRD §10.9, H28): the 4h levels of every coin that rises 5% in 5 minutes, and the moment its price comes
 // up to one. The candles are asked for only when a pump begins, so the rest of the market costs nothing.
 
 import { DEFAULTS } from "@/config/defaults";
@@ -28,6 +28,38 @@ interface Pump {
   levels: { periodT: number; list: readonly PumpLevel[] } | null;
   loading: boolean;
   retryAt: number;
+  /** Since when the coin is no pump any more; null while it is one. */
+  goneAt: number | null;
+}
+
+/** What the watch reads of a pump: the coin's row in the «Импульс» table, or its rise where the row is of a fall (`PumpRise`). */
+export type PumpRow = Pick<ImpulseRow, "symbol" | "side" | "state" | "m5Pct" | "since">;
+
+/**
+ * The rise of 5% and more of one coin. The table keeps one row a coin, that of the larger move: a coin that fell 7% and rose 6%
+ * within the same 5 minutes is a fall there, and the levels its rise reached would be lost.
+ */
+export class PumpRise {
+  private m5Pct = 0;
+  private since = -Infinity;
+  private at = -Infinity;
+
+  /** One second: M↑₅ of the coin in percent, null while it is not scanned. */
+  step(upPct: number | null, ts: number): void {
+    if (upPct === null || upPct < DEFAULTS.screener.impulse.pct5m) return;
+    if (!this.holds(ts)) this.since = ts;
+    this.m5Pct = Math.round(upPct * 100) / 100;
+    this.at = ts;
+  }
+
+  /** The rise as a row, for `pumpLevels.riseKeepSec` after it was last one; null without it. */
+  row(symbol: string, ts: number): PumpRow | null {
+    return this.holds(ts) ? { symbol, side: "long", state: this.at === ts ? "active" : "tail", m5Pct: this.m5Pct, since: this.since } : null;
+  }
+
+  private holds(ts: number): boolean {
+    return ts - this.at <= CFG.riseKeepSec * 1000;
+  }
 }
 
 export interface PumpLevelWatchOptions {
@@ -55,7 +87,7 @@ function levelsOf({ ph, zones }: HtfLevels, tickSize: string): PumpLevel[] {
 const overlaps = (a: Pick<PumpLevel, "from" | "to">, b: Pick<PumpLevel, "from" | "to">) => a.from <= b.to && b.from <= a.to;
 
 /**
- * Watches the coins whose Impulse up is in the table, its grey tail included. A level is reached when the price comes to its
+ * Watches the coins whose Impulse up is in the table, its grey tail included, and those that rise as much under the row of a fall. A level is reached when the price comes to its
  * near edge from below. The first 5% of a pump are over before it is one, and its levels take a moment to load: a level passed
  * by then is told at the first look, with how far beyond it the price is.
  */
@@ -80,17 +112,18 @@ export class PumpLevelWatch {
     }
   }
 
-  /** One second: `rows` are the Impulses in the table. At most one Hint a symbol. */
-  step(ts: number, rows: readonly ImpulseRow[], market: (symbol: string) => PumpMarket | null): Hint[] {
+  /** One second: `rows` are the Impulses in the table and the rises without a row of their own. At most one Hint a symbol. */
+  step(ts: number, rows: readonly PumpRow[], market: (symbol: string) => PumpMarket | null): Hint[] {
     this.forget(ts);
     const up = new Map(rows.filter((r) => r.side === "long" && r.state !== "expired").map((r) => [r.symbol, r]));
-    for (const symbol of this.pumps.keys()) if (!up.has(symbol)) this.pumps.delete(symbol);
+    for (const [symbol, pump] of this.pumps) if (!up.has(symbol)) this.pause(symbol, pump, ts, market(symbol)?.price ?? null);
     const hints: Hint[] = [];
     for (const [symbol, row] of up) {
       const now = market(symbol);
       if (!now) continue;
       let pump = this.pumps.get(symbol);
-      if (!pump) this.pumps.set(symbol, (pump = { price: startOf(row, now, ts), levels: null, loading: false, retryAt: 0 }));
+      if (!pump) this.pumps.set(symbol, (pump = { price: startOf(row, now, ts), levels: null, loading: false, retryAt: 0, goneAt: null }));
+      pump.goneAt = null;
       // the closing kline of the last period is final a little after the new one opens; until then no level is certain
       const periodT = periodStart(HTF, ts);
       if (pump.levels?.periodT !== periodT) {
@@ -105,6 +138,16 @@ export class PumpLevelWatch {
       this.remember(symbol, level, ts);
     }
     return hints;
+  }
+
+  /**
+   * A pump that is over is remembered for the length of its window: a rise that comes back around 5% is the same one, and the
+   * levels it is already above are no news. Only the way down is followed, so a level reached anew from below still is.
+   */
+  private pause(symbol: string, pump: Pump, ts: number, price: number | null): void {
+    pump.goneAt ??= ts;
+    if (ts - pump.goneAt > DEFAULTS.screener.impulse.windowSec * 1000) this.pumps.delete(symbol);
+    else if (price !== null) pump.price = Math.min(pump.price, price);
   }
 
   private load(symbol: string, pump: Pump, periodT: number, ts: number, tickSize: string): void {
@@ -142,7 +185,7 @@ export class PumpLevelWatch {
  * Where the pump began: the low of its window. A row taken back from the journal after a restart meets a window that begins with
  * the restart, so its own move says how far below the price that was.
  */
-function startOf({ state, since, m5Pct }: ImpulseRow, { price, low }: PumpMarket, ts: number): number {
+function startOf({ state, since, m5Pct }: PumpRow, { price, low }: PumpMarket, ts: number): number {
   const restored = state === "active" && ts - since > CFG.restoredSec * 1000;
   return restored ? Math.min(low, price / (1 + m5Pct / 100)) : low;
 }

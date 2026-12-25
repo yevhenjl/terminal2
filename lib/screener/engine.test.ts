@@ -908,4 +908,22 @@ describe("ScreenerEngine: rule Hints (PRD §11.3)", () => {
     await pump(next.engine);
     expect(next.sent.flatMap((s) => s.hints)).not.toContain("H28 DOGEUSDT");
   });
+
+  test("H28: a coin that fell more than it rose in the same 5 minutes is a fall in the table, and still comes to its 4h High", async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 22, 9));
+    const loadKlines = vi.fn(async () => Array.from({ length: 30 }, (_, i): Candle => ({
+      t: Date.UTC(2026, 11, 22, 8) - (30 - i) * 14_400_000, o: 90, h: i === 29 ? 95 : 91, l: 89, c: 90, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: true,
+    })));
+    const { engine, sent } = setupRules({ loadKlines });
+    engine.start();
+    await advance(100);
+    for (const price of [105, 105, 90, 94.6, 95.2]) {
+      all(100, 100, price);
+      await advance(3000);
+    }
+    // −14% from 105 while +5.8% from 90
+    expect(engine.snapshot().impulses).toMatchObject([{ symbol: "DOGEUSDT", side: "short" }]);
+    expect(sent.flatMap((s) => s.hints)).toEqual(["H05 DOGEUSDT", "H28 DOGEUSDT"]);
+    engine.stop();
+  });
 });
