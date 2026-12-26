@@ -3,41 +3,18 @@ import sys,glob
 from common import *
 DIR=sys.argv[1];SCALE=1/.4;A0=(1780272000-T0)//3600;WS=(5,15,60,240)
 coins=np.sort(np.random.default_rng(26).permutation(NS)[:int(NS*.4)])
-SD=np.full(c.shape,np.nan);lr=np.log(1+R)
-for y in coins:
-    z=W(lr[:,y],168);SD[168:,y]=np.nanstd(z[:-1],axis=1)
-def roll(a,w,f):  # trailing extreme over w minutes, by doubling
-    r=a.copy();n=1
-    while n<w:
-        s=min(n,w-n);r[s:]=f(r[s:],r[:-s].copy());n+=s
-    return r
-K,V=[],[]
-for p in sorted(glob.glob(DIR+'/a?.npz')):
-    z=np.load(p);K+=[tuple(map(int,k)) for k in z['k']];V.append(z['v'])
-IDX={k:(i,j) for i,j,k in ((i,j,k) for (i,j),k in zip(((i,j) for i,v in enumerate(V) for j in range(len(v))),K))}
-# per 5-minute block and side: the largest move of each window at a minute's close, its minute and price
-rec=[]
-for (y,dy),(i,j) in IDX.items():
-    x0=dy*24;cur=V[i][j].astype(np.float64);pv=IDX.get((y,dy-1))
-    if pv:prev=V[pv[0]][pv[1]][:,-240:].astype(np.float64)
-    else:prev=np.repeat(np.stack([h[x0-4:x0,y],l[x0-4:x0,y],c[x0-4:x0,y]]),60,axis=1)
-    a=np.concatenate([prev,cur],axis=1);ups=[];dns=[]
-    for w in WS:
-        lo=roll(np.where(np.isfinite(a[1]),a[1],np.inf),w,np.minimum)[240:];hi=roll(np.where(np.isfinite(a[0]),a[0],-np.inf),w,np.maximum)[240:]
-        ups.append(cur[2]/lo-1);dns.append(1-cur[2]/hi)
-    for side,m in((1,np.nan_to_num(np.array(ups),posinf=0,neginf=0)),(-1,np.nan_to_num(np.array(dns),posinf=0,neginf=0))):
-        if m.max()<.03:continue
-        b=m.reshape(4,288,5);q_=b.max(2);keep=np.flatnonzero(q_.max(0)>=.03)
-        for k in keep:rec.append((x0*60+k*5+4,y,side,*q_[:,k],cur[2,k*5+4]))
-E=np.array(rec);E=E[np.lexsort((E[:,0],E[:,2],E[:,1]))];del V
+_l=np.nan_to_num(np.log(1+R));_n=np.isfinite(R)*1.;cu=lambda v:np.vstack([np.zeros((1,NS)),np.cumsum(v,0)])
+SD=np.full(c.shape,np.nan);_a,_b,_m=cu(_l),cu(_l**2),cu(_n);_k=_m[168:-1]-_m[:-169]
+SD[168:]=np.sqrt(np.maximum((_b[168:-1]-_b[:-169])/_k-((_a[168:-1]-_a[:-169])/_k)**2,0))
+E=np.vstack([np.load(p) for p in sorted(glob.glob(DIR+'/b?.npy'))]);E=E[np.lexsort((E[:,0],E[:,2],E[:,1]))]  # from blocks.py
 T,Y,SIDE=E[:,0].astype(int),E[:,1].astype(int),E[:,2].astype(int);MV=E[:,3:7];PX=E[:,7];HR=T//60
 T24P=np.where(HR>0,T24[np.maximum(HR-1,0),Y],np.nan);SG=SD[HR,Y][:,None]*np.sqrt(np.array(WS)/60)[None]
 g=np.isfinite(PX)&np.isfinite(T24P)&(HR<NH-25)&(HR>=A0);print('blocks',len(E),'usable',g.sum())
-def alerts(score,th,fl):
-    k=np.flatnonzero(g&(score>=th)&(T24P>=fl));keep=[];last={}
-    for i in k:
-        key=(Y[i],SIDE[i])
-        if T[i]-last.get(key,-10**9)>=1440:keep.append(i);last[key]=T[i]
+_,GR=np.unique(np.stack([Y,SIDE]),axis=1,return_inverse=True);KEY=GR.ravel().astype(np.int64)*10**7+T
+assert (np.diff(KEY)>0).all()
+def alerts(score,th,fl):  # the first block over the threshold, then the first one 24 h later, per coin and side
+    k=np.flatnonzero(g&(score>=th)&(T24P>=fl));K_=KEY[k];keep=[];i=0
+    while i<len(k):keep.append(k[i]);i=np.searchsorted(K_,K_[i]+1440)
     return np.array(keep,int)
 # legs of 20% from the extreme of 48 hours
 LG=[]
