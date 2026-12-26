@@ -223,6 +223,16 @@ test("Telegram: the likely breakout and the two retests are on by default and sw
   }
 });
 
+test("Telegram: «Рекомендации входа» is off until the trader turns it on, and says that history showed no profit", async () => {
+  telegram.mockImplementation(async () => Response.json({ configured: true, queued: 0, lastError: null }));
+  const { onChange } = setup();
+  const box = await screen.findByLabelText<HTMLInputElement>("Рекомендации входа");
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  expect(onChange).toHaveBeenLastCalledWith({ telegram: { ...defaultSettings().telegram, entryAdvice: true } });
+  expect(screen.getByTestId("telegram-settings").textContent).toContain("прибыли они не дали");
+});
+
 test("«Откат импульса» is off by default and switched by itself, apart from the Fib settings", () => {
   const { onChange } = setup();
   const box = screen.getByLabelText(/^Откат импульса/) as HTMLInputElement;

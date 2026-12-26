@@ -63,7 +63,7 @@ test("a pump and its fade: Trend Alive with the leg, Exhaustion when the first c
   // selling; minute 23 closes at 104.80, below the higher low of 105.05
   expect(run.story()).toEqual(["5.02 trendAlive", "20.00 exhaustion", "24.00 trigger"]);
   const row = run.row()!;
-  expect(row).toMatchObject({ side: "short", a: { t: PUMP_AT, price: 99.9 }, b: { t: PUMP_AT + 10 * MIN, price: 106 }, level: 105.05, calibrated: false });
+  expect(row).toMatchObject({ side: "short", a: { t: PUMP_AT, price: 99.9 }, b: { t: PUMP_AT + 10 * MIN, price: 106 }, level: 105.05, trigger: "break", calibrated: false });
   expect(row.since).toBe(PUMP_AT + 5 * MIN + 1000);
 
   // the plan, by hand: ATR₅ at the close of the candle of minutes 15 to 19
@@ -83,6 +83,12 @@ test("a pump and its fade: Trend Alive with the leg, Exhaustion when the first c
   expect(row.plan!.sizeQty).toBeCloseTo(10 / (1.37 + costs), 6);
   expect(row.plan!.rrNet[0]).toBeCloseTo((1.12 - costs) / (1.37 + costs), 6);
   expect(row.reasons.slice(0, 2)).toEqual(["стоп слишком широкий", "не окупает издержки"]);
+});
+
+test("a Trigger by a sweep at the top (H22) says so: its close broke no `level`", () => {
+  const run = new Run({}, () => ({ levels: { ph: 105.6, pl: null, zones: [] } as unknown as ReversalInput["levels"] })).to(21);
+  expect(run.row()).toMatchObject({ state: "trigger", trigger: "sweep" });
+  expect(run.row()!.plan!.entry).toBeGreaterThan(run.row()!.level!); // short: above the level a break would need
 });
 
 test("a drop and its bounce: the same minutes, a long plan", () => {

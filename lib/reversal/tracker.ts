@@ -294,7 +294,7 @@ export class ReversalTracker {
       const plan = entry === null ? null : planOf(s, input, entry, atr, nowMs);
       if (plan) {
         s.atr = atr;
-        s.row = { ...s.row, plan, reasons: [...planNotes(plan), ...s.row.reasons] };
+        s.row = { ...s.row, plan, reasons: [...planNotes(plan), ...s.row.reasons], trigger: entry!.by };
         this.change(s, "trigger", nowMs, out);
         return;
       }
@@ -338,7 +338,7 @@ export class ReversalTracker {
    * The candle that triggers, as its close and the time of it, or null: a 1m close that breaks the structure, or a 5m one that completes a
    * sweep at the top (H22). Only with the 1m candles in, E ≥ 60, and right after the close; each candle is judged once.
    */
-  private triggerClose(s: Setup, { closed5m, candles1m, levels, price }: ReversalInput, atr: number, nowMs: number): { price: number; t: number } | null {
+  private triggerClose(s: Setup, { closed5m, candles1m, levels, price }: ReversalInput, atr: number, nowMs: number): { price: number; t: number; by: "break" | "sweep" } | null {
     if (!candles1m || (!this.onBreak && s.row.e < CFG.exhaustionMin)) return null;
     const move = { up: s.up, a: s.row.a, b: s.row.b };
     const fresh = (k: Candle | undefined, tfMs: number, judged: number): k is Candle =>
@@ -353,13 +353,13 @@ export class ReversalTracker {
       const level = structureLevel(candles1m.closed.slice(0, -1), move) ?? s.row.level;
       if (level !== null && breaksStructure(minute.c, level, move, atr)) {
         s.row = { ...s.row, level };
-        return { price: minute.c, t: minute.t + MIN_MS };
+        return { price: minute.c, t: minute.t + MIN_MS, by: "break" };
       }
     }
     const five = closed5m.at(-1);
     if (fresh(five, M5_MS, s.judged5m)) {
       s.judged5m = five.t;
-      if (sweepsAtTop(closed5m, levels, move)) return { price: five.c, t: five.t + M5_MS };
+      if (sweepsAtTop(closed5m, levels, move)) return { price: five.c, t: five.t + M5_MS, by: "sweep" };
     }
     return null;
   }

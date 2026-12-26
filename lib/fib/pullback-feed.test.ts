@@ -35,8 +35,12 @@ test("no Impulse, then one from the stream; an update of the volume alone says n
   expect(seen.at(-1)).toMatchObject({ up: true, a: { price: 100 }, b: { price: 110 }, levels: [{ price: 106.2 }, { price: 105 }, { price: 103.8 }] });
   live(candle(70, 100, 110, false), "5");
   expect(seen).toHaveLength(2);
+  // a new minute at the same price moves the time of the caption on
+  live(candle(71, 110, 110, false));
+  expect(seen.at(-1)).toMatchObject({ b: { t: T0 + 70 * MIN }, now: { t: T0 + 71 * MIN, price: 110 } });
+  expect(seen).toHaveLength(3);
   feed.stop();
   expect(off).toHaveBeenCalled();
   live(candle(70, 100, 112, false));
-  expect(seen).toHaveLength(2);
+  expect(seen).toHaveLength(3);
 });

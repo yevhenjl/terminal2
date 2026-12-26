@@ -886,6 +886,8 @@ export const DEFAULTS = {
       // A message that waited this long says so; after staleMin it is not sent at all, unless it is a Price Alert
       lateFromMin: 2,
       staleMin: 10,
+      // «Рекомендую войти» says «now»: it is dropped sooner
+      adviceStaleMin: 3,
       timeoutSec: 10,
       // Pause after a network or server error, doubled with every further one
       retry: { firstSec: 5, maxSec: 60 },

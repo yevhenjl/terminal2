@@ -61,6 +61,7 @@ export const settingsSchema = {
     enabled: z.boolean(), minSeverity: severity, minSr: finite.min(0).max(100), favoritesOnly: z.boolean(),
     // added later: without a default a `telegram` stored before them would not fit, and the trader's choices would be lost
     likelyBreakout: z.boolean().default(true), levelRetest: z.boolean().default(true), slopingRetest: z.boolean().default(true),
+    entryAdvice: z.boolean().default(false),
   }),
   layout: z.enum(["1x1", "2x2"]),
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
@@ -124,6 +125,7 @@ export function defaultSettings(): Settings {
     telegram: {
       enabled: true, minSeverity: DEFAULTS.notify.telegram.minSeverity, minSr: DEFAULTS.notify.telegram.minSr, favoritesOnly: false,
       likelyBreakout: true, levelRetest: true, slopingRetest: true,
+      entryAdvice: false, // such plans showed no profit in the backtest: the trader asks for them
     },
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,

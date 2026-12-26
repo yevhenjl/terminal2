@@ -11,6 +11,8 @@ export interface TelegramMessage {
   severity: Severity;
   /** What the trader asked for by hand, a Price Alert: goes ahead of the others and never gets too old. */
   urgent?: boolean;
+  /** Not sent after waiting this long; without it `staleMin` of the config. */
+  staleMin?: number;
   /** The text (Telegram HTML). `lateMin`: whole minutes the message has waited, 0 when it goes out in time. */
   text: (lateMin: number) => string;
 }
@@ -137,7 +139,7 @@ export class TelegramSender {
   private async next(): Promise<void> {
     const now = Date.now();
     // a Signal of the 5m chart is worth nothing by then; a queue that waited out an outage would only bury the new ones
-    this.queue = this.queue.filter((i) => i.urgent || now - i.at < CFG.staleMin * MIN_MS);
+    this.queue = this.queue.filter((i) => i.urgent || now - i.at < (i.staleMin ?? CFG.staleMin) * MIN_MS);
     if (this.opts.enabled?.() === false) this.queue = this.queue.filter((i) => i.settle);
     const item = this.queue.shift();
     if (!item) return;

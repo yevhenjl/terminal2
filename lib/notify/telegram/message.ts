@@ -3,6 +3,8 @@ import { chartHref } from "@/lib/chart/chart-link";
 import { alertHint } from "@/lib/hints/derived";
 import { num } from "@/lib/hints/texts";
 import { touchesText } from "@/lib/levels/sloping";
+import type { ReversalRow } from "@/lib/reversal/events";
+import { signedR, tradeWord } from "@/lib/reversal/labels";
 import type { Retest } from "@/lib/screener/retest";
 import type { Hint, Severity, TF } from "@/lib/types";
 
@@ -12,10 +14,15 @@ const ESCAPED: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /** Text for Telegram's HTML parse mode. */
 export const escapeHtml = (text: string): string => text.replace(/[&<>"]/g, (c) => ESCAPED[c]);
 
+const chartLink = (symbol: string, tf: TF | undefined, baseUrl: string): string =>
+  `<a href="${escapeHtml(baseUrl + chartHref({ symbol, tf }))}">Открыть график</a>`;
+
+const late = (lateMin: number): string[] => (lateMin > 0 ? [`${lateMin} мин назад`] : []);
+
 /** One line and, under it, the link to the chart (PRD §13.2). `parts` is plain text. */
 function compose(icon: string, parts: readonly string[], symbol: string, tf: TF | undefined, baseUrl: string, lateMin: number): string {
-  const line = [...parts, ...(lateMin > 0 ? [`${lateMin} мин назад`] : [])].map(escapeHtml).join(" · ").replace(symbol, `<b>${symbol}</b>`);
-  return `${icon} ${line}\n<a href="${escapeHtml(baseUrl + chartHref({ symbol, tf }))}">Открыть график</a>`;
+  const line = [...parts, ...late(lateMin)].map(escapeHtml).join(" · ").replace(symbol, `<b>${symbol}</b>`);
+  return `${icon} ${line}\n${chartLink(symbol, tf, baseUrl)}`;
 }
 
 /** `sr`: the coin's Scalp Rating, or undefined when it has none. */
@@ -33,6 +40,43 @@ export function hintMessage(hint: Hint, sr: number | undefined, baseUrl: string)
   if ((sr === undefined || likely) && typeof payload.strength === "number") parts.push(`сила ${Math.round(payload.strength)}`);
   if (confirmed && typeof payload.rvol === "number") parts.push(`объём ×${payload.rvol.toFixed(1)}`);
   return (lateMin) => compose(ICON[severity], parts, symbol, tf, baseUrl, lateMin);
+}
+
+/**
+ * The history of a row counts every Trigger of its side, while an advice is only a plan that pays its costs: the line
+ * names the set it counted, gives no verdict on this plan and never says that a profit is confirmed.
+ */
+function adviceHistory(side: "long" | "short", history: ReversalRow["history"] | undefined): string {
+  if (!history) return "По окупаемым планам прибыль на истории не подтверждена";
+  const { n, expectancyR } = history;
+  return `На истории все триггеры ${tradeWord(side)}а: ${signedR(expectancyR)} R после издержек, сделок ${n.toLocaleString("ru-RU")}; по окупаемым планам отдельно прибыль не подтверждена`;
+}
+
+/** What set the Trigger off. Without the row it is not known which of the two it was. */
+function triggerText(row: ReversalRow | undefined): string {
+  if (row?.trigger === "sweep") return "5m сняла ликвидность и вернулась за уровень";
+  if (row?.trigger !== "break" || row.level === null) return "триггер разворота";
+  return `1m закрылась ${row.side === "short" ? "ниже" : "выше"} ${num(row.level)}`;
+}
+
+/** «Рекомендую войти»: a Trigger (H24) as a plan to act on. `row`: its Setup; without it only what the Hint holds is told. */
+export function adviceMessage(hint: Hint, row: ReversalRow | undefined, baseUrl: string): (lateMin: number) => string {
+  const { symbol, tf, payload } = hint;
+  const side = payload.side === "long" ? "long" : "short";
+  const plan = row?.plan;
+  const entry = plan?.entry ?? Number(payload.entry);
+  const sl = plan?.sl ?? Number(payload.sl);
+  const takes = plan?.tp ?? [Number(payload.tp1)];
+  const lines = [
+    `Вход ${num(entry)} · стоп ${num(sl)} (${((Math.abs(sl - entry) / entry) * 100).toFixed(2)}%)`,
+    takes.map((price, i) => `TP${i + 1} ${num(price)}`).join(" · "),
+    `Почему: ${[triggerText(row), ...(row?.reasons.slice(0, 3) ?? [])].join(", ")}`,
+    adviceHistory(side, row?.history),
+  ];
+  return (lateMin) => {
+    const head = [`<b>${escapeHtml(symbol)}</b>`, tradeWord(side).toUpperCase(), ...late(lateMin)].join(" · ");
+    return [`🎯 Рекомендую войти: ${head}`, ...lines.map(escapeHtml), chartLink(symbol, tf, baseUrl)].join("\n");
+  };
 }
 
 /** The price is back at what it broke. No word of a side to trade: such returns showed no edge on history. */

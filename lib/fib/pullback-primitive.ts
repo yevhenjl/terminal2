@@ -3,7 +3,7 @@ import type {
 } from "lightweight-charts";
 import { DEFAULTS } from "@/config/defaults";
 import { timeOnAxis, type TimeAnchor } from "@/lib/chart/time-x";
-import type { ImpulsePullback } from "./impulse-pullback";
+import { phaseText, type ImpulsePullback } from "./impulse-pullback";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -12,6 +12,16 @@ const { legDash: LEG_DASH, colors: { level: MUTED } } = DEFAULTS.fib;
 
 /** «откат 0.382 — 105.8». */
 const levelText = ({ k, price }: { k: number; price: number }): string => `откат ${k} — ${price}`;
+
+/** The levels of the way back, and the two ends of the move: those are not Fib levels to trade. */
+function lines({ up, a, b, levels }: ImpulsePullback): { id: string; price: number; text: string; name: string }[] {
+  const end = up ? "вершина" : "дно";
+  return [
+    ...levels.map((l) => ({ id: `pullback|${l.k}`, price: l.price, text: levelText(l), name: `Откат импульса ${l.k}: ${l.price}` })),
+    { id: "pullback|end", price: b.price, text: `${end} — ${b.price}`, name: `Откат импульса, ${end}: ${b.price}` },
+    { id: "pullback|start", price: a.price, text: `начало хода — ${a.price}`, name: `Откат импульса, начало хода: ${a.price}` },
+  ];
+}
 
 /**
  * «Откат импульса»: the Impulse as a dashed line and the levels of its pullback from its end to the right edge, apart from the
@@ -58,19 +68,18 @@ export class PullbackPrimitive implements ISeriesPrimitive<Time> {
     if (!grid || grid === "none" || !params) return null;
     const from = this.x(grid.b.t);
     if (from === null || x < from || x > params.chart.timeScale().width()) return null;
-    let best: { k: number; dist: number } | null = null;
-    for (const { k, price } of grid.levels) {
+    let best: { id: string; dist: number } | null = null;
+    for (const { id, price } of lines(grid)) {
       const at = params.series.priceToCoordinate(price);
       const dist = at === null ? Infinity : Math.abs(at - y);
-      if (dist <= GRAB_PX && (best === null || dist < best.dist)) best = { k, dist };
+      if (dist <= GRAB_PX && (best === null || dist < best.dist)) best = { id, dist };
     }
-    return best && { externalId: `pullback|${best.k}`, zOrder: "normal" };
+    return best && { externalId: best.id, zOrder: "normal" };
   }
 
   /** What stands under the pointer, by the id that `hitTest` gave. */
   labelOf(id: unknown): string | undefined {
-    const level = this.grid && this.grid !== "none" ? this.grid.levels.find((l) => id === `pullback|${l.k}`) : undefined;
-    return level && `Откат импульса ${level.k}: ${level.price}`;
+    return this.grid && this.grid !== "none" ? lines(this.grid).find((l) => l.id === id)?.name : undefined;
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
@@ -95,9 +104,9 @@ export class PullbackPrimitive implements ISeriesPrimitive<Time> {
       ctx.font = "10px sans-serif";
       ctx.textAlign = "right";
       ctx.textBaseline = "bottom";
+      ctx.fillStyle = MUTED;
+      ctx.fillText(grid === "none" ? "откат импульса: импульса нет" : phaseText(grid), right, 18);
       if (grid === "none") {
-        ctx.fillStyle = MUTED;
-        ctx.fillText("откат импульса: импульса нет", right, 18);
         ctx.restore();
         return;
       }
@@ -114,15 +123,15 @@ export class PullbackPrimitive implements ISeriesPrimitive<Time> {
         ctx.lineTo(bx, by);
         ctx.stroke();
         ctx.setLineDash([]);
-        for (const level of grid.levels) {
-          const at = y(level.price);
+        for (const { price, text } of lines(grid)) {
+          const at = y(price);
           if (at === null) continue;
           const yy = Math.round(at) + 0.5;
           ctx.beginPath();
           ctx.moveTo(Math.max(0, bx), yy);
           ctx.lineTo(mediaSize.width, yy);
           ctx.stroke();
-          ctx.fillText(levelText(level), right, yy - 2);
+          ctx.fillText(text, right, yy - 2);
         }
       }
       ctx.restore();

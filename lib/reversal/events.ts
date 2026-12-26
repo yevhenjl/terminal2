@@ -24,6 +24,8 @@ export interface ReversalRow extends Reversal {
   since: number;
   /** When the price reached TP1 of the plan: from then on its stop stands at break-even. */
   tp1At: number | null;
+  /** What made the Trigger: a 1m close beyond `level`, or a 5m sweep at the top (H22), which breaks no `level`. */
+  trigger?: "break" | "sweep";
   /** What the backtest knows of such plans on this side; null without a run that fits the settings. */
   history: PlanHistory | null;
 }
@@ -85,6 +87,7 @@ export const reversalRow = z.object({
   since: z.number(),
   // a journal line from before the page heard of TP1 has it in the memo (`reversalLine`)
   tp1At: z.number().nullable().default(null),
+  trigger: z.enum(["break", "sweep"]).optional(),
   history: z.object({ n: z.number(), tp1Share: z.number(), expectancyR: z.number(), seR: z.number().nullable() }).nullable().default(null),
 }) satisfies z.ZodType<ReversalRow>;
 

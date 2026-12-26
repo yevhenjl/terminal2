@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
-import { impulsePullback } from "./impulse-pullback";
+import { impulsePullback, phaseText } from "./impulse-pullback";
 
 const MIN = 60_000;
 const T0 = 1_800_000_000_000;
@@ -30,6 +30,16 @@ describe.each([false, true])("mirrored: %s", (mirror) => {
     expect(leg.levels.map((l) => l.price)).toEqual([105.8, 104.5, 103.2].map((x) => expect.closeTo(p(x), 6)));
   });
 
+  test("the caption: the size of the move, what the price has given back, the minutes since its end", () => {
+    const [sign, end] = mirror ? ["−", "дна"] : ["+", "вершины"];
+    // 99 → 110 is +11.1%; mirrored 101 → 90 is −10.9%
+    const size = mirror ? "10.9" : "11.1";
+    expect(phaseText(find(pump)!)).toBe(`рывок ${sign}${size}% · откат 0% · 0 мин от ${end}`);
+    expect(phaseText(find([...pump, 108, 106, 105.5])!)).toBe(`рывок ${sign}${size}% · откат 41% · 3 мин от ${end}`);
+    // the minutes go on while the price stands
+    expect(phaseText(find([...pump, 105.5, 105.5, 105.5, 105.5])!)).toContain(`4 мин от ${end}`);
+  });
+
   test("no Impulse, no grid: 4% in five minutes, or 10% in an hour", () => {
     expect(find([...flat(70), 101, 102, 103, 104])).toBeNull();
     expect(find([...flat(70), ...Array.from({ length: 60 }, (_, i) => 100 + i / 6)])).toBeNull();
@@ -41,7 +51,7 @@ describe.each([false, true])("mirrored: %s", (mirror) => {
     const back = [...pump, 108, 105, 103, 102]; // −7% in four minutes
     const leg = find(back)!;
     expect([leg.a.price, leg.b.price]).toEqual([p(99), p(110)]);
-    expect(find([...back, 104, 107, 106])).toEqual(leg);
+    expect(find([...back, 104, 107, 106])).toEqual({ ...leg, now: expect.anything() });
   });
 
   test("it is over when the price is back at the beginning, by a wick too", () => {
@@ -64,6 +74,11 @@ describe.each([false, true])("mirrored: %s", (mirror) => {
     const later = find([...second, ...flat(40, 118)])!;
     expect([later.a.price, later.b.price]).toEqual([p(108), p(120)]);
   });
+});
+
+test("a depth that rounds to nothing is 0, not -0", () => {
+  const grid = impulsePullback(minutes(pump), "move", "0.01")!;
+  expect(phaseText({ ...grid, now: { t: grid.now.t, price: 110.01 } })).toContain("откат 0%");
 });
 
 test("the kind of Impulse is the trader's: a range of 5% whose price has come back is one for «Волатильность» only", () => {

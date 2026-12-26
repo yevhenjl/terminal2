@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { fire } from "@/lib/alerts/crossing";
 import { alertHint } from "@/lib/hints/derived";
 import { makeHint } from "@/lib/hints/rules";
+import type { ReversalRow } from "@/lib/reversal/events";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { Retest } from "@/lib/screener/retest";
 import { defaultSettings } from "@/lib/settings/schema";
@@ -175,4 +176,116 @@ test("the retests go past the severity and SR, each by its own switch and «то
   expect(told({ favoritesOnly: true }, ["BUSDT"])[0]).toContain("BUSDT");
   expect(told({ favoritesOnly: true })).toEqual([]);
   expect(told({ enabled: false })).toEqual([]);
+});
+
+const advised = { telegram: { ...defaultSettings().telegram, entryAdvice: true, minSr: 100 } };
+/** As `reversalHint` makes it from a row whose history did not confirm a profit: info, so critical-only would leave it out. */
+const trigger = (extra: object = {}) => makeHint({
+  ruleId: "H24", ts, symbol: "BTCUSDT", tf: "1m", eventId: "r:1:trigger", severity: "info",
+  payload: { side: "short", entry: 69.37, sl: 69.7, tp1: 68.9, rr: 1.2, e: 74, ...extra },
+});
+const row = (over: Partial<ReversalRow> = {}, plan: object = {}): ReversalRow => ({
+  id: "r:1", ts, symbol: "BTCUSDT", state: "trigger", side: "short", e: 74, calibrated: false, history: null, level: 69.4, trigger: "break",
+  reasons: ["3.1σ от VWAP", "CVD не подтвердил вершину", "OI −2.0% <за> колено", "у PDH"],
+  plan: { side: "short", entry: 69.37, sl: 69.7, tp: [68.9, 68.5, 68.1], wideStop: false, costs: { feeBps: 4, spreadBps: 1, slippageBps: 1 }, rrNet: [1.2, 2, 3], ...plan },
+  ...over,
+}) as unknown as ReversalRow;
+const reversal = (notifier: TelegramNotifier, ...rows: ReversalRow[]) => notifier.handle({ type: "reversal", data: { ts, rows, removed: [] } });
+const link = `<a href="${URL_BASE}/?symbol=BTCUSDT&amp;tf=1m">Открыть график</a>`;
+const NOT_CONFIRMED = "По окупаемым планам прибыль на истории не подтверждена";
+
+test("«Рекомендую войти»: side, entry, stop, takes, why and what history says, past the severity and SR, and once", () => {
+  const { notifier, sent, hint } = setup(advised);
+  reversal(notifier, row());
+  hint(trigger());
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ severity: "warning", staleMin: 3 });
+  expect(sent[0].text(2)).toBe([
+    "🎯 Рекомендую войти: <b>BTCUSDT</b> · ШОРТ · 2 мин назад",
+    "Вход 69.37 · стоп 69.7 (0.48%)",
+    "TP1 68.9 · TP2 68.5 · TP3 68.1",
+    "Почему: 1m закрылась ниже 69.4, 3.1σ от VWAP, CVD не подтвердил вершину, OI −2.0% &lt;за&gt; колено",
+    NOT_CONFIRMED,
+    link,
+  ].join("\n"));
+});
+
+test("the history line names what it counted and never says that a profit is confirmed", () => {
+  for (const calibrated of [false, true]) {
+    const { notifier, hint, texts } = setup(advised);
+    reversal(notifier, row({ calibrated, history: { n: 3104, tp1Share: 0.4, expectancyR: calibrated ? 0.3 : -0.24, seR: 0.02 } }));
+    hint({ ...trigger(), ...(calibrated && { severity: "critical" as const }) });
+    expect(texts()[0]).toContain(`\nНа истории все триггеры шорта: ${calibrated ? "+0,30" : "−0,24"} R после издержек, сделок 3\u00a0104; по окупаемым планам отдельно прибыль не подтверждена\n`);
+    expect(texts()[0]).not.toMatch(/подтвердил прибыль|убыточны/);
+  }
+});
+
+test("«Почему» begins with what set the Trigger off", () => {
+  const why = (over: Partial<ReversalRow>) => {
+    const { notifier, hint, texts } = setup(advised);
+    reversal(notifier, row({ reasons: [], ...over }));
+    hint(trigger());
+    return /Почему: (.*)/.exec(texts()[0])![1];
+  };
+  expect(why({ side: "long" })).toBe("1m закрылась выше 69.4");
+  expect(why({ trigger: "sweep" })).toBe("5m сняла ликвидность и вернулась за уровень");
+});
+
+test("a critical Trigger keeps its place in the queue", () => {
+  const { hint, sent } = setup(advised);
+  hint({ ...trigger(), severity: "critical" });
+  expect(sent[0].severity).toBe("critical");
+});
+
+test("a stop too wide is not advised: the Hint goes, with its cancellation, only as the ordinary filters let it", () => {
+  const told = (over: Partial<Settings>) => {
+    const { notifier, hint, texts } = setup(over);
+    reversal(notifier, row({}, { wideStop: true }));
+    hint(trigger());
+    hint(makeHint({ ruleId: "H25", ts, symbol: "BTCUSDT", tf: "1m", eventId: "r:1:cancelled", payload: { side: "short", price: 70 } }));
+    return texts();
+  };
+  expect(told(advised)).toEqual([]);
+  const ordinary = told({ telegram: { ...advised.telegram, minSeverity: "info", minSr: 0 } });
+  expect(ordinary).toHaveLength(2);
+  expect(ordinary[0]).toContain("Триггер шорта");
+  expect(ordinary[0]).not.toContain("Рекомендую");
+});
+
+test("without its row the advice still goes, from the Hint alone; the rows of an earlier second are forgotten", () => {
+  const { notifier, hint, texts } = setup(advised);
+  reversal(notifier, row());
+  notifier.handle({ type: "tickers", data: { ts, tickers: [] } });
+  hint(trigger());
+  expect(texts()).toEqual([[
+    "🎯 Рекомендую войти: <b>BTCUSDT</b> · ШОРТ",
+    "Вход 69.37 · стоп 69.7 (0.48%)",
+    "TP1 68.9",
+    "Почему: триггер разворота",
+    NOT_CONFIRMED,
+    link,
+  ].join("\n")]);
+});
+
+test("advice off is as before; on, an unpaid plan, another coin, the rule's switch and Telegram's still silence it", () => {
+  const told = (over: Partial<Settings>, extra: object = {}) => {
+    const { hint, texts } = setup(over);
+    hint(trigger(extra));
+    return texts();
+  };
+  expect(told({ telegram: { ...advised.telegram, entryAdvice: false } })).toEqual([]);
+  expect(told({ telegram: { ...advised.telegram, entryAdvice: false, minSeverity: "info" } })[0]).toContain("Триггер шорта");
+  expect(told(advised, { unpaid: 1 })).toEqual([]);
+  expect(told({ telegram: { ...advised.telegram, favoritesOnly: true } })).toEqual([]);
+  expect(told({ telegram: { ...advised.telegram, favoritesOnly: true }, favorites: ["BTCUSDT"] })).toHaveLength(1);
+  expect(told({ ...advised, hints: { H24: { enabled: false, sound: false, minSeverity: "info" } } })).toEqual([]);
+  expect(told({ telegram: { ...advised.telegram, enabled: false } })).toEqual([]);
+});
+
+test("a plan sent as advice has its cancellation sent too", () => {
+  const { hint, sent } = setup(advised);
+  hint(trigger());
+  hint(makeHint({ ruleId: "H25", ts, symbol: "BTCUSDT", tf: "1m", eventId: "r:1:cancelled", payload: { side: "short", price: 70 } }));
+  expect(sent).toHaveLength(2);
+  expect(sent[1].text(0)).toContain("отменён");
 });

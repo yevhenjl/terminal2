@@ -15,6 +15,7 @@ import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import type { RatingContext, RatingEngine } from "@/lib/rating/rating-engine";
 import { ScreenerEngine, type EngineEvent } from "./engine";
+import type { ReversalEngine, ReversalStep } from "@/lib/reversal/reversal-engine";
 
 const quietLog = { info: vi.fn(), warn: vi.fn() };
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -50,6 +51,27 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("ScreenerEngine", () => {
+  test("a Setup's row is published before the Hints of it: the Telegram advice takes its reasons from it", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const breakout = {
+      start: () => {}, stop: () => {}, follow: () => {}, refreshUniverse: () => {}, tick: () => [], candles5m: () => null,
+      members: () => new Set<string>(), rows: () => [], warmup: () => ({ ready: 0, total: 0 }), rvol5m: () => null,
+    } as unknown as BreakoutScreener;
+    // the step of a second: an H24 arises only there, `onPrice` judges plans already in «Триггер»
+    let step: ReversalStep | null = { event: { ts: 1, rows: [{}], removed: [] }, hints: [{ id: "h" }] } as unknown as ReversalStep;
+    const reversal = {
+      start: () => {}, stop: () => {}, listen: () => {}, rows: () => [], endedPlans: () => [], onPrice: () => {},
+      tick: () => { const now = step; step = null; return now; },
+    } as unknown as ReversalEngine;
+    const engine = new ScreenerEngine({ ws, loadListed: async () => [], loadTickers: async () => [], now: () => Date.now(), log: quietLog, breakout, reversal });
+    const types: string[] = [];
+    engine.onEvent((e) => { if (e.type === "reversal" || e.type === "hint") types.push(e.type); });
+    engine.start();
+    await advance(1000);
+    expect(types).toEqual(["reversal", "hint"]);
+    engine.stop();
+  });
+
   test("subscribes to !miniTicker@arr once, however often it is started", async () => {
     const { engine, loadListed } = setup();
     engine.start();

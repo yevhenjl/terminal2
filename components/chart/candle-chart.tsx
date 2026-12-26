@@ -34,6 +34,7 @@ import { formatCrosshairTime, formatTickMark } from "@/lib/chart/time-format";
 import { defaultLogicalRange, firstVisibleIndex } from "@/lib/chart/viewport";
 import { DEFAULTS } from "@/config/defaults";
 import { FibPrimitive } from "@/lib/fib/fib-primitive";
+import { phaseText } from "@/lib/fib/impulse-pullback";
 import { PullbackFeed } from "@/lib/fib/pullback-feed";
 import { PullbackPrimitive } from "@/lib/fib/pullback-primitive";
 import { buildFibGrid, roundToTick } from "@/lib/fib/levels";
@@ -1321,6 +1322,7 @@ export function CandleChart({
     const container = containerRef.current;
     if (!primitive || !container) return;
     container.dataset.pullback = "";
+    container.dataset.pullbackPhase = "";
     if (pullback === null) return;
     const controller = new AbortController();
     const feed = new PullbackFeed({
@@ -1331,6 +1333,7 @@ export function CandleChart({
         primitive.setGrid(grid ?? "none");
         // Read by the e2e tests: the grid itself is drawn on the canvas
         container.dataset.pullback = grid ? `${grid.a.price}>${grid.b.price} ${grid.levels.map((l) => `${l.k}:${l.price}`).join(" ")}` : "none";
+        container.dataset.pullbackPhase = grid ? phaseText(grid) : "";
       },
     });
     feed.start();
@@ -1339,6 +1342,7 @@ export function CandleChart({
       feed.stop();
       primitive.setGrid(null);
       container.dataset.pullback = "";
+      container.dataset.pullbackPhase = "";
       lineHover.set(null);
     };
   }, [symbol, pullback, lineHover]);
