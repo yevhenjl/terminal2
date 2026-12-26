@@ -12,6 +12,7 @@ import type { InPlayEvent } from "@/lib/in-play/events";
 import { inPlayRows } from "@/lib/in-play/in-play";
 import type { AlertFiring, AlertsEvent } from "@/lib/alerts/events";
 import type { AlertWatcher } from "@/lib/alerts/watcher";
+import type { TradeJournal } from "@/lib/trades/journal";
 import { alertHint, breakoutHint, impulseHint } from "@/lib/hints/derived";
 import { HintEngine, type HintStep } from "@/lib/hints/engine";
 import type { HintEvent } from "@/lib/hints/events";
@@ -81,6 +82,8 @@ export interface ScreenerEngineOptions {
   liquidations?: LiquidationTracker;
   /** Price Alerts (PRD §13.4), checked on every price frame. */
   alerts?: AlertWatcher;
+  /** «Журнал»: it follows the recorded plans by the same prices. */
+  trades?: Pick<TradeJournal, "start" | "stop" | "onPrices">;
   log?: Logger;
 }
 
@@ -224,6 +227,7 @@ export class ScreenerEngine {
     if (this.opts.breakout) this.opts.reversal?.start();
     this.opts.liquidations?.start();
     this.opts.alerts?.start();
+    this.opts.trades?.start();
     void this.refreshListed();
     void this.seedTickers();
     this.log.info("screener: started");
@@ -238,11 +242,17 @@ export class ScreenerEngine {
     this.opts.reversal?.stop();
     this.opts.liquidations?.stop();
     this.opts.alerts?.stop();
+    this.opts.trades?.stop();
     this.unsubscribe?.();
     this.unsubscribe = null;
     for (const timer of [this.listedTimer, this.tickersTimer]) if (timer) clearTimeout(timer);
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.listedTimer = this.tickersTimer = this.tickTimer = null;
+  }
+
+  /** «Монеты в игре» of now. */
+  inPlaySymbols(): string[] {
+    return this.inPlay?.rows.map((r) => r.symbol) ?? [];
   }
 
   /** Every row of the list and every Signal row as of now (the SSE `snapshot`). */
@@ -352,6 +362,7 @@ export class ScreenerEngine {
       state.quoteVolume24h = t.quoteVolume24h;
     }
     this.opts.alerts?.onPrices(items);
+    this.opts.trades?.onPrices(items);
     if (this.opts.reversal) for (const t of items) this.opts.reversal.onPrice(t.symbol, t.last);
   }
 

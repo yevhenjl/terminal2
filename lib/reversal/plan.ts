@@ -61,8 +61,9 @@ export function planNumbers({ side, entry, sl, tp, cost, riskUsdt }: {
   return { rrNet: [rr(tp[0]), rr(tp[1]), rr(tp[2])], sizeQty, sizeUsdt: sizeQty * entry, riskUsdt };
 }
 
-/** The plan pays its costs: R:R ≥ 1.0 at TP1 and ≥ 1.5 at TP2; else it is grey, «не окупает издержки». */
-export const paysOff = ({ rrNet: [tp1, tp2] }: Pick<ReversalPlan, "rrNet">): boolean => tp1 >= CFG.minRrNet.tp1 && tp2 >= CFG.minRrNet.tp2;
+/** The plan pays its costs: R:R ≥ 1.0 at TP1 and ≥ 1.5 at TP2, or ≥ 1.0 at its only take; else it is grey, «не окупает издержки». */
+export const paysOff = ({ rrNet: [tp1, tp2], exit }: Pick<ReversalPlan, "rrNet" | "exit">): boolean =>
+  tp1 >= CFG.minRrNet.tp1 && (exit === "single" || tp2 >= CFG.minRrNet.tp2);
 
 /** Where the stop goes after TP1: the entry moved by the costs, so that the rest of the position loses nothing. */
 export const breakEven = ({ side, entry, costs }: Pick<ReversalPlan, "side" | "entry" | "costs">): number =>

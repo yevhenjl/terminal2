@@ -52,6 +52,7 @@ export interface ReversalPlan { side: Side; entry: number; sl: number;
   entryT: number; // момент входа: закрытие свечи-триггера
   atr: number;    // ATR₅ в момент входа: от него «широкий стоп» и «лимитом»
   atr1m?: number | null; // средняя 1m-свеча перед входом для «Проверки»; null или нет поля — неизвестна
+  exit?: 'single'; // весь объём на одном тейке: тогда три цены tp равны; нет поля — частями
   costs: PlanCosts; }
 export interface Reversal { id: string; ts: number; symbol: string; state: ReversalState;
   e: number; components: Partial<ReversalComponents>; plan?: ReversalPlan;
@@ -190,6 +191,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
   fibOrientation: 'extension' | 'retracement'; fibAnchor: 'candle' | 'swingLeg';
   fibShow: boolean; fibForming: boolean; fibLevels: number[]; // 7: F вкл/выкл, формирующаяся свеча, видимые уровни
   impulsePullback: boolean;     // 7: сетка отката последнего Импульса 0.382 / 0.5 / 0.618
+  exitMode: 'split' | 'single'; // 10.7: выход калькулятора частями 50/30/20 или одним тейком
   hints: Record<string, { enabled: boolean; sound: boolean; minSeverity: Severity }>;
   srWeights: RatingRow['components'];
   srThresholds: { minQuoteVol24h: number; maxSpreadBps: number; // 10.6: фильтры, трапеция NATR₅, условия и баллы штрафов

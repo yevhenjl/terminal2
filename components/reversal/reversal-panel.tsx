@@ -12,7 +12,7 @@ import { useBookWalls } from "@/lib/reversal/book-walls";
 import type { EndedPlan, ReversalRow } from "@/lib/reversal/events";
 import { COMPONENT_LABEL, historyText, outcomeText, reversalTone, tradeWord, verdict } from "@/lib/reversal/labels";
 import { costShare, paysOff } from "@/lib/reversal/plan";
-import { breakEvenPrice, limitEntry, minLeverage, wallsBeyond, type ChartPlan, type PlanEdits } from "@/lib/reversal/plan-lines";
+import { breakEvenPrice, limitEntry, minLeverage, planLines, wallsBeyond, type ChartPlan, type PlanEdits } from "@/lib/reversal/plan-lines";
 import { useServerStream } from "@/lib/stream/use-server-stream";
 import type { ReversalComponents, ReversalPlan } from "@/lib/types";
 
@@ -25,7 +25,7 @@ const COMPONENTS = Object.keys(COMPONENT_LABEL) as (keyof ReversalComponents)[];
 const clock = (t: number) => new Date(t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hour12: false });
 const share = (bps: number) => `${Number((bps / 100).toFixed(3))}%`;
 const quantity = (x: number) => (x >= 1000 ? Math.round(x).toLocaleString("ru-RU") : plainPrice(Number(x.toPrecision(3))));
-const ratios = (plan: ReversalPlan) => plan.rrNet.map((r) => r.toFixed(2)).join(" / ");
+const ratios = (plan: ReversalPlan) => plan.rrNet.slice(0, planLines(plan).length - 1).map((r) => r.toFixed(2)).join(" / ");
 
 const toggleTitle = (show: boolean) => `Клик или X — ${show ? "скрыть" : "показать"} план разворота`;
 
@@ -157,7 +157,9 @@ export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, de
           <Line name="Лимитом" testId="plan-limit">{plainPrice(limit.plan.entry)} до {clock(limit.until)} · R:R {ratios(limit.plan)}</Line>
         )}
         <Line name="Выход" testId="plan-exit">
-          {tp1At === null
+          {plan.exit === "single"
+            ? `весь объём на TP; без TP и SL к ${after(plan.timeStopBars)} — закрыть`
+            : tp1At === null
             ? `${half}% на TP1 и стоп в ${even}${stopAfter}, ${second}% на TP2, ${rest}% на TP3; без TP1 к ${after(plan.timeStopBars)} — закрыть`
             : `${second}% на TP2, ${rest}% на TP3; что осталось к ${after(CFG.maxPlanBars)} — закрыть`}
         </Line>

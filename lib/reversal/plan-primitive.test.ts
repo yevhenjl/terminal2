@@ -139,3 +139,15 @@ test("the labels of a plan on an old candle begin right of its card, and end cle
   primitive.setFrame({ ...frame, manual: true });
   expect(labelLeft()).toBe(200);
 });
+
+test("one take: one line called TP, and the plan pays from 1R after costs on", () => {
+  const at = (tp: number, sl = 105.5) => ({ ...replan(plan, { sl, tp: [tp, tp, tp] }), exit: "single" as const });
+  const single = at(103.67);
+  expect(lineText(single, "tp1", (p) => p.toFixed(2))).toBe("TP 103.67 · −1.27% · +1.83R");
+  expect(isGrey(at(104.2))).toBe(false); // 1.008R: a TP2 would have to give 1.5R
+  expect(isGrey(at(104.25))).toBe(true);
+  const primitive = attached();
+  primitive.setFrame({ plan: single, cancelled: false, trigger: null, candleMs: M5 });
+  expect(primitive.levels().map((l) => [l.key, l.label])).toEqual([["plan|sl", "SL плана"], ["plan|tp1", "TP плана"]]);
+  expect(primitive.priceAxisViews().map((v) => v.text())).toEqual(["105.50", "103.67"]);
+});

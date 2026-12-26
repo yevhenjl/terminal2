@@ -608,7 +608,10 @@ export const DEFAULTS = {
     },
     // The manual position calculator: 5m and 1m candles up to the entry that its takes are looked for in, and the takes in R
     // after costs when there is no leg to take them from
-    manual: { bars: { m5: 300, m1: 1500 }, takesR: [1, 2, 3] as readonly [number, number, number] },
+    manual: { bars: { m5: 300, m1: 1500 }, takesR: [1, 2, 3] as readonly [number, number, number],
+      // «Одним тейком»: where it stands in R after costs, and for how many 5m candles it is held. On 17 312 Impulses one take
+      // gave the same as the parts and as 3R, within the error (.scratch/pump-exits/RESULTS.md)
+      single: { takeR: 2, holdBars: 48 } },
     // «Проверка» of a plan (.scratch/signal-quality/spec.md). `ok` / `warn`: the borders of green and yellow.
     // noise: the stop in average 1m candles (the last `candles` before the entry). Of 26 370 random entries on moving days
     // a stop of 1 candle was hit within 15 minutes in 69%, of 1.5 in 56%, of 3 in 27%.
@@ -634,6 +637,21 @@ export const DEFAULTS = {
     // After a restart the Setups of the last hours are taken back from the journal
     restoreLookbackMin: 180,
     maxOnDemandStreams: 20,
+  },
+
+  // «Журнал» of the manual plans (.scratch/trade-journal/spec.md)
+  trades: {
+    // An entry better than the market by more than this share of the price waits as a limit order, for limitHours
+    limitFromShare: 0.0005,
+    limitHours: 4,
+    // No frame of prices for so long: the 1m candles are read before live prices count again. Also the age at which a price is too old to enter at
+    gapSec: 10,
+    retrySec: 30,
+    // How far each trade was seen is written this often: after a crash the candles are read from there
+    saveSec: 60,
+    maxOpen: 20,
+    // Coins of «Монеты в игре» that the same trade is counted on
+    peers: 5,
   },
 
   risk: {

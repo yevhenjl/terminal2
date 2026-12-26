@@ -3,14 +3,16 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULTS } from "@/config/defaults";
 import { PlanNumbers } from "@/components/reversal/reversal-panel";
+import { RecordButton, type OnRecord } from "@/components/trades/record-button";
 import { passWheel } from "@/lib/chart/pass-wheel";
 import { plainPrice } from "@/lib/chart/price-format";
 import type { CalculatorState } from "@/lib/reversal/calculator";
-import type { ManualPlan } from "@/lib/reversal/manual";
+import { singleTake, type ManualPlan } from "@/lib/reversal/manual";
 import type { PlanEdits } from "@/lib/reversal/plan-lines";
 import type { CalculatorView } from "@/lib/reversal/use-calculator";
 
-const [R1, R2, R3] = DEFAULTS.reversal.manual.takesR;
+const { takesR: TAKES_R, single: SINGLE } = DEFAULTS.reversal.manual;
+const [R1, R2, R3] = TAKES_R;
 
 export interface CalculatorCardProps {
   view: CalculatorView;
@@ -20,13 +22,15 @@ export interface CalculatorCardProps {
   clockOffsetMs: number;
   onRetry: () => void;
   onClose: () => void;
+  /** Puts the plan as it is drawn into «Журнал»; no button when absent. */
+  onRecord?: OnRecord;
 }
 
 /**
  * The card of the manual position calculator (PRD §10.7): what to click next, then the numbers of the plan and where its
  * takes come from. Only its buttons take the pointer.
  */
-export function CalculatorCard({ view: { state, result, row }, edits, depositUsdt, clockOffsetMs, onRetry, onClose }: CalculatorCardProps) {
+export function CalculatorCard({ view: { state, result, row }, edits, depositUsdt, clockOffsetMs, onRetry, onClose, onRecord }: CalculatorCardProps) {
   const levels = useSyncExternalStore(edits.subscribe, () => edits.get(state.id), () => null);
   const plan = row && edits.apply(row);
   return (
@@ -51,7 +55,22 @@ export function CalculatorCard({ view: { state, result, row }, edits, depositUsd
               plan={plan} row={row} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
               onReset={levels ? () => edits.set(state.id, null) : null}
             />
+            {plan.exit === "single" && (
+              <div className="flex items-center gap-1.5 text-muted-foreground" data-testid="calculator-take-r">
+                Тейк
+                {TAKES_R.map((r) => (
+                  <button
+                    key={r} type="button" onWheel={passWheel}
+                    onClick={() => edits.set(state.id, { sl: plan.sl, tp: singleTake(plan, r, state.entry.tickSize) })}
+                    className="pointer-events-auto rounded border border-border px-1.5 hover:text-foreground"
+                  >
+                    {r}R
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="text-muted-foreground" data-testid="calculator-takes">{takesNote(result, state)}</p>
+            {onRecord && <RecordButton key={state.id} plan={plan} onRecord={onRecord} />}
           </>
         )
         : <Waiting state={state} onRetry={onRetry} />}
@@ -83,6 +102,7 @@ function Waiting({ state: { entry, sl, market }, onRetry }: { state: CalculatorS
 
 /** Where the proposed takes come from, and what they were proposed without. */
 function takesNote({ plan, takes }: ManualPlan, { market }: CalculatorState): string {
+  if (takes === "single") return `Один тейк на ${SINGLE.takeR}R после издержек. На истории результат тот же, что частями`;
   const from = takes === "leg"
     ? `Тейки по колену ${plainPrice(plan.anchorA.price)} → ${plainPrice(plan.anchorB.price)}`
     : `Тейки ${R1}R / ${R2}R / ${R3}R, но не дальше сильной зоны: колена против сделки нет`;

@@ -26,6 +26,7 @@ export function BacktestHeader() {
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a href="/" className="text-sm text-muted-foreground hover:text-foreground" data-testid="terminal-link">← Терминал</a>
       <h1 className="text-sm font-semibold">Бэктест</h1>
+      <a href="/journal" className="text-sm text-muted-foreground hover:text-foreground">Журнал</a>
     </header>
   );
 }

@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CalculatorState } from "@/lib/reversal/calculator";
 import { calculatorRow } from "@/lib/reversal/calculator";
 import type { ManualPlan } from "@/lib/reversal/manual";
-import { tradePlan } from "@/lib/reversal/plan";
+import { replan, tradePlan } from "@/lib/reversal/plan";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { CalculatorCard } from "./calculator-card";
 
@@ -126,4 +126,50 @@ test("«Контекст»: the side of 1d and 4h and the place of the entry, wi
   ok = false;
   setup(state(), { plan, takes: "leg" });
   await waitFor(() => expect(screen.getByTestId("check-context").textContent).toBe("нет данных: свечи не загрузились"));
+});
+
+test("one take: one number a row, what to do at the end, and the buttons that move it", () => {
+  const tp: [number, number, number] = [103.55, 103.55, 103.55];
+  const single = { ...replan(plan, { tp }), exit: "single" as const, timeStopBars: 48 };
+  setup(state(), { plan: single, takes: "single" });
+  expect(screen.getByTestId("plan-rr").textContent).toBe("2.01");
+  expect(screen.getByTestId("plan-exit").textContent).toMatch(/^весь объём на TP; без TP и SL к \d\d:\d\d — закрыть$/);
+  expect(screen.getByTestId("calculator-takes").textContent).toBe("Один тейк на 2R после издержек. На истории результат тот же, что частями");
+  expect(screen.getByTestId("trade-check").textContent).toContain("TPнужно 33% сделок, случайный вход даёт 26%");
+  fireEvent.click(screen.getByRole("button", { name: "3R" }));
+  expect(screen.getByTestId("plan-rr").textContent).toMatch(/^3\.0[01]$/);
+  fireEvent.click(screen.getByRole("button", { name: "1R" }));
+  expect(screen.getByTestId("plan-rr").textContent).toMatch(/^1\.0[01]$/);
+  expect(screen.queryByTestId("plan-warning")).toBeNull();
+});
+
+test("takes in parts have no such buttons", () => {
+  setup(state(), { plan, takes: "leg" });
+  expect(screen.queryByRole("button", { name: "2R" })).toBeNull();
+});
+
+test("«Записать» sends the plan as it is drawn and tells at what price the server entered", async () => {
+  const onRecord = vi.fn(async () => ({ kind: "limit", entry: 105.2 }) as never);
+  const edits = new PlanEdits();
+  const row = calculatorRow(state(), { plan, takes: "leg" });
+  const props = { edits, depositUsdt: 200, clockOffsetMs: 0, onRetry: vi.fn(), onClose: vi.fn(), onRecord };
+  const { rerender } = render(<CalculatorCard view={{ state: state(), result: { plan, takes: "leg" }, row }} {...props} />);
+  act(() => edits.set("manual:1", { sl: 106, tp: plan.tp }));
+  fireEvent.click(screen.getByRole("button", { name: "Записать" }));
+  await waitFor(() => expect(screen.getByTestId("calculator-record").textContent).toContain("Ждёт лимит 105.2"));
+  expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ entry: 105, sl: 106, tp: plan.tp }));
+  expect(screen.getByRole("link", { name: "Журнал" }).getAttribute("href")).toBe("/journal");
+  expect(screen.queryByRole("button", { name: "Записать" })).toBeNull();
+  // the next plan can be recorded again
+  const next = state({ id: "manual:2" });
+  rerender(<CalculatorCard view={{ state: next, result: { plan, takes: "leg" }, row: calculatorRow(next, { plan, takes: "leg" }) }} {...props} />);
+  expect(screen.getByRole("button", { name: "Записать" })).toBeTruthy();
+});
+
+test("a refused record says why and can be tried again", async () => {
+  const onRecord = vi.fn(async () => { throw new Error("цена уже за стопом"); });
+  render(<CalculatorCard view={{ state: state(), result: { plan, takes: "leg" }, row: calculatorRow(state(), { plan, takes: "leg" }) }} edits={new PlanEdits()} depositUsdt={0} clockOffsetMs={0} onRetry={vi.fn()} onClose={vi.fn()} onRecord={onRecord} />);
+  fireEvent.click(screen.getByRole("button", { name: "Записать" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Не записано: цена уже за стопом"));
+  expect(screen.getByRole("button", { name: "Записать" })).toBeTruthy();
 });

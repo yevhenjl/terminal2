@@ -25,7 +25,7 @@ export function TradeCheck({ plan, symbol, depositUsdt }: { plan: ReversalPlan; 
       <Row name="Шум" testId="check-noise" level={noise.level}>{noiseText(noise)}</Row>
       <Row name="Маржа" testId="check-margin" level={margin.level}>{tiers === undefined ? "загружаю данные Binance…" : marginText(margin)}</Row>
       <Row name="Затраты" testId="check-costs" level={costs.level}>{costsText(costs)}</Row>
-      <Row name="TP1" testId="check-tp1" level={tp1.level}>{tp1Text(tp1)}</Row>
+      <Row name={plan.exit === "single" ? "TP" : "TP1"} testId="check-tp1" level={tp1.level}>{tp1Text(tp1)}</Row>
       {/* where the entry stands, no judgement: on history it told nothing of the result */}
       <dt className="text-muted-foreground">Контекст</dt>
       <dd className="text-muted-foreground" title="Сторона последнего слома структуры на D1 и 4ч, место входа в диапазоне 72 часов. На истории преимущества нет" data-testid="check-context">

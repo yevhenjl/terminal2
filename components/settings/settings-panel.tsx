@@ -45,6 +45,11 @@ export function SettingsPanel({ settings, saveError, onChange, onClose, onTestSo
       <NumberField label="Риск на сделку, USDT" value={settings.riskUsdt} onCommit={(riskUsdt) => onChange({ riskUsdt })} />
       <NumberField label="Депозит, USDT (для минимального плеча; 0 — не задан)" value={settings.depositUsdt} min={0} onCommit={(depositUsdt) => onChange({ depositUsdt })} />
       <SelectField
+        label="Калькулятор: выход" value={settings.exitMode}
+        options={[["split", "Частями 50/30/20"], ["single", "Одним тейком"]]}
+        onChange={(exitMode) => onChange({ exitMode })}
+      />
+      <SelectField
         label="Фибоначчи: ориентация" value={settings.fibOrientation}
         options={[["extension", "Продолжение"], ["retracement", "Откат"]]}
         onChange={(fibOrientation) => onChange({ fibOrientation })}

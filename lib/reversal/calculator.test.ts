@@ -120,3 +120,11 @@ test("without the 5m candles there is no plan until a retry; without the others 
   expect(calculator.get()!.market).toMatchObject({ candles1m: null, zones: null });
   expect(calculatorPlan(calculator.get()!, RISK)!.plan.sl).toBe(106.17);
 });
+
+test("the way out goes from the settings into the plan", async () => {
+  const { calculator } = setup();
+  calculator.start(ENTRY);
+  calculator.setStop(106.17);
+  await loaded(calculator);
+  expect(calculatorPlan(calculator.get()!, { ...RISK, exitMode: "single" })).toMatchObject({ takes: "single", plan: { exit: "single" } });
+});
