@@ -27,16 +27,27 @@ test("«Откат импульса»: switched on in the settings; its levels b
   await page.getByLabel(/^Откат импульса/).check();
   const levels = "43000>47300 0.382:45657.4 0.5:45150 0.618:44642.6";
   await expect(chart(page)).toHaveAttribute("data-pullback", levels);
+  await expect(chart(page)).toHaveAttribute("data-pullback-phase", /^рывок \+10\.0% · откат 53% · 5[5-9] мин от вершины$/);
   await expect.poll(() => backend.settingsPuts.at(-1)?.impulsePullback).toBe(true);
   await page.keyboard.press("Escape");
   await expect(chart(page)).toHaveAttribute("data-fib", "on");
 
   const pane = (await chart(page).locator("canvas").first().boundingBox())!;
   const tooltip = page.getByTestId("line-tooltip");
-  await expect(async () => {
-    for (let y = pane.y + 5; y < pane.y + pane.height && !(await tooltip.isVisible()); y += 8) await page.mouse.move(pane.x + pane.width * 0.93, y);
-    await expect(tooltip).toHaveText(/Откат импульса 0\.\d+: 4\d{4}(\.\d)?\s*На истории преимущества нет/, { timeout: 500 });
+  // down the pane until the tooltip of the wanted line
+  const hovers = (line: RegExp) => expect(async () => {
+    let found = false;
+    for (let y = pane.y + 5; y < pane.y + pane.height && !found; y += 8) {
+      await page.mouse.move(pane.x + pane.width * 0.93, y);
+      found = line.test((await tooltip.isVisible()) ? await tooltip.innerText() : "");
+    }
+    expect(found).toBe(true);
   }).toPass();
+  await hovers(/Откат импульса 0\.\d+: 4\d{4}(\.\d)?\s*На истории преимущества нет/);
+  // the ends of the move are on the price scale only where the chart's own candles are the pumped 1m ones
+  await page.getByTestId("tf-1m").click();
+  await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1m");
+  await hovers(/Откат импульса, (вершина|начало хода): 4\d{4}\s*На истории преимущества нет/);
 
   await page.getByTestId("tf-1h").click();
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1h");
@@ -53,4 +64,5 @@ test("a coin without an Impulse has no grid, and the chart says so", async ({ pa
   await mockBackend(page, { settings: { impulsePullback: true, bookShow: false } });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-pullback", "none");
+  await expect(chart(page)).toHaveAttribute("data-pullback-phase", "");
 });

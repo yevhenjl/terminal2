@@ -221,3 +221,11 @@ test("switched off, what is still waiting is dropped, but a test goes", async ()
   await advance(20_000);
   expect(texts()).toEqual(["a", "test"]);
 });
+
+test("a message with a lifetime of its own is dropped by it; the others keep `staleMin`", async () => {
+  const { sender, send, names } = setup([{ status: 429, body: { ok: false, parameters: { retry_after: 4 * 60 } } }]);
+  sender.send({ severity: "warning", staleMin: CFG.adviceStaleMin, text: () => "advice" });
+  send("ordinary");
+  await advance(5 * 60_000);
+  expect(names()).toEqual(["advice", "ordinary"]); // the advice was tried once, before the pause
+});

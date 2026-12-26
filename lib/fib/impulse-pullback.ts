@@ -14,7 +14,17 @@ export interface ImpulsePullback {
   up: boolean;
   a: LegPoint;
   b: LegPoint;
+  /** The newest 1m candle and its close: how far the way back has gone, and since when. */
+  now: LegPoint;
   levels: FibLevel[];
+}
+
+/** «рывок +9.2% · откат 41% · 6 мин от вершины»: what the move was and where the price is in it. No word of what to do. */
+export function phaseText({ up, a, b, now }: ImpulsePullback): string {
+  const size = ((b.price - a.price) / a.price) * 100;
+  const depth = Math.max(0, Math.round(((b.price - now.price) / (b.price - a.price)) * 100)); // never «-0»
+  const minutes = Math.round((now.t - b.t) / 60_000);
+  return `рывок ${up ? "+" : "−"}${Math.abs(size).toFixed(1)}% · откат ${depth}% · ${minutes} мин от ${up ? "вершины" : "дна"}`;
 }
 
 /**
@@ -51,8 +61,9 @@ export function impulsePullback(candles: readonly Candle[], mode: ImpulseMode, t
     if (!holds) continue;
     const [from, to] = [path[a], path[b]];
     const range = { high: Math.max(from.price, to.price), low: Math.min(from.price, to.price), up };
+    const newest = candles.at(-1)!;
     return {
-      up, a: { t: from.t, price: from.price }, b: { t: to.t, price: to.price },
+      up, a: { t: from.t, price: from.price }, b: { t: to.t, price: to.price }, now: { t: newest.t, price: newest.c },
       levels: fibLevels(range, "retracement", CFG.levels, tickSize),
     };
   }

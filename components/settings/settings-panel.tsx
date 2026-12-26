@@ -273,6 +273,7 @@ function TelegramSettings({ telegram, onChange }: {
           <CheckboxField label="Высокая вероятность пробоя" checked={telegram.likelyBreakout} onChange={(likelyBreakout) => set({ likelyBreakout })} />
           <CheckboxField label="Ретест пробитого уровня" checked={telegram.levelRetest} onChange={(levelRetest) => set({ levelRetest })} />
           <CheckboxField label="Ретест пробитой 4ч наклонной" checked={telegram.slopingRetest} onChange={(slopingRetest) => set({ slopingRetest })} />
+          <CheckboxField label="Рекомендации входа" checked={telegram.entryAdvice} onChange={(entryAdvice) => set({ entryAdvice })} />
           <p className="text-muted-foreground">
             Ценовые алерты приходят при любых фильтрах. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
             движения SR почти всегда низкий. Отмена плана приходит, если пришёл его триггер. Правила, выключенные ниже, и подсказки по графику и стакану не приходят.
@@ -281,6 +282,12 @@ function TelegramSettings({ telegram, onChange }: {
             Высокая вероятность пробоя (сила от {DEFAULTS.notify.telegram.likelyBreakoutMinStrength}) и оба ретеста приходят при любых важности и SR;
             «только избранное» действует и на них. Без первой галочки H01 и H02 не приходят совсем. Ретест уровня ждут 4 часа после
             подтверждения пробоя, ретест наклонной ищут у монет вселенной.
+          </p>
+          <p className="text-muted-foreground">
+            «Рекомендации входа»: на триггер разворота (H24) приходит «Рекомендую войти» с направлением, входом, стопом, тейками и
+            причинами вместо обычной подсказки, при любых важности и SR. Только планы, которые окупают издержки и со стопом не
+            шире обычного, поэтому это редко. Не ушедшая за {DEFAULTS.notify.telegram.adviceStaleMin} минуты не отправляется.
+            На истории прибыли они не дали.
           </p>
           <div className="flex items-center gap-2">
             <button
