@@ -375,6 +375,36 @@ export const DEFAULTS = {
     tested: { movePct: 12, hours: 4, topPct: 32, anyPct: 3.7 },
   },
 
+  // «Пампы» (PRD §10.10): what counts as a pump, who is listed and who comes first. The shares in `config/pump-model.json` hold
+  // for these numbers only: they change together (`data/pumps/scripts/PLAN.txt`)
+  pumps: {
+    // A pump: from the lowest low of windowH hours up by minRise, and by minExcess more than beta × BTC (beta kept in betaRange)
+    windowH: 48, minRise: 0.3, minExcess: 0.25, betaRange: [1, 3], minQuoteVol24h: 3_000_000,
+    // It is over after quietH hours without a new high, or when it gave back `giveBack` of the rise
+    quietH: 72, giveBack: 0.5,
+    keepDays: 365,
+    minPumps: 3,
+    // The first group: at least minPumps pumps of strongRisePct and more, and daily returns that hardly follow BTC's
+    strongRisePct: 50, strongMaxCorr: 0.3,
+    // Calm: the last pump began more than sinceDays ago and the price is within `move` (log) of where it was 7 days ago
+    calm: { sinceDays: 7, move: 0.15 },
+    // Below this turnover and with fewer hourly candles in 45 days there is no forecast
+    forecast: { minQuoteVol24h: 100_000, minHours: 1000 },
+    zones: { minStrength: 3, bars: 499 },
+    // Hourly candles: the first look after the start, then once an hour; at most this REST weight a minute
+    startDelaySec: 20, refreshAfterHourSec: 40, weightPerMin: 400,
+    // A round ends when Binance asks to wait or after maxFailures coins in a row, and goes on from there after retrySec. The list
+    // is made for the newest hour that listShare of the coins have, those silent for goneDays (delisted) aside; volume growth
+    // needs growthDays of candles
+    retrySec: 120, maxFailures: 3, listShare: 0.9, goneDays: 3, growthDays: 37,
+    // Token unlocks, from the daily circulating supply on CoinGecko: a jump of minJump that is still there a week later. A coin
+    // with minGaps gaps of a month between them has a rhythm, and the next unlock is shown showDays ahead. CoinGecko shows an unlock
+    // about lagDays late (23 dates compared with the calendars of the sites, 26 December 2026). A coin is asked for
+    // once in checkDays, one not found there after a day, with pauseMs between requests: under 5 000 of the 10 000 a month of the
+    // free key. An estimate within sameDays of a written date is the same unlock
+    unlocks: { minJump: 0.01, mergeDays: 5, monthDays: [27, 34], minGaps: 3, lagDays: 1, showDays: 14, checkDays: 7, sameDays: 7, pauseMs: 1500, priceMatch: 0.12 },
+  },
+
   candidates: {
     topSr: 30,
     // §10.3 OI fallback for Candidates (and Focus) without a Bybit contract: `openInterestHist` period=5m limit=13

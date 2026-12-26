@@ -162,6 +162,32 @@ export const MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY (run_id, seq)
     ) WITHOUT ROWID`,
   },
+  {
+    id: 9,
+    // Hourly candles of a year for «Пампы» (PRD §10.10): one row per symbol and UTC day, `data` is 24 × (o, h, l, c, quote
+    // turnover) as little-endian float32, NaN for an hour without a candle. `pump_history`: from when a symbol is loaded.
+    sql: `CREATE TABLE pump_candles (
+      symbol TEXT NOT NULL,
+      day    INTEGER NOT NULL,
+      data   BLOB NOT NULL,
+      PRIMARY KEY (symbol, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE pump_history (
+      symbol  TEXT PRIMARY KEY,
+      from_ts INTEGER NOT NULL
+    ) WITHOUT ROWID`,
+  },
+  {
+    id: 10,
+    // Token unlocks for «Пампы» (PRD §10.10): the coin's id on CoinGecko (NULL: not found there) and the jumps of its circulating
+    // supply in the last year as JSON; `checked_ts` is when they were asked for.
+    sql: `CREATE TABLE pump_unlocks (
+      symbol     TEXT PRIMARY KEY,
+      coin_id    TEXT,
+      jumps      TEXT NOT NULL,
+      checked_ts INTEGER NOT NULL
+    ) WITHOUT ROWID`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */
