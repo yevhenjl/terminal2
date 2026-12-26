@@ -37,8 +37,11 @@ test("a long symbol and the clock warning push out the context strip, never the 
     r: "-0.00123400", T: Date.now() + 2 * 3_600_000,
   });
   backend.push({ e: "24hrTicker", E: Date.now(), s: "1000000MOGUSDT", p: "0.1", P: "123.456", c: "0.1234567" });
+  // without a trade the header shows the close of a made-up candle, whose 16–18 digits change with the time of day
+  backend.push({ e: "aggTrade", E: Date.now(), T: Date.now(), s: "1000000MOGUSDT", a: 1, p: "0.1234567", q: "1", f: 1, l: 1, m: false });
   await expect(page.getByTestId("mark-price")).toHaveText("0.12345678");
   await expect(page.getByTestId("change-24h")).toHaveText("+123.46%");
+  await expect(page.getByTestId("last-price")).toHaveText("0.1234567");
   await whole(page, ["symbol", "funding-timer", "htf-levels", "clock-warning", ...PANEL_BUTTONS]);
 
   // every entry of the strip is there whole or not at all, and one that is not cannot be reached with Tab
