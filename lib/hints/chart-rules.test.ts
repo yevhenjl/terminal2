@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "vitest";
 import klines from "@/fixtures/binance/klines-BTCUSDT-5m-120.json";
 import { parseKlineRows } from "@/lib/exchange/binance/klines";
 import type { SlopingLine } from "@/lib/levels/sloping";
+import type { EqualLevel } from "@/lib/levels/structure";
 import type { ShownZone } from "@/lib/levels/zones";
 import type { Candle, Hint, TF } from "@/lib/types";
 import type { ChartReading } from "./chart-reading";
@@ -24,7 +25,7 @@ interface Step { candles?: readonly Candle[]; now: number; tf?: TF; chart?: Part
 function step({ candles = recorded, now, tf = "5m", chart = {}, nextFundingAt = null, chopThreshold = 61.8 }: Step): Hint[] {
   return engine.step({ symbol: "BTCUSDT", tf }, {
     nowMs: now, nextFundingAt, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold,
-    chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, sloping: [], ...chart },
+    chart: chart && { symbol: "BTCUSDT", tf, candles, fibZone: null, levels: null, vwap: null, sloping: [], structure: null, ...chart },
   }, now).raised;
 }
 const ids = (hints: Hint[]) => hints.map((h) => h.ruleId);
@@ -205,7 +206,7 @@ const endedAt = (c: number, sec: number, chart: Partial<ChartReading>) => {
   const candles = flat(2, [{ c, closed: false }]);
   return engine.step({ symbol: "BTCUSDT", tf: "5m" }, {
     nowMs: T0 + sec * 1000, nextFundingAt: null, dataAgeMs: 0, bookLostMs: null, walls: [], pulledWalls: [], repeatedWalls: [], imbalance: null, spread: null, chopThreshold: 61.8,
-    chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, sloping: [], ...chart },
+    chart: { symbol: "BTCUSDT", tf: "5m", candles, fibZone: null, levels: null, vwap: null, sloping: [], structure: null, ...chart },
   }, T0 + sec * 1000).ended.length;
 };
 
@@ -365,4 +366,27 @@ test("H30 follows the slope: the line is where it is now, not where it was broke
   const at = (c: number, min: number) => step({ candles: flat(2, [{ c, closed: false }]), now: T0 + min * 60_000, chart: { sloping: [falling] } }).filter((h) => h.ruleId === "H30");
   expect(at(45_000, 600)).toEqual([]);
   expect(at(44_400, 600)).toMatchObject([{ payload: { price: 44_400 } }]);
+});
+
+const sweptLevel = (at: number, over: Partial<EqualLevel> = {}): EqualLevel =>
+  ({ key: "low:swept:1", edge: "low", price: 44_900, t: T0, swept: { t: at - 900_000, at, bos: null }, ...over });
+
+test("H31 and H32: a sweep of equal lows and the BOS that answers it, each once, on every timeframe, without a side", () => {
+  const said = (sec: number, equals: EqualLevel[], tf: TF = "5m") => step({ candles: flat(2), now: T0 + sec * 1000, tf, chart: { structure: { equals } } }).filter((h) => h.ruleId === "H31" || h.ruleId === "H32");
+  expect(said(0, [sweptLevel(T0, { swept: null })])).toEqual([]);
+  const [hint, ...rest] = said(5, [sweptLevel(T0)]);
+  expect(rest).toEqual([]);
+  expect(hint).toMatchObject({ ruleId: "H31", severity: "info", text: "Сняты равные минимумы 44900, закрытие обратно", payload: { edge: "low", price: 44_900 } });
+  expect(hint.payload.side).toBeUndefined();
+  expect(hint.tf).toBeUndefined();
+  expect([...said(20, [sweptLevel(T0)], "1h"), ...said(1800, [sweptLevel(T0)])]).toEqual([]);
+  const bos = { price: 45_100, from: T0, at: T0 + 3_600_000 };
+  expect(said(3610, [sweptLevel(T0, { swept: { t: T0, at: T0, bos } })])).toMatchObject([{ ruleId: "H32", text: "BOS 15m вверх через 45100 после снятия EQL" }]);
+  const high = sweptLevel(T0 + 3_600_000, { key: "high:swept:2", edge: "high", swept: { t: T0, at: T0 + 3_600_000, bos } });
+  expect(said(3620, [high]).map((h) => h.text)).toEqual(["Сняты равные максимумы 44900, закрытие обратно", "BOS 15m вниз через 45100 после снятия EQH"]);
+});
+
+test("H31 and H32 are news of the close only: a layer switched on later says nothing about it", () => {
+  const bos = { price: 45_100, from: T0, at: T0 };
+  expect(ids(step({ candles: flat(2), now: T0 + 61_000, chart: { structure: { equals: [sweptLevel(T0, { swept: { t: T0, at: T0, bos } })] } } }))).toEqual([]);
 });

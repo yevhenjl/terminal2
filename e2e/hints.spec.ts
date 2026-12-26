@@ -14,9 +14,11 @@ const rows = (page: Page) => page.getByTestId("hint-row").evaluateAll((els) => e
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule settings", async ({ page }) => {
-  // the scripted market socket stays silent, so H16 would join in
-  const h16Off = { H16: { enabled: false, sound: false, minSeverity: "info" as const } };
-  const backend = await mockBackend(page, { settings: { hints: h16Off } });
+  // the scripted market socket stays silent, so H16 would join in; so would the Walls of the replayed book, once the test
+  // takes long enough for one to hold its 30 s
+  const off = { enabled: false, sound: false, minSeverity: "info" as const };
+  const othersOff = { H06: off, H07: off, H13: off, H16: off, H29: off };
+  const backend = await mockBackend(page, { settings: { hints: othersOff } });
   const last = makeCandles("5m", 1)[0].t;
   const quarter = (t: number) => Math.floor(t / (15 * MIN)) * 15 * MIN;
   const hint = (over: Partial<HintInput>) =>
@@ -99,7 +101,7 @@ test("Hints from the stream: cards, markers, the bell's history, `H`, per-rule s
   await page.getByTestId("settings-button").click();
   await page.getByLabel("H04: включена").uncheck();
   await expect(chart(page)).toHaveAttribute("data-hints", `${last}:H27`);
-  expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...CHART_HINTS_OFF, ...h16Off, H04: { enabled: false, sound: true, minSeverity: "info" } });
+  expect(backend.settingsPuts.at(-1)?.hints).toEqual({ ...CHART_HINTS_OFF, ...othersOff, H04: { enabled: false, sound: true, minSeverity: "info" } });
 });
 
 test("an Impulse and a confirmed Breakout say what such Signals gave on history, on the card and over the table", async ({ page }) => {

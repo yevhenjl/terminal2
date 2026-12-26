@@ -772,9 +772,9 @@ export const DEFAULTS = {
     zone: { minStrength: 6, keepStrength: 5, nearPct: 0.2, leftPct: 0.5, leftWidthFrac: 0.1 },
     // H26: distance from the session VWAP in σ. Right after 00:00 UTC σ is made of a few minutes and means nothing
     vwap: { sigmas: 2.5, minSessionMin: 30 },
-    // H30 speaks once of a line: its state is per line, and a broken one is shown for 48 h
+    // H30 speaks once of a line: its state is per line, and a broken one is shown for 48 h. H31 / H32: once a sweep
     // H18: its state is per charge, so the cooldown only has to outlast the three minutes before it
-    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10, H30: 2880 },
+    cooldownMin: { H06: 5, H07: 3, H09: 15, H10: 15, H11: 3, H13: 2, H14: 60, H17: 30, H18: 3, H19: 5, H20: 5, H21: 15, H22: 30, H26: 30, H29: 10, H30: 2880, H31: 1440, H32: 1440 },
     // Cooldowns in candles of the chart's timeframe. H08: the grid moves with every candle, and one candle gave 81 a day on 5m
     cooldownBars: { H08: 6, H12: 1, H15: 3 },
     // A reload of the page does not forget what its rules said in the last hours
@@ -947,6 +947,16 @@ export const DEFAULTS = {
       // whole lines an edge, nearest to the price; two closer than sameAtr there are one
       maxPerEdge: 2, sameAtr: 0.5,
       style: { color: "#c0ca33", grabPx: 5 },
+    },
+    // «Структура» (§5), by the rules it was tested with (`.scratch/signal-quality/spec.md`, item 6). Spans in candles of the
+    // timeframe they speak of. Equal highs / lows: 15m pivots within tolAtr of each other, gapBars apart, not older than
+    // lookBars; a sweep is told of for sweepBars, and a BOS counts as its answer that long. An Order Block is looked for up to
+    // backBars before the extreme and lives blockBars. The range of discount / premium is rangeBars of 1h
+    structure: {
+      historyBars: { "15m": 300, "1h": 400, "4h": 200, "1d": 200 },
+      pivotK: 2, tolAtr: 0.25, gapBars: 3, lookBars: 96, sweepBars: 16, backBars: 6, blockBars: 240, rangeBars: 72,
+      maxPerEdge: 2, maxBreaks: 3,
+      style: { equal: "#4dd0e1", up: "#26a69a", down: "#ef5350", block: "#5c9dff", blockAlpha: 0.12, grabPx: 5 },
     },
     // §5 «Связь с подсказками и сигналами», breakout part: zones of this timeframe feed the Breakout Strength (the
     // screener runs for the whole Universe and does not follow the chart's switch)

@@ -97,6 +97,8 @@ export const HINT_CATALOG = {
   H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
   H29: { severity: "warning", scope: "client", title: "Плотность уже снимали", sound: true },
   H30: { severity: "info", scope: "client", title: "Возврат к пробитой 4ч наклонной (при включённых наклонных)", sound: false },
+  H31: { severity: "info", scope: "client", title: "Сняты равные минимумы / максимумы (при включённой структуре)", sound: false },
+  H32: { severity: "info", scope: "client", title: "BOS 15m после снятия (при включённой структуре)", sound: false },
   // silent: as H05, it loses nothing by waiting for a look, and there are about 18 a day more than Impulses
   H33: { severity: "warning", scope: "server", title: "Ход от 10% за час (любая монета)", sound: false },
 } as const satisfies Record<string, HintSpec>;
@@ -253,6 +255,13 @@ function sweptLevels(ctx: ClientHintContext): Map<string, ClientHintContext> {
   }));
 }
 
+/** The candle closed not long ago: later its news is old. */
+const isNews = (closedAt: number, nowMs: number) => nowMs - closedAt <= CFG.closeFreshSec * 1000;
+
+/** Every sweep of equal highs or lows on its own: a sweep is told of once, on every timeframe. */
+const sweptEquals = (ctx: ClientHintContext): Map<string, ClientHintContext> =>
+  new Map((ctx.chart?.structure?.equals ?? []).filter((l) => l.swept).map((level) => [level.key, { ...ctx, chart: { ...ctx.chart!, structure: { equals: [level] } } }]));
+
 /** Client rules (PRD §11.2): evaluated in the browser for the chart's symbol and timeframe. */
 export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
   {
@@ -389,6 +398,16 @@ export const CLIENT_RULES: readonly HintRule<ClientHintContext>[] = [
     anyTf: true,
     split: (ctx) => new Map((ctx.chart?.sloping ?? []).filter((l) => l.brokenAt !== null).map((line) => [line.key, { ...ctx, chart: { ...ctx.chart!, sloping: [line] } }])),
   }),
+  // H31, H32: what has just happened and nothing of a side, as with H30
+  chartRule("H31", ({ chart, nowMs }) => {
+    const level = chart?.structure?.equals[0];
+    return level?.swept && isNews(level.swept.at, nowMs) ? { edge: level.edge, price: level.price } : null;
+  }, { anyTf: true, split: sweptEquals }),
+  chartRule("H32", ({ chart, nowMs }) => {
+    const level = chart?.structure?.equals[0];
+    const bos = level?.swept?.bos;
+    return bos && isNews(bos.at, nowMs) ? { edge: level.edge, price: bos.price } : null;
+  }, { anyTf: true, split: sweptEquals }),
 ];
 
 /** What the server rules read about one symbol; null = unknown, and a rule without its input stays silent. */

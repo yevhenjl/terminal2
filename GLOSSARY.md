@@ -117,6 +117,21 @@ _Avoid_: level, line
 A straight line of the 4h chart through at least three falling highs or rising lows, whole until a 4h close goes beyond it, then broken. It marks a place, not a side: its return has shown no edge. UI «наклонная».
 _Avoid_: trendline, level
 
+**Equal Lows / Equal Highs (EQL / EQH)**:
+Two 15m extremes at nearly the same price, untouched since: stops are likely beyond them. A sweep of them (H31) is a wick beyond both and a close back. UI «EQL», «EQH», «равные минимумы / максимумы».
+_Avoid_: double bottom, zone
+
+**BOS**:
+A close beyond the last swing pivot, up or down; the last one is the side of its timeframe. The chart shows those of 15m. UI «BOS», «слом структуры».
+_Avoid_: breakout (that is a Signal), Trigger (1m, of a Reversal Setup)
+
+**Order Block**:
+The last 1h candle against a move at the start of it, once the move has made a BOS. UI «Order Block».
+_Avoid_: HTF Zone (built from pivots and rated), Wall
+
+**Discount / Premium**:
+The lower / upper half of the range of the last 72 closed 1h candles. It says where the price is, not whether to trade. UI «discount», «premium».
+
 **Retest**:
 The price leaving what it broke (the level of a confirmed Breakout, or a broken Sloping Line) and coming back to it. It is told in Telegram only and marks a place, not a side. UI «ретест».
 _Avoid_: pullback (that is «Откат импульса»), entry

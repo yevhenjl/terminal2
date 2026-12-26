@@ -31,7 +31,7 @@ export interface FoundSloping { whole: SlopingLine[]; broken: SlopingLine[] }
 const dirOf = (edge: SlopingLine["edge"]) => (edge === "high" ? 1 : -1);
 
 /** Mean true range of the `atrPeriod` candles up to `n`. */
-function atrAt(candles: readonly Candle[], n: number): number {
+export function atrAt(candles: readonly Candle[], n: number): number {
   let sum = 0;
   for (let k = n - CFG.atrPeriod + 1; k <= n; k++) sum += Math.max(candles[k].h, candles[k - 1].c) - Math.min(candles[k].l, candles[k - 1].c);
   return sum / CFG.atrPeriod;

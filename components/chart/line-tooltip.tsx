@@ -4,7 +4,7 @@ import type { HoverStore } from "@/lib/hints/marker-hover";
 /** The pointer over a line that only marks a place: where, and what the line is. */
 export interface LineHover { x: number; y: number; label: string }
 
-/** What the Sloping Line or the level of an Impulse's pullback under the pointer is, and that it has shown no edge. */
+/** What the Sloping Line, the level of an Impulse's pullback or of «Структура» under the pointer is, and that it has shown no edge. */
 export function LineTooltip({ store }: { store: HoverStore<LineHover> }) {
   const hover = useSyncExternalStore(store.subscribe, store.get, () => null);
   if (!hover) return null;
