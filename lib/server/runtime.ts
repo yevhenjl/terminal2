@@ -45,7 +45,7 @@ import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
 import { PumpCandleStore } from "@/lib/pumps/candle-store";
 import { CoinGecko } from "@/lib/pumps/coingecko";
-import { PumpService } from "@/lib/pumps/pump-service";
+import { LoadPaused, PumpService } from "@/lib/pumps/pump-service";
 import { UnlockFile } from "@/lib/pumps/unlock-file";
 import { UnlockService } from "@/lib/pumps/unlock-service";
 import { defaultSettings } from "@/lib/settings/schema";
@@ -372,16 +372,27 @@ export function backtestRunner(): BacktestRunner {
   return rt.backtests;
 }
 
+/** CoinGecko for the estimated unlocks; null without a usable `COINGECKO_API_KEY` and with FIXTURES=1. */
+function coinGecko(): CoinGecko | null {
+  const key = process.env.COINGECKO_API_KEY?.trim();
+  if (!key || fixturesEnabled()) return null;
+  try {
+    return new CoinGecko(key);
+  } catch (error) {
+    consoleLogger.warn("pumps: no estimated unlocks", { error: String(error) });
+    return null;
+  }
+}
+
 /** «Пампы» (PRD §10.10), one per process; with FIXTURES=1 it loads nothing. */
 export function pumpService(): PumpService {
   const rt = runtime();
   if (!rt.pumps) {
     const clock = serverClock();
     let store: PumpCandleStore | null = null;
-    const key = process.env.COINGECKO_API_KEY?.trim();
     const unlocks = new UnlockService({
       db: settingsDb, dated: new UnlockFile(process.env.UNLOCKS_FILE || "./data/unlocks.csv", consoleLogger),
-      source: key && !fixturesEnabled() ? new CoinGecko(key) : null, now: () => clock.exchangeNow(), log: consoleLogger,
+      source: coinGecko(), now: () => clock.exchangeNow(), log: consoleLogger,
     });
     onShutdown(() => unlocks.stop());
     rt.pumps = new PumpService({
@@ -397,6 +408,9 @@ export function pumpService(): PumpService {
         const result = await fetchBinance(
           "/fapi/v1/klines", { symbol, interval: "1h", startTime: String(startTime), limit: String(limit) }, { weight: klinesWeight(limit) },
         );
+        if (!result.ok && (result.error.status === 429 || result.error.status === 418)) {
+          throw new LoadPaused(Number(result.error.headers.get("Retry-After")) || 0);
+        }
         if (!result.ok) throw new Error(`klines ${symbol} 1h answered ${result.error.status}`);
         return parseKlineRows(await result.response.json(), result.fetchedAt);
       },

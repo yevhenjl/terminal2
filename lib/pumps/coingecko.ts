@@ -13,13 +13,24 @@ const chart = z.object({ prices: z.array(point), market_caps: z.array(point) });
 export interface CoinMarket { id: string; price: number; volume: number }
 export interface DailySupply { firstDay: number; supply: number[] }
 
-/** What «Пампы» needs from CoinGecko. The key goes in a header, never in the address, so no error or log can show it. */
+export class CoinGeckoError extends Error {
+  constructor(readonly status: number) {
+    super(`CoinGecko answered ${status}`);
+  }
+}
+
+/**
+ * What «Пампы» needs from CoinGecko. The key goes in a header, never in the address, and a malformed one is refused here: `fetch`
+ * would put it into the text of its error.
+ */
 export class CoinGecko {
-  constructor(private readonly key: string, private readonly fetcher: typeof fetch = fetch) {}
+  constructor(private readonly key: string, private readonly fetcher: typeof fetch = fetch) {
+    if (!/^[\w-]+$/.test(key)) throw new Error("COINGECKO_API_KEY has characters that no key has");
+  }
 
   private async get(path: string): Promise<unknown> {
     const res = await this.fetcher(`${BASE}${path}`, { headers: { "x-cg-demo-api-key": this.key }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!res.ok) throw new Error(`CoinGecko answered ${res.status}`);
+    if (!res.ok) throw new CoinGeckoError(res.status);
     return res.json();
   }
 

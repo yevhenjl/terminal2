@@ -393,11 +393,15 @@ export const DEFAULTS = {
     zones: { minStrength: 3, bars: 499 },
     // Hourly candles: the first look after the start, then once an hour; at most this REST weight a minute
     startDelaySec: 20, refreshAfterHourSec: 40, weightPerMin: 400,
+    // A round ends when Binance asks to wait or after maxFailures coins in a row, and goes on from there after retrySec. The list
+    // is made for the newest hour that listShare of the coins have; volume growth needs growthDays of candles
+    retrySec: 120, maxFailures: 3, listShare: 0.9, growthDays: 37,
     // Token unlocks, from the daily circulating supply on CoinGecko: a jump of minJump that is still there a week later. A coin
     // with minGaps gaps of a month between them has a rhythm, and the next unlock is shown showDays ahead. CoinGecko shows an unlock
     // about lagDays late (23 dates compared with the calendars of the sites, 26 December 2026). A coin is asked for
-    // once in checkDays, with pauseMs between requests: about 1 800 of the 10 000 requests a month of the free key
-    unlocks: { minJump: 0.01, mergeDays: 5, monthDays: [27, 34], minGaps: 3, lagDays: 1, showDays: 14, checkDays: 7, pauseMs: 1500, priceMatch: 0.12 },
+    // once in checkDays, one not found there after a day, with pauseMs between requests: under 5 000 of the 10 000 a month of the
+    // free key. An estimate within sameDays of a written date is the same unlock
+    unlocks: { minJump: 0.01, mergeDays: 5, monthDays: [27, 34], minGaps: 3, lagDays: 1, showDays: 14, checkDays: 7, sameDays: 7, pauseMs: 1500, priceMatch: 0.12 },
   },
 
   candidates: {

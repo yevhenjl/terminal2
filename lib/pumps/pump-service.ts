@@ -15,10 +15,17 @@ const PAGE = 1500;
 /** While a first year is loading, the list is made anew after this many coins. */
 const REBUILD_EVERY = 60;
 
+/** Binance asked to wait: no other coin can be loaded before that. */
+export class LoadPaused extends Error {
+  constructor(readonly retryAfterSec: number) {
+    super(`Binance REST is paused for ${retryAfterSec} s`);
+  }
+}
+
 export interface PumpServiceOptions {
-  store: () => Pick<PumpCandleStore, "write" | "read" | "lastTime" | "loadedFrom" | "setLoadedFrom" | "prune">;
+  store: () => Pick<PumpCandleStore, "write" | "read" | "lastTime" | "symbols" | "loadedFrom" | "setLoadedFrom" | "prune">;
   listed: () => Promise<readonly Pick<SymbolInfo, "symbol" | "onboardDate">[]>;
-  /** Hourly candles from `startTime` on, at most `limit`. */
+  /** Hourly candles from `startTime` on, at most `limit`; throws `LoadPaused` while Binance refuses every request. */
   loadHours: (symbol: string, startTime: number, limit: number) => Promise<Candle[]>;
   /** Exchange time, ms. */
   now: () => number;
@@ -36,7 +43,7 @@ export interface PumpServiceOptions {
 /**
  * «Пампы» (PRD §10.10): keeps a year of hourly candles of every coin and makes the list from them once an hour. What is stored is
  * shown first; then the missing last hours are loaded, then the years of coins seen for the first time, at a pace that leaves the
- * REST budget to the charts.
+ * REST budget to the charts. A round that breaks off goes on from the same place a little later.
  */
 export class PumpService {
   private list: PumpList = { ts: 0, rows: [], loaded: 0, total: 0 };
@@ -70,59 +77,80 @@ export class PumpService {
     if (this.stopped) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.refresh().catch((error) => this.options.log.warn("pumps: refresh failed", { error: String(error) })).finally(() => {
+      void this.refresh().catch((error) => {
+        this.options.log.warn("pumps: refresh failed", { error: String(error) });
+        return CFG.retrySec;
+      }).then((retrySec) => {
         const now = this.options.now();
-        this.plan(HOUR_MS - (now % HOUR_MS) + CFG.refreshAfterHourSec * 1000);
+        this.plan(retrySec !== null ? retrySec * 1000 : HOUR_MS - (now % HOUR_MS) + CFG.refreshAfterHourSec * 1000);
       });
     }, ms);
     this.timer.unref?.();
   }
 
-  /** One round: the stored list, the new hours, the missing years. */
-  async refresh(): Promise<void> {
-    if (this.running) return;
+  /** One round: the stored list, the new hours, the missing years. Returns after how many seconds to go on, null when it is done. */
+  async refresh(): Promise<number | null> {
+    if (this.running) return null;
     this.running = true;
     try {
       const store = this.options.store();
+      // before anything is asked for: without a network the stored list is still worth showing
+      if (this.list.ts === 0) await this.rebuild(store.symbols().map((symbol) => ({ symbol })));
       const listed = await this.options.listed();
       const coins = [...listed].sort((a, b) => Number(b.symbol === BTC) - Number(a.symbol === BTC));
-      if (this.list.ts === 0) await this.rebuild(coins);
       const from = Math.floor((this.options.now() - CFG.keepDays * DAY_MS) / DAY_MS) * DAY_MS;
-      let failed = 0;
-      const attempt = async (symbol: string, load: () => Promise<void>) => {
-        try {
-          await load();
-        } catch (error) {
-          if (failed++ === 0) this.options.log.warn("pumps: candles not loaded", { symbol, error: String(error) });
-        }
-      };
-      for (const { symbol } of coins) {
-        if (this.stopped) return;
-        const begun = store.loadedFrom(symbol);
-        if (begun === null) continue;
-        const last = store.lastTime(symbol);
-        await attempt(symbol, () => this.load(symbol, Math.max(from, last === null ? begun : last + HOUR_MS), Infinity));
-      }
+      const retrySec = await this.loadAll(coins, from);
+      if (this.stopped) return null;
       await this.rebuild(coins);
-      let fresh = 0;
-      for (const { symbol, onboardDate } of coins) {
-        if (this.stopped) return;
-        const target = Math.max(from, Math.floor((onboardDate ?? 0) / HOUR_MS) * HOUR_MS);
-        const have = store.loadedFrom(symbol);
-        if (have !== null && have <= target) continue;
-        await attempt(symbol, async () => {
-          await this.load(symbol, target, have ?? Infinity);
-          store.setLoadedFrom(symbol, target);
-        });
-        if (++fresh % REBUILD_EVERY === 0) await this.rebuild(coins);
-      }
-      if (fresh > 0) await this.rebuild(coins);
+      if (retrySec !== null) return retrySec;
       store.prune(from);
-      if (failed > 0) this.options.log.warn("pumps: some coins were not refreshed", { failed });
       if (this.list.rows.length > 0) this.options.onRefreshed?.(this.list.rows);
+      return null;
     } finally {
       this.running = false;
     }
+  }
+
+  /** The new hours of every coin, then the years not loaded yet. Returns after how many seconds to go on when it had to break off. */
+  private async loadAll(coins: readonly Pick<SymbolInfo, "symbol" | "onboardDate">[], from: number): Promise<number | null> {
+    const store = this.options.store();
+    let failed = 0;
+    let inARow = 0;
+    /** Null: go on with the next coin. */
+    const attempt = async (symbol: string, load: () => Promise<void>): Promise<number | null> => {
+      try {
+        await load();
+        inARow = 0;
+        return null;
+      } catch (error) {
+        if (failed++ === 0) this.options.log.warn("pumps: candles not loaded", { symbol, error: String(error) });
+        if (error instanceof LoadPaused) return Math.max(CFG.retrySec, error.retryAfterSec);
+        return ++inARow >= CFG.maxFailures ? CFG.retrySec : null;
+      }
+    };
+    for (const { symbol } of coins) {
+      if (this.stopped) return null;
+      const begun = store.loadedFrom(symbol);
+      if (begun === null) continue;
+      const last = store.lastTime(symbol);
+      const retry = await attempt(symbol, () => this.load(symbol, Math.max(from, last === null ? begun : last + HOUR_MS), Infinity));
+      if (retry !== null) return retry;
+    }
+    let fresh = 0;
+    for (const { symbol, onboardDate } of coins) {
+      if (this.stopped) return null;
+      const target = Math.max(from, Math.floor((onboardDate ?? 0) / HOUR_MS) * HOUR_MS);
+      const have = store.loadedFrom(symbol);
+      if (have !== null && have <= target) continue;
+      const retry = await attempt(symbol, async () => {
+        await this.load(symbol, target, have ?? Infinity);
+        if (!this.stopped) store.setLoadedFrom(symbol, target);
+      });
+      if (retry !== null) return retry;
+      if (++fresh % REBUILD_EVERY === 0) await this.rebuild(coins);
+    }
+    if (failed > 0) this.options.log.warn("pumps: some coins were not refreshed", { failed });
+    return null;
   }
 
   /** Loads the closed hours of [from, until) page by page. */
@@ -144,8 +172,10 @@ export class PumpService {
   private async rebuild(coins: readonly { symbol: string }[]): Promise<void> {
     const store = this.options.store();
     const loaded = coins.filter(({ symbol }) => store.loadedFrom(symbol) !== null);
-    const last = store.lastTime(BTC);
-    if (last === null) {
+    const lastTimes = new Map(loaded.map(({ symbol }) => [symbol, store.lastTime(symbol) ?? 0]));
+    const newest = [...lastTimes.values()].sort((a, b) => b - a);
+    const last = Math.min(lastTimes.get(BTC) ?? 0, newest[Math.floor((newest.length - 1) * CFG.listShare)] ?? 0);
+    if (last === 0) {
       this.list = { ...this.list, loaded: loaded.length, total: coins.length };
       return;
     }
@@ -156,7 +186,8 @@ export class PumpService {
     const ranked: RankedPump[] = [];
     for (const { symbol } of loaded) {
       if (this.stopped) return;
-      if (symbol === BTC || DEFAULTS.inPlay.exclude.includes(symbol)) continue;
+      // a coin without the newest hours is left out: its numbers would be of another time than the rest
+      if (symbol === BTC || DEFAULTS.inPlay.exclude.includes(symbol) || lastTimes.get(symbol)! < last) continue;
       const row = pumpRow(symbol, store.read(symbol, from, hours), btc);
       if (row) ranked.push(row);
       await new Promise((resolve) => setImmediate(resolve));

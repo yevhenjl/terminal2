@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SignalHistoryLine } from "@/components/signals/signal-history-line";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
@@ -123,6 +123,10 @@ export function RecommendedPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
   const [tab, setTab] = useState<RecommendedTab>(initialTab);
+  // the panel renders every second for «сигнал X мин назад»: the 400 rows of «Пампы» must not, so their callback never changes
+  const latestSelect = useRef(onSelect);
+  useEffect(() => { latestSelect.current = onSelect; });
+  const selectPump = useCallback((symbol: string) => latestSelect.current(symbol), []);
   const impulseRows = useMemo(() => sortImpulses(impulses), [impulses]);
   const scores = rating.scores;
   const longRows = useMemo(() => sortBreakouts(breakouts, "long", scores), [breakouts, scores]);
@@ -177,7 +181,7 @@ export function RecommendedPanel({
       ) : tab === "inPlay" ? (
         <InPlayTable inPlay={inPlay} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "pumps" ? (
-        <PumpsTable activeSymbol={activeSymbol} onSelect={onSelect} />
+        <PumpsTable activeSymbol={activeSymbol} onSelect={selectPump} />
       ) : tab === "impulse" ? (
         <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onOpenImpulse} />
       ) : (

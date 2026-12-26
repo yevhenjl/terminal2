@@ -34,7 +34,7 @@ const row = z.object({
   corr: z.number().nullable(),
   sincePumpDays: z.number(),
   change7dPct: z.number().nullable(),
-  /** Mean daily futures turnover of 7 days to that of the 30 days before. */
+  /** Mean daily futures turnover of 7 days to that of the 30 days before; null for a coin younger than that. */
   volumeGrowth: z.number().nullable(),
   quoteVolume24h: z.number(),
   price: z.number(),

@@ -41,6 +41,7 @@ export function pumpRow(symbol: string, coin: HourSeries, btc: HourSeries): Rank
   const bigPumps = pumps.filter((p) => p.risePct >= CFG.strongRisePct).length;
   const state = pumpState(coin, pumps);
   const forecast = pumpForecast(state);
+  const hours = coin.c.length - coin.c.findIndex(Number.isFinite);
   const finite = (x: number) => (Number.isFinite(x) ? x : null);
   return {
     score: forecast?.score ?? -Infinity,
@@ -48,7 +49,7 @@ export function pumpRow(symbol: string, coin: HourSeries, btc: HourSeries): Rank
       symbol, strong: bigPumps >= CFG.minPumps && corr !== null && corr < CFG.strongMaxCorr,
       pumpShare: forecast?.pumpShare ?? null, dumpShare: forecast?.dumpShare ?? null, calm: state.calm,
       pumps: pumps.length, bigPumps, corr, sincePumpDays: (coin.c.length - 1 - pumps[pumps.length - 1].hit) / 24,
-      change7dPct: finite(Math.expm1(state.ret7) * 100), volumeGrowth: finite(Math.exp(state.features.futDrift)),
+      change7dPct: finite(Math.expm1(state.ret7) * 100), volumeGrowth: hours >= CFG.growthDays * 24 ? finite(Math.exp(state.features.futDrift)) : null,
       quoteVolume24h: state.quoteVolume24h, price, ...nearestLevels(coin, price, coin.t0 + coin.c.length * HOUR_MS), unlock: null,
     },
   };

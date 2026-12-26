@@ -7,7 +7,7 @@ import { mockBackend } from "./support/backend";
 const row = (symbol: string, strong: boolean, pumpShare: number) => ({
   symbol, strong, pumpShare, dumpShare: 0.51, calm: !strong, pumps: 12, bigPumps: 4, corr: 0.1, sincePumpDays: 9.5, change7dPct: 1, volumeGrowth: 1.4,
   quoteVolume24h: 9e6, price: 100, support: { price: 97, pct: -3, tf: "4h", strength: 7 }, resistance: null,
-  unlock: strong ? { ts: Date.now() + 2.5 * 86_400_000, sharePct: 3.1, estimated: true } : null,
+  unlock: strong ? { ts: (Math.floor(Date.now() / 86_400_000) + 3) * 86_400_000, sharePct: 3.1, estimated: true } : null,
 });
 
 test("«Пампы» shows both groups and opens a coin", async ({ page }) => {

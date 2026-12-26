@@ -4,7 +4,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { expect, test, vi } from "vitest";
 import { migrate } from "@/lib/db/migrate";
-import { CoinGecko } from "./coingecko";
+import { CoinGecko, CoinGeckoError } from "./coingecko";
 import { DAY_MS } from "./series";
 import { coinOf, UnlockService, type UnlockServiceOptions } from "./unlock-service";
 import { parseUnlocks, UnlockFile, type DatedUnlock } from "./unlock-file";
@@ -42,6 +42,7 @@ test("a monthly rhythm gives the next date, shown from 14 days before until it p
 test("the coin and the number of its units behind a contract", () => {
   expect(coinOf("1000PEPEUSDT")).toEqual({ ticker: "PEPE", units: 1000 });
   expect(coinOf("1000000MOGUSDT")).toEqual({ ticker: "MOG", units: 1_000_000 });
+  expect(coinOf("1MBABYDOGEUSDT")).toEqual({ ticker: "BABYDOGE", units: 1_000_000 });
   expect(coinOf("龙虾USDT")).toEqual({ ticker: "龙虾", units: 1 });
 });
 
@@ -52,6 +53,7 @@ test("the key is sent in a header only, and an error does not carry it", async (
   expect(url).toContain("/coins/a%20b/market_chart");
   expect(url).not.toContain("secret-key");
   expect(init.headers).toEqual({ "x-cg-demo-api-key": "secret-key" });
+  expect(() => new CoinGecko("secret\nkey")).toThrow(/^COINGECKO_API_KEY has characters that no key has$/);
 });
 
 test("supply by day is market cap / price; a day without either is unknown", async () => {
@@ -87,10 +89,14 @@ test("a coin is found by ticker and price, asked for once a week, and kept over 
   await first.refresh(COINS);
   await make().refresh(COINS);
   expect(source.dailySupply).toHaveBeenCalledTimes(2);
-  clock.now += 7 * DAY_MS;
+  expect(source.idsByTicker).toHaveBeenCalledTimes(1);
+  clock.now += DAY_MS; // the coin not found is looked for again after a day
+  await make().refresh(COINS);
+  expect(source.idsByTicker).toHaveBeenCalledTimes(2);
+  expect(source.dailySupply).toHaveBeenCalledTimes(2);
+  clock.now += 6 * DAY_MS;
   await make().refresh(COINS);
   expect(source.dailySupply).toHaveBeenCalledTimes(4);
-  expect(source.markets).toHaveBeenCalledTimes(1); // only the coin not found before is looked up, and no other has its ticker
 });
 
 test("the unlock is read from what is stored; without a key there is none", async () => {
@@ -102,20 +108,46 @@ test("the unlock is read from what is stored; without a key there is none", asyn
   expect(make(null).unlockOf("AAAUSDT")).toBeNull();
 });
 
-test("a failure ends the round with one warning; the next round goes on from there", async () => {
-  let down = true;
-  const { make, source, log } = service();
-  source.dailySupply.mockImplementation(async (id) => {
-    if (down && id === "pepe") throw new Error("CoinGecko answered 429");
-    return { firstDay: FIRST, supply: supplyOf(100, [20]) };
-  });
-  const unlocks = make();
-  await unlocks.refresh(COINS);
-  expect(log.warn).toHaveBeenCalledTimes(1);
-  down = false;
-  source.dailySupply.mockClear();
-  await unlocks.refresh(COINS);
-  expect(source.dailySupply.mock.calls).toEqual([["pepe"]]);
+/** Six coins that are found, `bad` of which CoinGecko answers with `error`. */
+async function round(error: () => Error, ...bad: string[]) {
+  const names = ["A", "B", "C", "D", "E", "F"];
+  const all = service();
+  all.source.idsByTicker.mockResolvedValue(new Map(names.map((n) => [n, [n.toLowerCase()]])));
+  all.source.markets.mockResolvedValue(names.map((n) => ({ id: n.toLowerCase(), price: 1, volume: 1 })));
+  const good = all.source.dailySupply.getMockImplementation()!;
+  all.source.dailySupply.mockImplementation(async (id) => { if (bad.includes(id)) throw error(); return good(id); });
+  const unlocks = all.make();
+  const refresh = async () => {
+    all.source.dailySupply.mockClear();
+    await unlocks.refresh(names.map((n) => ({ symbol: `${n}USDT`, price: 1 })));
+    return all.source.dailySupply.mock.calls.map(([id]) => id).join("");
+  };
+  return { refresh, clock: all.clock };
+}
+
+test("a coin CoinGecko no longer has, or answers oddly for, does not hold up the others", async () => {
+  const gone = await round(() => new CoinGeckoError(404), "b");
+  expect(await gone.refresh()).toBe("abcdef");
+  expect(await gone.refresh()).toBe("");
+  gone.clock.now += DAY_MS;
+  expect(await gone.refresh()).toBe("b");
+  const broken = await round(() => new CoinGeckoError(500), "b");
+  expect(await broken.refresh()).toBe("abcdef");
+  expect(await broken.refresh()).toBe("b");
+});
+
+test("a refused pace ends the round at once, other failures after three in a row", async () => {
+  expect(await (await round(() => new CoinGeckoError(429), "b")).refresh()).toBe("ab");
+  expect(await (await round(() => new Error("offline"), "b", "c", "d", "e")).refresh()).toBe("abcd");
+});
+
+test("an estimate next to a written date is the same unlock and is not shown again", async () => {
+  const { make, clock } = service(supplyOf(110, [1, 31, 61, 91]));
+  clock.now = (FIRST + 110) * DAY_MS;
+  await make().refresh(COINS);
+  clock.now = (FIRST + 119) * DAY_MS;
+  expect(make().unlockOf("AAAUSDT")?.estimated).toBe(true);
+  expect(make(undefined, [{ day: FIRST + 118, sharePct: 3 }]).unlockOf("AAAUSDT")).toBeNull();
 });
 
 test("a written date goes before the estimate, the next one after it has passed, and needs no key", async () => {

@@ -72,6 +72,11 @@ export class PumpCandleStore {
     return (this.db.prepare("SELECT from_ts FROM pump_history WHERE symbol = ?").get(symbol) as { from_ts: number } | undefined)?.from_ts ?? null;
   }
 
+  /** Every symbol whose history is loaded. */
+  symbols(): string[] {
+    return (this.db.prepare("SELECT symbol FROM pump_history").all() as { symbol: string }[]).map((r) => r.symbol);
+  }
+
   setLoadedFrom(symbol: string, from: number): void {
     this.db.prepare("INSERT INTO pump_history (symbol, from_ts) VALUES (?, ?) ON CONFLICT (symbol) DO UPDATE SET from_ts = excluded.from_ts").run(symbol, from);
   }

@@ -1,13 +1,14 @@
 import Database from "better-sqlite3";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { migrate } from "@/lib/db/migrate";
 import type { Candle } from "@/lib/types";
 import { PumpCandleStore } from "./candle-store";
 import { btcTie, findPumps } from "./detect";
 import type { PumpRow } from "./events";
-import { pumpForecast, pumpState } from "./forecast";
+import { pumpForecast, pumpState, type PumpFeatures } from "./forecast";
+import reference from "./forecast-reference.json";
 import { orderPumps, pumpRow } from "./list";
-import { PumpService, type PumpServiceOptions } from "./pump-service";
+import { LoadPaused, PumpService, type PumpServiceOptions } from "./pump-service";
 import { DAY_MS, emptySeries, HOUR_MS, joinHours, type HourSeries } from "./series";
 
 const T0 = 20_000 * DAY_MS;
@@ -42,9 +43,24 @@ test("not a pump: below 30%, slower than 48 hours, thin trade, or a rise BTC mad
   expect(findPumps(series(300, bump(100, 150)), series(300, bump(100, 140)), 1)).toEqual([]);
 });
 
-test("the next pump begins only after half of the rise was given back", () => {
-  const twice = (i: number) => (i < 150 ? bump(100, 150)(i) : bump(200, 160)(i));
-  expect(findPumps(series(400, twice), flat(400), 1).map((p) => p.peak)).toEqual([110, 210]);
+/** Straight lines between [hour, price] points, flat after the last. */
+const path = (...points: [number, number][]) => (i: number) => {
+  const k = points.findIndex(([hour]) => hour > i);
+  if (k < 0) return points[points.length - 1][1];
+  if (k === 0) return points[0][1];
+  const [[h0, p0], [h1, p1]] = [points[k - 1], points[k]];
+  return p0 + ((p1 - p0) * (i - h0)) / (h1 - h0);
+};
+const peaks = (...points: [number, number][]) => findPumps(series(500, path([0, 100], [100, 100], ...points)), flat(500), 1).map((p) => p.peak);
+
+test("a pump is over once half of the rise is given back: what follows is a new one, before that it is the same", () => {
+  expect(peaks([110, 150], [120, 120], [130, 165])).toEqual([110, 130]);
+  expect(peaks([110, 150], [120, 130], [130, 178])).toEqual([130]);
+});
+
+test("a pump is over after 72 hours without a new high", () => {
+  expect(peaks([110, 150], [112, 140], [190, 140], [200, 190])).toEqual([110, 200]);
+  expect(peaks([110, 150], [112, 140], [160, 140], [170, 190])).toEqual([170]);
 });
 
 test("the tie to BTC is read from daily closes and needs 21 days", () => {
@@ -71,6 +87,23 @@ test("the forecast is a share between 0 and 1, higher for a coin in motion; a yo
   for (const x of [a.pumpShare, a.dumpShare, b.pumpShare, b.dumpShare]) expect(x > 0 && x < 1).toBe(true);
   expect(pumpForecast(pumpState(flat(30 * 24), []))).toBeNull();
   expect(pumpForecast(pumpState(series(100 * 24, () => 100, 1000), []))).toBeNull();
+});
+
+test("the shares are those of the study for the same features", () => {
+  const rows = Object.values(reference) as { calm: boolean; pump: number[]; dump: number[]; features: PumpFeatures }[];
+  for (const { calm, pump, dump, features } of rows) {
+    const forecast = pumpForecast({ features, calm, eligible: true, ret7: 0, quoteVolume24h: 0 })!;
+    expect(forecast.score).toBeCloseTo(pump[0], 4);
+    expect(forecast.pumpShare).toBeCloseTo(pump[1], 3);
+    expect(forecast.dumpShare).toBeCloseTo(dump[1], 3);
+  }
+  expect(new Set(rows.map((r) => r.calm)).size).toBe(2);
+});
+
+test("volume growth needs the 7 days and the 30 before them", () => {
+  const pumping = (hours: number) => series(hours, (i) => bump(100 + 200 * Math.min(2, Math.floor(Math.max(0, i - 100) / 200)), 160)(i));
+  expect(pumpRow("AUSDT", pumping(36 * 24), flat(36 * 24))?.row.volumeGrowth).toBeNull();
+  expect(pumpRow("AUSDT", pumping(37 * 24), flat(37 * 24))?.row.volumeGrowth).toBeCloseTo(1);
 });
 
 test("a coin is listed from 3 pumps on; a last hour without a trade keeps the price before it", () => {
@@ -109,45 +142,124 @@ test("stored hours come back on their grid, a later write fills the same day", (
   expect(s.read("AUSDT", T0, 48).c[1]).toBeNaN();
 });
 
-function service(now: () => number, over: Partial<PumpServiceOptions> = {}) {
+const listing = (...symbols: string[]) => symbols.map((symbol) => ({ symbol, onboardDate: T0 }));
+
+/** A service over one database; `fail` may throw instead of the candles of a coin. */
+function setup(hour: number, symbols = ["AUSDT", "BTCUSDT"]) {
   const calls: [string, number, number][] = [];
   const s = store();
+  const clock = { now: T0 + hour * HOUR_MS + 60_000 };
+  const pumping = (i: number) => bump(200 + 200 * Math.min(2, Math.max(0, Math.floor((i - 200) / 200))), 160)(i);
+  const fail = vi.fn<(symbol: string) => void>();
   const options: PumpServiceOptions = {
-    store: () => s, now, enabled: true, wait: async () => {}, log: { info: () => {}, warn: () => {} },
-    listed: async () => [{ symbol: "AUSDT", onboardDate: T0 }, { symbol: "BTCUSDT", onboardDate: T0 }],
+    store: () => s, now: () => clock.now, enabled: true, wait: async () => {}, log: { info: () => {}, warn: () => {} },
+    listed: async () => listing(...symbols),
     loadHours: async (symbol, start, limit) => {
-      calls.push([symbol, start, limit]);
-      return Array.from({ length: limit }, (_, i) => start + i * HOUR_MS).filter((t) => t <= now())
-        .map((t) => candle(t, symbol === "BTCUSDT" ? 100 : bump(200 + 200 * Math.min(2, Math.max(0, Math.floor(((t - T0) / HOUR_MS - 200) / 200))), 160)((t - T0) / HOUR_MS), t + HOUR_MS <= now()));
+      calls.push([symbol, (start - T0) / HOUR_MS, limit]);
+      fail(symbol);
+      return Array.from({ length: limit }, (_, i) => start + i * HOUR_MS).filter((t) => t <= clock.now)
+        .map((t) => candle(t, symbol === "BTCUSDT" ? 100 : pumping((t - T0) / HOUR_MS), t + HOUR_MS <= clock.now));
     },
-    ...over,
   };
-  return { service: new PumpService(options), calls };
+  return { calls, clock, fail, options, make: (over: Partial<PumpServiceOptions> = {}) => new PumpService({ ...options, ...over }) };
 }
 
 test("the first round loads the history page by page, the next one only the new hours", async () => {
-  let now = T0 + 2000 * HOUR_MS + 60_000;
-  const { service: pumps, calls } = service(() => now);
-  await pumps.refresh();
-  expect(calls).toEqual([["BTCUSDT", T0, 1500], ["BTCUSDT", T0 + 1500 * HOUR_MS, 500], ["AUSDT", T0, 1500], ["AUSDT", T0 + 1500 * HOUR_MS, 500]]);
+  const { make, calls, clock } = setup(2000);
+  const pumps = make();
+  expect(await pumps.refresh()).toBeNull();
+  expect(calls).toEqual([["BTCUSDT", 0, 1500], ["BTCUSDT", 1500, 500], ["AUSDT", 0, 1500], ["AUSDT", 1500, 500]]);
   expect(pumps.get()).toMatchObject({ ts: T0 + 2000 * HOUR_MS, loaded: 2, total: 2, rows: [{ symbol: "AUSDT", pumps: 3 }] });
   calls.length = 0;
-  now += HOUR_MS;
+  clock.now += HOUR_MS;
   await pumps.refresh();
-  expect(calls).toEqual([["BTCUSDT", T0 + 2000 * HOUR_MS, 1], ["AUSDT", T0 + 2000 * HOUR_MS, 1]]);
+  expect(calls).toEqual([["BTCUSDT", 2000, 1], ["AUSDT", 2000, 1]]);
   expect(pumps.get().ts).toBe(T0 + 2001 * HOUR_MS);
 });
 
-test("a coin whose candles do not load does not stop the others and is tried again", async () => {
-  let down = true;
-  const base = service(() => T0 + 1000 * HOUR_MS);
-  const loadHours = (base.service as unknown as { options: PumpServiceOptions }).options.loadHours;
-  const { service: pumps } = service(() => T0 + 1000 * HOUR_MS, {
-    loadHours: async (symbol, ...rest) => { if (down && symbol === "AUSDT") throw new Error("503"); return loadHours(symbol, ...rest); },
-  });
+test("after days off a restart loads just the gap", async () => {
+  const { make, calls, clock } = setup(1000);
+  await make().refresh();
+  calls.length = 0;
+  clock.now += 70 * HOUR_MS;
+  const pumps = make();
   await pumps.refresh();
-  expect(pumps.get()).toMatchObject({ loaded: 1, total: 2, rows: [] });
-  down = false;
+  expect(calls).toEqual([["BTCUSDT", 1000, 70], ["AUSDT", 1000, 70]]);
+  expect(pumps.get().ts).toBe(T0 + 1070 * HOUR_MS);
+});
+
+test("without a network the stored list is shown, and the round is tried again soon", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { make } = setup(1000);
+    await make().refresh();
+    const listed = vi.fn(async () => { throw new Error("offline"); });
+    const pumps = make({ listed });
+    pumps.start();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(pumps.get().rows).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(listed).toHaveBeenCalledTimes(2);
+    pumps.stop();
+    await vi.advanceTimersByTimeAsync(HOUR_MS);
+    expect(listed).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("when Binance asks to wait the round ends there and goes on from the same coin", async () => {
+  const { make, calls, fail } = setup(1000, ["BTCUSDT", "AUSDT", "BUSDT", "CUSDT"]);
+  fail.mockImplementation((symbol) => { if (symbol === "BUSDT") throw new LoadPaused(300); });
+  const pumps = make();
+  expect(await pumps.refresh()).toBe(300);
+  expect(calls.map(([symbol]) => symbol)).toEqual(["BTCUSDT", "AUSDT", "BUSDT"]);
+  expect(pumps.get()).toMatchObject({ loaded: 2, total: 4 });
+  fail.mockReset();
+  calls.length = 0;
+  expect(await pumps.refresh()).toBeNull();
+  expect(calls.map(([symbol]) => symbol)).toEqual(["BUSDT", "CUSDT"]);
+  expect(pumps.get().rows).toHaveLength(3);
+});
+
+test("one coin that fails does not stop the others; three in a row end the round", async () => {
+  const symbols = ["BTCUSDT", "AUSDT", "BUSDT", "CUSDT", "DUSDT", "EUSDT"];
+  const one = setup(1000, symbols);
+  one.fail.mockImplementation((symbol) => { if (symbol === "AUSDT") throw new Error("400"); });
+  expect(await one.make().refresh()).toBeNull();
+  expect(one.calls).toHaveLength(6);
+  const all = setup(1000, symbols);
+  all.fail.mockImplementation((symbol) => { if (symbol !== "BTCUSDT") throw new Error("unreachable"); });
+  expect(await all.make().refresh()).toBe(120);
+  expect(all.calls).toHaveLength(4);
+});
+
+test("a coin without the newest hour is left out instead of shown with old numbers", async () => {
+  const symbols = ["BTCUSDT", ...Array.from({ length: 12 }, (_, i) => `C${i}USDT`)];
+  const { make, clock, fail } = setup(1000, symbols);
+  const pumps = make();
   await pumps.refresh();
-  expect(pumps.get()).toMatchObject({ loaded: 2, rows: [{ symbol: "AUSDT" }] });
+  expect(pumps.get().rows).toHaveLength(12);
+  clock.now += HOUR_MS;
+  fail.mockImplementation((symbol) => { if (symbol === "C3USDT") throw new Error("400"); });
+  await pumps.refresh();
+  expect(pumps.get().ts).toBe(T0 + 1001 * HOUR_MS);
+  expect(pumps.get().rows.map((r) => r.symbol)).not.toContain("C3USDT");
+  expect(pumps.get().rows).toHaveLength(11);
+});
+
+test("two rounds never overlap, and a disabled service asks for nothing", async () => {
+  const { make, calls } = setup(1000);
+  const pumps = make();
+  await Promise.all([pumps.refresh(), pumps.refresh()]);
+  expect(calls).toHaveLength(2);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const listed = vi.fn(async () => listing("BTCUSDT"));
+    make({ enabled: false, listed }).start();
+    await vi.advanceTimersByTimeAsync(2 * HOUR_MS);
+    expect(listed).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

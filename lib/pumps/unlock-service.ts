@@ -1,13 +1,17 @@
 import type Database from "better-sqlite3";
 import { DEFAULTS } from "@/config/defaults";
 import type { Logger } from "@/lib/log";
-import { CoinGecko } from "./coingecko";
+import { ZodError } from "zod";
+import { CoinGecko, CoinGeckoError } from "./coingecko";
 import type { PumpUnlock } from "./events";
 import { DAY_MS } from "./series";
 import type { DatedUnlock } from "./unlock-file";
 import { nextUnlock, supplyJumps, upcoming, type SupplyJump } from "./unlocks";
 
 const CFG = DEFAULTS.pumps.unlocks;
+/** Failures in a row after which a round ends; a refused key or a limit ends it at once. */
+const MAX_FAILURES = 3;
+const REFUSED = [401, 403, 429];
 
 interface Known { coinId: string | null; jumps: SupplyJump[]; checkedTs: number }
 
@@ -25,8 +29,8 @@ export interface UnlockServiceOptions {
 
 /** 1000PEPEUSDT trades 1000 PEPE: the ticker of the coin and how many of them a contract's price is for. */
 export function coinOf(symbol: string): { ticker: string; units: number } {
-  const [, units, ticker] = /^(1000000|1000)?(.+)USDT$/u.exec(symbol) ?? [];
-  return { ticker: (ticker ?? symbol).toUpperCase(), units: units ? Number(units) : 1 };
+  const [, units, ticker] = /^(1000000|1000|1M)?(.+)USDT$/u.exec(symbol) ?? [];
+  return { ticker: (ticker ?? symbol).toUpperCase(), units: units === "1M" ? 1_000_000 : Number(units ?? 1) };
 }
 
 /**
@@ -49,15 +53,20 @@ export class UnlockService {
 
   unlockOf(symbol: string): PumpUnlock | null {
     const now = this.options.now();
-    for (const { day, sharePct } of this.options.dated.of(symbol)) {
+    const dated = this.options.dated.of(symbol);
+    for (const { day, sharePct } of dated) {
       const known = upcoming(day, now, { sharePct, estimated: false });
       if (known) return known;
     }
     const jumps = this.options.source ? this.all().get(symbol)?.jumps : undefined;
-    return jumps ? nextUnlock(jumps, now) : null;
+    const estimate = jumps ? nextUnlock(jumps, now) : null;
+    return estimate && dated.some(({ day }) => Math.abs(estimate.ts / DAY_MS - day) <= CFG.sameDays) ? null : estimate;
   }
 
-  /** Asks for the coins whose turn it is. The first failure ends the round: the rest waits for the next one, an hour later. */
+  /**
+   * Asks for the coins whose turn it is. A coin that fails is asked for again an hour later and does not hold up the others; when
+   * CoinGecko refuses the key or the pace, or fails several times in a row, the rest waits for the next round too.
+   */
   async refresh(coins: readonly { symbol: string; price: number }[]): Promise<void> {
     const { source, log } = this.options;
     if (!source || this.running || this.stopped) return;
@@ -65,16 +74,26 @@ export class UnlockService {
     try {
       const due = coins.filter(({ symbol }) => this.options.now() - (this.all().get(symbol)?.checkedTs ?? 0) >= CFG.checkDays * DAY_MS);
       if (due.length === 0) return;
-      const ids = await this.identify(due.filter(({ symbol }) => !this.all().get(symbol)?.coinId), source);
+      // looked up every time: an id found by a chance price does not stay for ever
+      const ids = await this.identify(due, source);
+      let failures = 0;
       for (const { symbol } of due) {
         if (this.stopped) return;
-        const coinId = this.all().get(symbol)?.coinId ?? ids.get(symbol) ?? null;
-        if (coinId === null) {
-          this.save(symbol, { coinId, jumps: [], checkedTs: this.options.now() });
+        const coinId = ids.get(symbol);
+        if (!coinId) {
+          this.saveMissing(symbol);
           continue;
         }
-        const { firstDay, supply } = await source.dailySupply(coinId);
-        this.save(symbol, { coinId, jumps: supplyJumps(supply, firstDay), checkedTs: this.options.now() });
+        try {
+          const { firstDay, supply } = await source.dailySupply(coinId);
+          this.save(symbol, { coinId, jumps: supplyJumps(supply, firstDay), checkedTs: this.options.now() });
+          failures = 0;
+        } catch (error) {
+          const status = error instanceof CoinGeckoError ? error.status : null;
+          if (status === 404 || error instanceof ZodError) this.saveMissing(symbol);
+          else if ((status !== null && REFUSED.includes(status)) || ++failures >= MAX_FAILURES) throw error;
+          log.warn("pumps: unlocks of a coin not loaded", { symbol, error: error instanceof ZodError ? "unexpected format" : String(error) });
+        }
         await this.wait(CFG.pauseMs);
       }
     } catch (error) {
@@ -113,6 +132,11 @@ export class UnlockService {
       this.known = new Map(rows.map((r) => [r.symbol, { coinId: r.coin_id, jumps: JSON.parse(r.jumps) as SupplyJump[], checkedTs: r.checked_ts }]));
     }
     return this.known;
+  }
+
+  /** Not on CoinGecko, or not at this price: a fast move can do that, so it is looked for again after a day. */
+  private saveMissing(symbol: string): void {
+    this.save(symbol, { coinId: null, jumps: [], checkedTs: this.options.now() - (CFG.checkDays - 1) * DAY_MS });
   }
 
   private save(symbol: string, known: Known): void {
