@@ -1,0 +1,28 @@
+import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+const A="/Users/yevhen/apps/terminal/";
+const { pumpRow, orderPumps } = await import(A+"lib/pumps/list.ts");
+const { btcTie, findPumps } = await import(A+"lib/pumps/detect.ts");
+const { pumpState, pumpForecast } = await import(A+"lib/pumps/forecast.ts");
+const { emptySeries, DAY_MS, HOUR_MS } = await import(A+"lib/pumps/series.ts");
+const db=new Database(A+"data/terminal.db",{readonly:true});
+const all=db.query("SELECT day,data FROM pump_candles WHERE symbol=? AND day>=? ORDER BY day");
+const syms=(db.query("SELECT symbol FROM pump_history").all() as any[]).map(r=>r.symbol);
+function read(symbol:string,t0:number,hours:number){const s=emptySeries(t0,hours);const first=t0/DAY_MS;
+ for(const {day,data} of all.all(symbol,first) as any[]){const b=Buffer.from(data);for(let h=0;h<24;h++){const i=(day-first)*24+h;const q=b.readFloatLE((h*5+4)*4);if(i>=hours||!(q>0))continue;const at=(f:number)=>b.readFloatLE((h*5+f)*4);s.o[i]=at(0);s.h[i]=at(1);s.l[i]=at(2);s.c[i]=at(3);s.q[i]=q;}}
+ // fresh 1h klines from REST for the three downloaded symbols
+ try{for(const x of JSON.parse(readFileSync(`md/${symbol}_klines_1h.json`,"utf8"))){const i=(x[0]-t0)/HOUR_MS;if(i>=0&&i<hours&&+x[7]>0){s.o[i]=+x[1];s.h[i]=+x[2];s.l[i]=+x[3];s.c[i]=+x[4];s.q[i]=+x[7];}}}catch{}
+ return s;}
+function at(until:number,full:boolean){const from=Math.floor((until-365*DAY_MS)/DAY_MS)*DAY_MS;const hours=(until-from)/HOUR_MS;const btc=read("BTCUSDT",from,hours);
+ const r:any[]=[];for(const s of full?syms:["MOVEUSDT","SKYAIUSDT"]){if(s==="BTCUSDT")continue;const row=pumpRow(s,read(s,from,hours),btc);if(row)r.push(row);else if(!full)console.log(new Date(until).toISOString(),s,"NOT LISTED (fewer than 3 pumps)", pumpForecast(pumpState(read(s,from,hours),findPumps(read(s,from,hours),btc,btcTie(read(s,from,hours),btc).beta))));}
+ const o=orderPumps(r);const byShare=[...o].sort((a,b)=>(b.pumpShare??-1)-(a.pumpShare??-1));
+ for(const s of ["MOVEUSDT","SKYAIUSDT"]){const i=o.findIndex(x=>x.symbol===s);if(i<0)continue;const x=o[i];console.log(new Date(until).toISOString(),s,full?`rank ${i+1}/${o.length}, by share ${byShare.findIndex(y=>y.symbol===s)+1}`:"",JSON.stringify({strong:x.strong,pump:x.pumpShare,dump:x.dumpShare,calm:x.calm,pumps:x.pumps,big:x.bigPumps,corr:x.corr,since:x.sincePumpDays,ch7:x.change7dPct,qv:x.quoteVolume24h,growth:x.volumeGrowth,res:x.resistance,sup:x.support}));}
+ return o;}
+const lastDb=Math.max(...syms.slice(0,5).map(s=>{const r=all.all(s,20800) as any[];let m=0;for(const {day,data} of r){const b=Buffer.from(data);for(let h=0;h<24;h++)if(Number.isFinite(b.readFloatLE((h*5+3)*4)))m=Math.max(m,day*DAY_MS+h*HOUR_MS);}return m;}));
+console.log("db candles until",new Date(lastDb).toISOString());
+const o=at(lastDb+HOUR_MS,true);
+console.log("top 12",o.slice(0,12).map((x:any)=>x.symbol+" "+x.pumpShare?.toFixed(2)).join(", "));
+console.log("-- one day earlier / a week earlier"); at(lastDb+HOUR_MS-DAY_MS,true); at(lastDb+HOUR_MS-7*DAY_MS,true);
+console.log("-- with fresh candles, only the two"); for(const t of ["2026-12-26T00:00:00Z","2026-12-26T01:00:00Z","2026-12-26T02:00:00Z","2026-12-26T09:00:00Z"])at(Date.parse(t),false);
+// past pumps of both
+for(const s of ["MOVEUSDT","SKYAIUSDT"]){const until=Date.parse("2026-12-26T09:00:00Z");const from=Math.floor((until-365*DAY_MS)/DAY_MS)*DAY_MS;const h=(until-from)/HOUR_MS;const btc=read("BTCUSDT",from,h),c=read(s,from,h);const tie=btcTie(c,btc);console.log(s,tie,findPumps(c,btc,tie.beta).map((p:any)=>`${new Date(from+p.start*HOUR_MS).toISOString().slice(5,13)}→hit ${new Date(from+p.hit*HOUR_MS).toISOString().slice(5,13)} +${p.risePct.toFixed(0)}%`).join(" | "));}

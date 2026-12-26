@@ -1,12 +1,13 @@
 import { SignalHistoryLine } from "@/components/signals/signal-history-line";
 import { passWheel } from "@/lib/chart/pass-wheel";
+import { isMarketWide } from "@/lib/hints/rules";
 import { SEVERITY_STYLE } from "@/lib/hints/style";
 import { hintSignal, type SignalHistories } from "@/lib/signals/history";
 import type { Hint } from "@/lib/types";
 
 /**
  * Hint cards at the top left of the chart (PRD §11.1), under the verdict of a Reversal Setup, newest first. Info and warning cards let the pointer through and
- * leave on their own; a critical one stays until it is clicked or its condition is over. A pump at a 4h level (H28) of another
+ * leave on their own; a critical one stays until it is clicked or its condition is over. A move (H28, H33) of another
  * coin opens that coin. An Impulse and a confirmed Breakout say what such Signals gave on history.
  */
 export function HintToasts({ toasts, symbol, history, onDismiss, onOpen }: {
@@ -34,7 +35,7 @@ export function HintToasts({ toasts, symbol, history, onDismiss, onOpen }: {
             </span>
           </>
         );
-        if (hint.ruleId === "H28" && hint.symbol !== symbol) {
+        if (isMarketWide(hint.ruleId) && hint.symbol !== symbol) {
           return (
             <button
               key={hint.id} type="button" onClick={() => onOpen(hint.symbol)} onWheel={passWheel} title={`Открыть ${hint.symbol}`}

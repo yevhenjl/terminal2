@@ -11,7 +11,7 @@ import type { TelegramSender } from "./sender";
  * Hints about a move that has already happened: its coin nearly always carries the «перегрет» penalty, so an SR threshold
  * would silence them. The browser lets every Impulse through for the same reason (`shouldNotify`).
  */
-const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H28"];
+const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H28", "H33"];
 
 /** «Возможен пробой вверх / вниз»: a Breakout in «Готовится». */
 const LIKELY: readonly string[] = ["H01", "H02"];

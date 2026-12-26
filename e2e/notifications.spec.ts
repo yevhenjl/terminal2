@@ -154,3 +154,42 @@ test("a pump of another coin at a 4h level (H28): card, sound and notification o
   await card.click();
   await expect(chart).toHaveAttribute("data-key", "SOLUSDT|5m");
 });
+
+test("10% within an hour (H33): the row «1ч» on the Impulse tab, a card and a notification on any chart, no sound; both open the coin", async ({ page }) => {
+  await installNotifyRecorders(page, "granted");
+  await mockBackend(page, { assets: true, settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } } });
+  await page.route("**/api/symbols*", (route) =>
+    route.fulfill({ json: { symbols: SYMBOLS.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }),
+  );
+  let send = () => {};
+  const asked = new Promise<void>((resolve) => { send = resolve; });
+  let connections = 0;
+  await page.route("**/api/stream", async (route) => {
+    let body = `retry: 200\n${sse("snapshot", { ts: Date.now(), tickers, impulses: [] })}`;
+    if (connections++ > 0) {
+      await asked;
+      const ts = Date.now();
+      const move = { id: "m", symbol: "SOLUSDT", side: "long", state: "active", m60Pct: 10.2, since: ts, tailSince: null, oiChg15mPct: 3.1 };
+      const hint = makeHint({ ruleId: "H33", ts, symbol: "SOLUSDT", tf: "5m", eventId: "m", payload: { symbol: "SOLUSDT", side: "long", pct: 10.2 } });
+      body = `retry: 600000\n${sse("snapshot", { ts, tickers, impulses: [], hourMoves: [move] })}${sse("hint", { ts, hints: [hint] })}`;
+    }
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body }).catch(() => {});
+  });
+  await page.goto("/");
+  const chart = page.getByTestId("candle-chart");
+  await expect(chart).toHaveAttribute("data-key", "BTCUSDT|5m");
+  await page.getByTestId("main-chart").click({ position: { x: 5, y: 5 } }); // unlocks the sound
+  send();
+  const card = page.locator('[data-testid="hint-toast"][data-rule="H33"]');
+  await expect(card).toHaveText(/SOLUSDT: \+10\.2% за час/);
+  await expect.poll(() => notifications(page)).toEqual(["SOLUSDT"]);
+  expect(await tones(page)).toEqual([]);
+  await expect(page.getByTestId("recommended-count")).toHaveText("1");
+  await page.keyboard.press("r");
+  await page.getByTestId("recommended-tab-impulse").click();
+  const row = page.getByTestId("hour-move-row");
+  await expect(row).toContainText("1ч SOL");
+  await expect(row).toContainText("+10.20%");
+  await row.click();
+  await expect(chart).toHaveAttribute("data-key", "SOLUSDT|5m");
+});

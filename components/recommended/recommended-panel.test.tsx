@@ -313,3 +313,25 @@ test("the Impulse and Breakout tabs say what such Signals gave on history; the o
   fireEvent.click(screen.getByTestId("recommended-tab-impulse"));
   expect(line()).toBe("На истории: нет данных");
 });
+
+test("a move of 10% within an hour stands among the Impulses under «1ч», with its own move; a click opens the coin without a plan", () => {
+  const now = Date.now();
+  const onSelect = vi.fn();
+  const onOpenImpulse = vi.fn();
+  render(
+    <RecommendedPanel
+      impulses={[row("SOLUSDT", { since: now - 60_000 })]}
+      hourMoves={[{ id: "m", symbol: "MEUSDT", side: "long", state: "active", m60Pct: 10.4, since: now - 1000, tailSince: null, oiChg15mPct: 3.2 }]}
+      initialTab="impulse" activeSymbol="BTCUSDT" onSelect={onSelect} onOpenImpulse={onOpenImpulse} onClose={() => {}}
+    />,
+  );
+  expect(screen.getByTestId("recommended-tab-impulse").textContent).toContain("2");
+  const hour = screen.getByTestId("hour-move-row");
+  expect(hour.compareDocumentPosition(screen.getByTestId("impulse-row")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // newer first
+  expect(hour.textContent).toContain("1ч ME");
+  expect(hour.textContent).toContain("+10.40%");
+  expect(hour.textContent).toContain("+3.20%");
+  fireEvent.click(hour);
+  expect(onSelect).toHaveBeenCalledWith("MEUSDT");
+  expect(onOpenImpulse).not.toHaveBeenCalled();
+});

@@ -50,6 +50,10 @@ _Avoid_: alert (that is a Price Alert), hint
 A Signal raised when price has moved at least 5% from the 5-minute window's extreme. Every listed symbol with at least 10M 24h turnover is scanned, not just the Universe. UI «Импульс».
 _Avoid_: pump, spike; never use "impulse" for a Swing Leg
 
+**Hour Move**:
+A move of at least 10% within 60 minutes, up or down, of a coin with at least 3M 24h turnover. It has a row beside the Impulses and a Hint (H33), and is no Signal: the Scalp Rating, the Candidates and the backtest do not see it. UI «1ч», «10% за час».
+_Avoid_: impulse (5% in 5 minutes), Pump
+
 **Breakout**:
 A Signal on the 15m timeframe that price is leaving a consolidation range, long or short; it moves through the states Preparing, Breaking, Confirmed and Failed (UI «Готовится / Пробой / Подтверждён / Ложный пробой»). UI «Пробой».
 

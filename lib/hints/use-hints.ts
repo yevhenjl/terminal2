@@ -19,7 +19,7 @@ import type { ChartReader } from "./chart-reading";
 import { HintCenter, type HintView } from "./center";
 import { ClientHintRunner } from "./client-runner";
 import { HintOutbox } from "./outbox";
-import { hintRuleSettings, hintSounds, type ClientHintContext } from "./rules";
+import { hintRuleSettings, hintSounds, isMarketWide, type ClientHintContext } from "./rules";
 import { SpreadWatch } from "./spread-watch";
 
 export interface UseHintsOptions {
@@ -35,7 +35,7 @@ export interface UseHintsOptions {
   filledBetween: FilledBetween;
   /** Exchange time of the symbol's next funding charge; null while unknown. */
   nextFundingAt: () => number | null;
-  /** The trader clicked the browser notification of a pump at a 4h level (H28). */
+  /** The trader clicked the browser notification of another coin's move (H28, H33). */
   onOpen: (symbol: string) => void;
 }
 
@@ -89,8 +89,8 @@ export function useHints({ symbol, tf, settings, player, clockOffsetMs, lastData
     return center.onNew((hint) => {
       const { settings: { hints, notify, favorites: starred }, player: sounds } = latest.current;
       if (notify.sound && hintSounds(hints, hint)) sounds.play(hintSound(hint.severity), notify.volume);
-      // the one Hint about the whole market: like a Signal, it calls the trader back to the page
-      if (hint.ruleId !== "H28" || !notify.browser || !isWatched(hint.symbol, notify, starred) || env.hasFocus() || env.permission() !== "granted") return;
+      // a Hint about the whole market: like a Signal, it calls the trader back to the page
+      if (!isMarketWide(hint.ruleId) || !notify.browser || !isWatched(hint.symbol, notify, starred) || env.hasFocus() || env.permission() !== "granted") return;
       env.show(hint.symbol, { body: hint.text, tag: hint.id, onClick: () => latest.current.onOpen(hint.symbol) });
     });
   }, [center]);

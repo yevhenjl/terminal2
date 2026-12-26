@@ -21,14 +21,16 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
   for (const p of payloads) for (const level of ["PH", "zone"]) for (const beyond of [0, 12.3]) {
     expect(hintText("H28", { ...p, symbol: "1000FLOKIUSDT", level, tf: "4h", beyond }).length).toBeLessThanOrEqual(80);
   }
+  expect(hintText("H33", { symbol: "MEUSDT", side: "long", pct: 10.23 })).toBe("MEUSDT: +10.2% за час");
+  expect(hintText("H33", { symbol: "CATIUSDT", side: "short", pct: -10.8 })).toBe("CATIUSDT: -10.8% за час");
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
   expect(hintText("H03", payloads[1])).toBe("Пробой подтверждён объёмом ×—");
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");
 });
 
-test("rule defaults: on, every severity; H03, H05 and H27 are silent (their Signal or alert sounds), H08 and info rules too", () => {
+test("rule defaults: on, every severity; H03, H05 and H27 are silent (their Signal or alert sounds), H08, H33 and info rules too", () => {
   expect(hintRuleSettings({}, "H01")).toEqual({ enabled: true, sound: true, minSeverity: "info" });
-  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H08", "H09", "H12", "H13", "H14", "H15", "H17", "H18", "H21", "H26", "H27", "H30", "H31", "H32"]);
+  expect(HINT_RULE_IDS.filter((id) => !hintRuleSettings({}, id).sound)).toEqual(["H03", "H05", "H06", "H08", "H09", "H12", "H13", "H14", "H15", "H17", "H18", "H21", "H26", "H27", "H30", "H31", "H32", "H33"]);
   const mine = { enabled: false, sound: false, minSeverity: "critical" as const };
   expect(hintRuleSettings({ H01: mine }, "H01")).toBe(mine);
   expect(HINT_CATALOG.H16.scope).toBe("client");

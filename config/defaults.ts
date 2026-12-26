@@ -307,10 +307,14 @@ export const DEFAULTS = {
       // §10.2: a signal stays in the table this long after its condition stops, greyed out
       tailMin: 10,
       // §10.2 cold start: `klines?interval=1m&limit=6` per symbol fills the price buffer at once
-      coldStart: { interval: "1m" as TF, limit: 6 },
+      // 61 candles fill the hour of `hourMove` too, at the same weight of 1 as the six of the Impulse
+      coldStart: { interval: "1m" as TF, limit: 61 },
       // §10.2 «Волатильность»: by default the move is measured from the window's extreme to the current price
       mode: "move" as Settings["impulseMode"],
     },
+    // §10.2.1 «10% за час», beside the Impulse: slow moves of coins that need not reach its 10M. With both, 53% of the pumps and
+    // dumps of 20% were told of before their top or bottom, with the Impulse alone 34% (`.scratch/pump-wakeup/RESULTS2.md`)
+    hourMove: { pct: 10, windowSec: 3600, minQuoteVol24h: 3_000_000, tailMin: 10, repeatHours: 24 },
     // «Ретест» of the level of a confirmed Breakout, for Telegram only (PRD §13.2). Distances in the ATR(15m) frozen with
     // the Breakout: left by leaveAtr in the direction of the break, then back within nearAtr; dropped by failAtr back
     // through the level, or `hours` after the confirmation

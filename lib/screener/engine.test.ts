@@ -471,16 +471,88 @@ describe("ScreenerEngine: Impulse", () => {
       loadColdStart,
       loadTickers: async () => [
         { symbol: "SOLUSDT", last: 103.4, change24hPct: 0, high24h: 104, low24h: 100, quoteVolume24h: 5e8 },
-        { symbol: "BTCUSDT", last: 1, change24hPct: 0, high24h: 1, low24h: 1, quoteVolume24h: 5e6 },
+        { symbol: "BTCUSDT", last: 1, change24hPct: 0, high24h: 1, low24h: 1, quoteVolume24h: 2e6 },
       ],
     });
     engine.start();
     await advance(100);
-    expect(loadColdStart.mock.calls.map((c) => c[0])).toEqual(["SOLUSDT"]); // BTC is below the 10M floor here
+    expect(loadColdStart.mock.calls.map((c) => c[0])).toEqual(["SOLUSDT"]); // BTC is below the 3M floor of the hour moves here
     frame(mini("SOLUSDT", 105, 100, 5e8)); // +5.2% from the cold-start low of 99.8
     await advance(1000);
     expect(of(events, "signal")).toHaveLength(1);
     expect(engine.snapshot().impulses[0].m5Pct).toBeCloseTo((105 / 99.8 - 1) * 100, 1);
+    engine.stop();
+  });
+
+  test("a slow move: 10% within an hour is a row and an H33 from 3M of turnover, never an Impulse; the row leaves with a `diff`", async () => {
+    const { engine, events, journal } = setupImpulse();
+    engine.start();
+    await advance(100);
+    // 0.9% every 5 minutes: 5% within 5 minutes is never reached
+    for (let i = 0; i <= 12; i++) {
+      frame(mini("SOLUSDT", 100 + 0.9 * i, 100, 4e6), mini("BTCUSDT", 100 + 0.9 * i, 100, 2.9e6));
+      await advance(300_000);
+    }
+    expect(of(events, "hint").flatMap((e) => e.hints.map((h) => [h.ruleId, h.symbol, h.text]))).toEqual([["H33", "SOLUSDT", "SOLUSDT: +10.8% за час"]]);
+    expect(engine.snapshot()).toMatchObject({ impulses: [], hourMoves: [{ symbol: "SOLUSDT", side: "long", state: "active", m60Pct: 10.8 }] });
+    // no Signal: neither the journal nor the counters of the backtest know it
+    expect(of(events, "signal")).toEqual([]);
+    expect(journal).toEqual([]);
+    expect(engine.candidates()).toEqual([]);
+    await advance(20 * 60_000); // the start of the move leaves the hour, then the 10 grey minutes
+    expect(engine.snapshot().hourMoves).toEqual([]);
+    expect(of(events, "diff").at(-1)).toMatchObject({ hourMoves: [], removedHourMoves: ["SOLUSDT"] });
+    engine.stop();
+  });
+
+  test("an Impulse that is 10% as well is told of once, as an Impulse; a restart remembers it, and an H33, for a day", async () => {
+    const jump = async (engine: ScreenerEngine, price: number) => {
+      engine.start();
+      await advance(100);
+      frame(mini("SOLUSDT", 100, 100, 5e7));
+      await advance(1000);
+      frame(mini("SOLUSDT", price, 100, 5e7));
+      await advance(1000);
+      engine.stop();
+    };
+    const rules = (events: EngineEvent[]) => of(events, "hint").flatMap((e) => e.hints.map((h) => h.ruleId));
+    const first = setupImpulse();
+    await jump(first.engine, 111);
+    expect(rules(first.events)).toEqual(["H05"]);
+    expect(first.engine.snapshot().hourMoves).toMatchObject([{ symbol: "SOLUSDT", m60Pct: 11 }]);
+
+    const at = Date.now();
+    const hintsSince = vi.fn((ruleId: string) => (ruleId === "H33" ? [{ symbol: "SOLUSDT", ts: at, payload: { symbol: "SOLUSDT", side: "short", pct: -10 } }] : []));
+    const thin = setupImpulse({ hintsSince });
+    thin.engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 100, 100, 4e6));
+    await advance(1000);
+    frame(mini("SOLUSDT", 89, 100, 4e6));
+    await advance(1000);
+    expect(rules(thin.events)).toEqual([]);
+    frame(mini("SOLUSDT", 99, 100, 4e6)); // +11% from 89, the other side; the fall from 100 is over
+    await advance(1000);
+    expect(rules(thin.events)).toEqual(["H33"]);
+    expect(hintsSince).toHaveBeenCalledWith("H05", at - 86_400_000);
+    thin.engine.stop();
+  });
+
+  test("cold start fills the hour as well: a move that began 40 minutes before the start is seen at once", async () => {
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    const loadColdStart = async () => Array.from({ length: 61 }, (_, i): Candle => {
+      const c = i < 20 ? 100 : 100 + (i - 20) * 0.2; // 108 now
+      return { t: minute - (60 - i) * 60_000, o: c, h: c, l: c, c, v: 1, qv: 1, takerBuyQv: 0, trades: 1, closed: i < 60 };
+    });
+    const { engine, events } = setupImpulse({
+      loadColdStart, loadTickers: async () => [{ symbol: "SOLUSDT", last: 108, change24hPct: 0, high24h: 108, low24h: 100, quoteVolume24h: 4e6 }],
+    });
+    engine.start();
+    await advance(100);
+    frame(mini("SOLUSDT", 110.5, 100, 4e6));
+    await advance(1000);
+    expect(engine.snapshot()).toMatchObject({ impulses: [], hourMoves: [{ symbol: "SOLUSDT", m60Pct: 10.5 }] });
+    expect(of(events, "hint")).toHaveLength(1);
     engine.stop();
   });
 

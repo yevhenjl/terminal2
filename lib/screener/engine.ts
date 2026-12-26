@@ -26,7 +26,8 @@ import type { Candle, Hint, HtfTF, Side, Signal } from "@/lib/types";
 import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import { impulseRow } from "./events";
-import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
+import type { BreakoutRow, DiffEvent, HourMoveRow, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
+import { hourMoveHint, HourMoveTracker } from "./hour-move";
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { minutePath, MINUTE_SPAN } from "./minute-path";
 import { PriceRing } from "./price-ring";
@@ -101,6 +102,8 @@ interface SymbolState {
   ring: PriceRing;
   /** Sliding-window min/max of the Impulse (PRD §10.2). */
   window: ImpulseWindow;
+  /** The same over an hour (PRD §10.2.1). */
+  hour: ImpulseWindow;
   /** Its rise for H28, also while its Impulse is a fall. */
   rise: PumpRise;
   /** The first price of each minute, as Bybit's OI samples are taken: H09 and H10 compare the two over the same 15 minutes. */
@@ -163,6 +166,8 @@ export class ScreenerEngine {
   private readonly impulses = new ImpulseTracker();
   /** The Impulse row of each symbol as last sent, to put only changes into `diff`. */
   private readonly emittedImpulses = new Map<string, string>();
+  private readonly hourMoves = new HourMoveTracker();
+  private readonly emittedHourMoves = new Map<string, string>();
   /** The same for Breakout rows, by `SYMBOL:side`. */
   private readonly emittedBreakouts = new Map<string, string>();
   /** When the last `!miniTicker@arr` frame came (exchange ms), and when the last gap between two of them ended. */
@@ -250,7 +255,7 @@ export class ScreenerEngine {
       if (row) tickers.push(row);
     }
     return {
-      ts, tickers, ...this.late(), impulses: this.impulseRows(ts), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
+      ts, tickers, ...this.late(), impulses: this.impulseRows(ts), hourMoves: this.hourMoveRows(), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
       rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, reversals: this.opts.reversal?.rows() ?? [],
       endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
@@ -325,7 +330,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), rise: new PumpRise(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), hour: new ImpulseWindow(CFG.hourMove.windowSec), rise: new PumpRise(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -376,6 +381,7 @@ export class ScreenerEngine {
       if (state.last === null || !this.listed?.has(symbol)) continue;
       state.ring.push(sec, state.last);
       state.window.push(sec, state.last);
+      state.hour.push(sec, state.last);
       state.minutes.backfill(Math.floor(ts / MIN_MS), state.last); // keeps the minute's first price
       const row = this.rowOf(symbol, state, sec);
       if (row && !sameRow(state.emitted, row)) {
@@ -389,11 +395,12 @@ export class ScreenerEngine {
     for (const symbol of this.impulses.symbols()) {
       if (!this.listed?.has(symbol) || (this.states.get(symbol)?.last ?? null) === null) impulseEvents.push(...this.impulses.step(symbol, null, null, ts));
     }
+    const hourMoves = this.hourMoveStep(ts, impulseEvents);
     const focus = this.focus();
     const breakoutEvents = this.breakoutStep(ts, focus);
     // Sent every second even when nothing changed: a heartbeat with a fresh `ts` (PRD §10.5)
     this.publish({ type: "tickers", data: { ts, tickers: changed, ...this.late() } });
-    const derived = this.publishSignals(ts, impulseEvents, breakoutEvents);
+    const derived = [...this.publishSignals(ts, impulseEvents, breakoutEvents), ...hourMoves];
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
     derived.push(...this.pumpLevelStep(ts));
@@ -518,6 +525,11 @@ export class ScreenerEngine {
     try {
       const longestMs = Math.max(...SERVER_RULES.map((r) => r.cooldownSec)) * 1000;
       this.hintRules.restore(this.opts.lastHints?.(this.opts.now() - longestMs) ?? []);
+      for (const ruleId of ["H05", "H33"]) {
+        for (const { symbol, ts, payload } of this.opts.hintsSince?.(ruleId, this.opts.now() - HourMoveTracker.memoryMs) ?? []) {
+          if (payload.side === "long" || payload.side === "short") this.hourMoves.toldOf(symbol, payload.side, ts);
+        }
+      }
       this.pumpLevels?.restore(this.opts.hintsSince?.("H28", this.opts.now() - PumpLevelWatch.memoryMs) ?? []);
     } catch (error) {
       this.log.warn("screener: hints unreadable, their cooldowns start over", { error: String(error) });
@@ -696,6 +708,31 @@ export class ScreenerEngine {
     return this.impulses.step(symbol, condition, r5, ts);
   }
 
+  /**
+   * The moves of 10% within an hour at this second (PRD §10.2.1); returns the Hints of the new ones. A coin whose Impulse of
+   * the same side was told of within a day gets a row and no Hint.
+   */
+  private hourMoveStep(ts: number, impulseEvents: readonly ImpulseEvent[]): Hint[] {
+    const { pct, minQuoteVol24h } = CFG.hourMove;
+    for (const event of impulseEvents) if (event.type === "raised") this.hourMoves.toldOf(event.row.symbol, event.row.side, ts);
+    const hints: Hint[] = [];
+    const seen = new Set<string>();
+    for (const [symbol, state] of this.states) {
+      if (state.last === null || state.quoteVolume24h < minQuoteVol24h || !this.listed?.has(symbol)) continue;
+      seen.add(symbol);
+      const metrics = state.hour.metrics(state.last);
+      const row = this.hourMoves.step(symbol, metrics && impulseCondition(metrics, "move", pct), ts);
+      if (row) hints.push(hourMoveHint(row, ts));
+    }
+    // delisted, or its turnover fell below the floor: the row runs out like any other
+    for (const symbol of this.hourMoves.symbols()) if (!seen.has(symbol)) this.hourMoves.step(symbol, null, ts);
+    return hints;
+  }
+
+  private hourMoveRows(): HourMoveRow[] {
+    return this.hourMoves.rows().map((row) => ({ ...row, oiChg15mPct: this.oiChange(row.symbol) }));
+  }
+
   private impulseMode(): ImpulseMode {
     try {
       return this.opts.impulseMode?.() ?? IMPULSE.mode;
@@ -786,6 +823,16 @@ export class ScreenerEngine {
       this.emittedImpulses.delete(symbol);
       removed.push(symbol);
     }
+    const hourMoves: HourMoveRow[] = [];
+    const currentHourMoves = new Map(this.hourMoveRows().map((r) => [r.symbol, r]));
+    for (const [symbol, row] of currentHourMoves) {
+      const json = JSON.stringify(row);
+      if (this.emittedHourMoves.get(symbol) === json) continue;
+      this.emittedHourMoves.set(symbol, json);
+      hourMoves.push(row);
+    }
+    const removedHourMoves = [...this.emittedHourMoves.keys()].filter((symbol) => !currentHourMoves.has(symbol));
+    for (const symbol of removedHourMoves) this.emittedHourMoves.delete(symbol);
     const breakouts: BreakoutRow[] = [];
     const currentBreakouts = new Map(this.breakoutRows().map((r) => [`${r.symbol}:${r.side}`, r]));
     for (const [key, row] of currentBreakouts) {
@@ -804,10 +851,10 @@ export class ScreenerEngine {
     const warmupJson = JSON.stringify(warmup);
     const warmupChanged = warmupJson !== this.emittedWarmup;
     this.emittedWarmup = warmupJson;
-    if (upserts.length > 0 || removed.length > 0 || breakouts.length > 0 || removedBreakouts.length > 0 || warmupChanged) {
+    if (upserts.length > 0 || removed.length > 0 || hourMoves.length > 0 || removedHourMoves.length > 0 || breakouts.length > 0 || removedBreakouts.length > 0 || warmupChanged) {
       this.publish({
         type: "diff",
-        data: { ts, impulses: upserts, removed, breakouts, removedBreakouts, ...(warmupChanged && { warmup }) },
+        data: { ts, impulses: upserts, removed, hourMoves, removedHourMoves, breakouts, removedBreakouts, ...(warmupChanged && { warmup }) },
       });
     }
     for (const signal of published) this.publish({ type: "signal", data: signal });
@@ -894,9 +941,9 @@ export class ScreenerEngine {
   }
 
   /**
-   * Impulse cold start (PRD §10.2): once the list and the 24h turnovers are known, the last six 1m
-   * klines of every scanned symbol fill its price buffer, so the screener works at once instead of
-   * after five minutes. Each candle becomes open → first extreme → second extreme → close spread over its
+   * Cold start of the Impulse and of the hour moves (PRD §10.2): once the list and the 24h turnovers are known, the 1m
+   * klines of the last hour of every scanned symbol fill its price windows, so the screener works at once instead of
+   * after five minutes, or an hour. Each candle becomes open → first extreme → second extreme → close spread over its
    * minute (the order of high and low is a guess from the candle's colour); live prices always win.
    */
   private async coldStart(): Promise<void> {
@@ -904,7 +951,7 @@ export class ScreenerEngine {
     if (!load || this.coldStarted || !this.listed || !this.tickers24hLoaded) return;
     this.coldStarted = true;
     const symbols = [...this.states]
-      .filter(([symbol, s]) => this.listed!.has(symbol) && s.quoteVolume24h >= DEFAULTS.impulse.minQuoteVol24h)
+      .filter(([symbol, s]) => this.listed!.has(symbol) && s.quoteVolume24h >= Math.min(DEFAULTS.impulse.minQuoteVol24h, CFG.hourMove.minQuoteVol24h))
       .sort((a, b) => b[1].quoteVolume24h - a[1].quoteVolume24h)
       .map(([symbol]) => symbol);
     let filled = 0;
@@ -931,14 +978,20 @@ export class ScreenerEngine {
     const state = this.states.get(symbol);
     if (!state || candles.length === 0) return;
     const nowSec = this.priceSec(this.opts.now());
+    const older = new Map<number, number>(); // the prices before those the ring reaches back to
     for (const c of candles) {
       const start = Math.floor(c.t / 1000);
       const span = Math.min(MINUTE_SPAN, nowSec - 1 - start); // the forming candle only reaches up to now
-      // a candle from the future (clock skew) or older than the ring (a stale answer) would plant wrong prices
-      if (span < 0 || start + MINUTE_SPAN < nowSec - CFG.priceBufferSec) continue;
-      for (const { sec, price } of minutePath(c, span)) state.ring.backfill(start + sec, price);
+      // a candle from the future (clock skew) would plant wrong prices; one older than the ring is for the hour only
+      if (span < 0) continue;
+      const inRing = start + MINUTE_SPAN >= nowSec - CFG.priceBufferSec;
+      for (const { sec, price } of minutePath(c, span)) {
+        older.set(start + sec, price);
+        if (inRing) state.ring.backfill(start + sec, price);
+      }
     }
     state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
+    state.hour.rebuild(nowSec, (sec) => state.ring.priceAt(sec) ?? older.get(sec) ?? null);
     this.impulses.release(symbol);
   }
 }
