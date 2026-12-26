@@ -240,6 +240,13 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     slopingRef.current = !slopingRef.current;
     update({ slopingLines: slopingRef.current });
   }, [update]);
+  // The top-bar «Структура» button, the same way
+  const structureRef = useRef(settings.structureLayer);
+  useEffect(() => { structureRef.current = settings.structureLayer; }, [settings.structureLayer]);
+  const toggleStructure = useCallback(() => {
+    structureRef.current = !structureRef.current;
+    update({ structureLayer: structureRef.current });
+  }, [update]);
   // `L` cycles the higher-timeframe levels 4ч → 1д → 1н → Выкл (PRD §5); the header switch picks one; saved like `F`
   const htfLevelsRef = useRef(settings.htfLevels);
   useEffect(() => { htfLevelsRef.current = settings.htfLevels; }, [settings.htfLevels]);
@@ -418,6 +425,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
         vwapOn={settings.vwap.session} onToggleVwap={toggleVwap} bookOn={settings.bookShow} onToggleBook={toggleBook}
         heatmapOn={settings.heatmap[tf]} onToggleHeatmap={toggleHeatmap}
         slopingOn={settings.slopingLines} onToggleSloping={toggleSloping}
+        structureOn={settings.structureLayer} onToggleStructure={toggleStructure}
         htfLevels={settings.htfLevels} onHtfLevelsChange={setHtfLevels}
         onToggleHints={toggleHints} hintsOpen={panel === "hints"} hintsHidden={hints.hidden} onOpenContext={openSymbol}
       />
@@ -432,7 +440,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           <CandleChart
             symbol={symbol} tf={tf} ticker={ticker} clockOffsetMs={browserClock?.offsetMs ?? 0} onStatus={setStatus} onLastCandle={onLastCandle} onData={markData}
             levelLine={level?.symbol === symbol ? level : null} cvdAnchor={settings.cvdAnchor} fib={fib} vwap={vwap} book={book} heatmap={settings.heatmap[tf]} heatmapRecord={Object.values(settings.heatmap).some(Boolean)}
-            htfLevels={settings.htfLevels} slopingLines={settings.slopingLines} pullback={settings.impulsePullback ? settings.impulseMode : null} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
+            htfLevels={settings.htfLevels} slopingLines={settings.slopingLines} structureLayer={settings.structureLayer} pullback={settings.impulsePullback ? settings.impulseMode : null} tape={tape} alerts={alerts} reversal={reversal} calculator={chartCalculator}
             hints={hints.history} scrollTo={scrollTo} moment={moment} onBookStatus={hints.bookStatus} onBookFrame={onBookFrame} onChartReader={hints.chartReader} onTickSize={onTickSize}
           />
           <div className="pointer-events-none absolute left-2 top-14 z-10 flex w-88 flex-col gap-1.5">

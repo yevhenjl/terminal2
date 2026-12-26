@@ -202,6 +202,7 @@ export interface Settings { defaultTf: TF; lastSymbol: string; favorites: string
     likelyBreakout: boolean; levelRetest: boolean; slopingRetest: boolean }; // эти три приходят при любых важности и SR
   layout: '1x1' | '2x2';
   slopingLines: boolean;        // 5: 4ч наклонные на графике и подсказка H30
+  structureLayer: boolean;      // 5: слой «Структура» (EQL, BOS, Order Block, D1/4ч) и подсказки H31, H32
   htfLevels: 'off' | HtfTF;
   vwap: { session: boolean; bands: boolean; anchors: { symbol: string; t: number }[] };
   riskUsdt: number; depositUsdt: number; // 10.7: риск на сделку; депозит для минимального плеча, 0 — не задан

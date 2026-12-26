@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   CandlestickSeries,
   createChart,
@@ -57,6 +57,9 @@ import { HtfLevelsPrimitive } from "@/lib/levels/htf-levels-primitive";
 import { slopingLabel, type SlopingLine } from "@/lib/levels/sloping";
 import { SlopingFeed } from "@/lib/levels/sloping-feed";
 import { SlopingPrimitive } from "@/lib/levels/sloping-primitive";
+import { contextText, type StructureModel } from "@/lib/levels/structure";
+import { StructureFeed } from "@/lib/levels/structure-feed";
+import { StructurePrimitive } from "@/lib/levels/structure-primitive";
 import { HintMarkerTooltip } from "@/components/hints/hint-marker-tooltip";
 import type { BookStatus } from "@/lib/book/book-engine";
 import type { ChartReader } from "@/lib/hints/chart-reading";
@@ -114,6 +117,8 @@ export interface CandleChartProps {
   htfLevels?: "off" | HtfTF;
   /** The 4h Sloping Lines (switch «Наклонные»). */
   slopingLines?: boolean;
+  /** Equal highs and lows, BOS, Order Blocks and the side of 1d / 4h (switch «Структура»). */
+  structureLayer?: boolean;
   /** The kind of Impulse whose pullback levels are shown («Откат импульса»); null or absent: none. */
   pullback?: Settings["impulseMode"] | null;
   /**
@@ -192,7 +197,7 @@ export interface FibSettings {
 const FALLBACK_TICK = "0.00000001";
 
 export function CandleChart({
-  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", slopingLines = false, pullback = null, tape, alerts, reversal, calculator,
+  symbol, tf, ticker, clockOffsetMs = 0, onStatus, onLastCandle, onData, levelLine = null, cvdAnchor = "firstVisible", fib, vwap, book, heatmap = false, heatmapRecord = false, htfLevels = "off", slopingLines = false, structureLayer = false, pullback = null, tape, alerts, reversal, calculator,
   hints = NO_HINTS, scrollTo = null, moment = null, onBookStatus, onBookFrame, onChartReader, onTickSize,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -209,7 +214,10 @@ export function CandleChart({
   const slopingRef = useRef<SlopingPrimitive | null>(null);
   const slopingLinesRef = useRef<{ symbol: string; lines: readonly SlopingLine[] } | null>(null);
   const pullbackRef = useRef<PullbackPrimitive | null>(null);
-  // over a Sloping Line or a level of the pullback
+  const structureRef = useRef<StructurePrimitive | null>(null);
+  const structureModelRef = useRef<{ symbol: string; model: StructureModel } | null>(null);
+  const [structureText] = useState(() => new HoverStore<string>());
+  // over a Sloping Line, a level of the pullback or of the structure
   const [lineHover] = useState(() => new HoverStore<LineHover>());
   const bubblesRef = useRef<TapeBubblesPrimitive | null>(null);
   const alertLinesRef = useRef<AlertLinesPrimitive | null>(null);
@@ -363,6 +371,9 @@ export function CandleChart({
     const slopingPrimitive = new SlopingPrimitive(newestCandle);
     seriesRef.current.attachPrimitive(slopingPrimitive);
     slopingRef.current = slopingPrimitive;
+    const structurePrimitive = new StructurePrimitive(newestCandle);
+    seriesRef.current.attachPrimitive(structurePrimitive);
+    structureRef.current = structurePrimitive;
     const fibPrimitive = new FibPrimitive();
     seriesRef.current.attachPrimitive(fibPrimitive);
     fibRef.current = fibPrimitive;
@@ -391,6 +402,7 @@ export function CandleChart({
       fibRef.current = null;
       htfRef.current = null;
       slopingRef.current = null;
+      structureRef.current = null;
       pullbackRef.current = null;
       bookRef.current = null;
       heatmapRef.current = null;
@@ -515,7 +527,8 @@ export function CandleChart({
       const mark = point && hintMarksRef.current.find((m) => m.id === hoveredInfo?.objectId);
       hintHover.set(mark ? { x: point.x, y: point.y, hints: mark.hints } : null);
       const line = point && slopingLinesRef.current?.lines.find((l) => `sloping|${l.key}` === hoveredInfo?.objectId);
-      const label = line ? slopingLabel(line) : point ? pullbackRef.current?.labelOf(hoveredInfo?.objectId) : undefined;
+      const label = line ? slopingLabel(line)
+        : point ? pullbackRef.current?.labelOf(hoveredInfo?.objectId) ?? structureRef.current?.labelOf(hoveredInfo?.objectId) : undefined;
       lineHover.set(point && label ? { x: point.x, y: point.y, label } : null);
     };
     chart.subscribeCrosshairMove(onMove);
@@ -538,6 +551,7 @@ export function CandleChart({
         symbol, tf, candles, fibZone: fibZoneRef.current, vwap: sessionVwapRef.current,
         levels: model && { htf: model.htf, ph: model.levels.ph, pl: model.levels.pl, zones: model.zones },
         sloping: slopingLinesRef.current?.symbol === symbol ? slopingLinesRef.current.lines : [],
+        structure: structureModelRef.current?.symbol === symbol ? structureModelRef.current.model : null,
       };
     });
     return () => callbacks.current.onChartReader?.(null);
@@ -1200,6 +1214,7 @@ export function CandleChart({
     // the plan's labels stand left of the trigger candle, often the last one: right where the Fib labels are
     planRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
     slopingRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
+    structureRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
     pullbackRef.current?.setLabelInset(beside + (fibShow ? DEFAULTS.fib.labelColumnPx : 0));
   }, [bookShow, htfOn, fibShow]);
 
@@ -1268,6 +1283,37 @@ export function CandleChart({
       lineHover.set(null);
     };
   }, [symbol, slopingLines, lineHover]);
+
+  // «Структура»: 15m, 1h, 4h and 1d candles of its own while shown, the same levels on every timeframe
+  useEffect(() => {
+    const primitive = structureRef.current;
+    const container = containerRef.current;
+    if (!primitive || !container) return;
+    const show = (model: StructureModel | null) => {
+      structureModelRef.current = model && { symbol, model };
+      primitive.setLevels(model);
+      structureText.set(model && contextText(model.context));
+      // Read by the e2e tests: the levels themselves are drawn on the canvas
+      container.dataset.structure = model ? [
+        ...model.equals.map((l) => `equal:${l.edge}:${l.price}${l.swept ? ":swept" : ""}`),
+        ...model.breaks.map((b) => `bos:${b.dir === 1 ? "up" : "down"}:${b.price}`), ...model.blocks.map((b) => `block:${b.edge}:${b.lo}-${b.hi}`),
+      ].join(" ") : "";
+    };
+    show(null);
+    if (!structureLayer) return;
+    const controller = new AbortController();
+    const feed = new StructureFeed({
+      symbol, stream: browserWsManager(), onChange: show,
+      fetchKlines: (tf, limit, endTime) => fetchKlines(symbol, tf, limit, controller.signal, endTime),
+    });
+    feed.start();
+    return () => {
+      controller.abort();
+      feed.stop();
+      show(null);
+      lineHover.set(null);
+    };
+  }, [symbol, structureLayer, lineHover, structureText]);
 
   // «Откат импульса»: 1m candles of its own while shown, the same grid on every timeframe
   useEffect(() => {
@@ -1454,7 +1500,11 @@ export function CandleChart({
       )}
       {levelButton}
       {alertOverlay}
-      {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
+      {/* below the «данные устарели» badge */}
+      <div className="pointer-events-none absolute left-2 top-8 z-10 flex gap-3 text-xs">
+        {vwapShow && <VwapLegend readout={vwapReadout?.key === `${symbol}|${tf}` ? vwapReadout : null} />}
+        <StructureLegend store={structureText} />
+      </div>
       <VolumeLegend
         top={volumeTop} mode={volumeMode} onModeChange={setVolumeMode} unit={volumeUnit} onUnitChange={setVolumeUnit}
         value={volumeReadout.mode === volumeMode ? volumeReadout.value : null}
@@ -1568,12 +1618,18 @@ function inputId(items: readonly unknown[]): number {
   return id;
 }
 
-// Values of the two VWAP lines, top left of the main pane (below the «данные устарели» badge), in their line colours
+// «D1 ▲ · 4ч ▼ · discount 32%» of the layer «Структура», beside the VWAP values
+function StructureLegend({ store }: { store: HoverStore<string> }) {
+  const text = useSyncExternalStore(store.subscribe, store.get, () => null);
+  return text && <span style={{ color: DEFAULTS.levels.structure.style.equal }} data-testid="structure-legend">{text}</span>;
+}
+
+// Values of the two VWAP lines, top left of the main pane, in their line colours
 function VwapLegend({ readout }: { readout: VwapReadout | null }) {
   const fmt = (v: number | null) => (v === null || !readout ? "—" : String(roundToTick(v, readout.tick)));
   const anchorShown = readout?.anchor === "manual" || readout?.anchor === "leg";
   return (
-    <div className="pointer-events-none absolute left-2 top-8 z-10 flex gap-3 text-xs" data-testid="vwap-legend">
+    <div className="flex gap-3" data-testid="vwap-legend">
       <span style={{ color: DEFAULTS.vwap.style.session }}>VWAP сессии {fmt(readout?.session ?? null)}</span>
       <span style={{ color: DEFAULTS.vwap.style.anchored }}>
         AVWAP {readout ? (anchorShown ? `${ANCHOR_TEXT[readout.anchor]} ${fmt(readout.anchored)}` : ANCHOR_TEXT[readout.anchor]) : "—"}

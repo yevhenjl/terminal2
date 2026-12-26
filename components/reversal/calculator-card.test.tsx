@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CalculatorState } from "@/lib/reversal/calculator";
 import { calculatorRow } from "@/lib/reversal/calculator";
@@ -101,4 +101,29 @@ test("«Проверка»: what is not known is said, never green", async () =>
   expect(screen.getByTestId("check-noise").textContent).toBe("нет данных: мало 1m-свечей до входа");
   expect(screen.getByTestId("check-margin").textContent).toBe("нет данных Binance о ликвидации");
   expect(levels()).toEqual(["warn", "warn", "warn", "ok"]);
+});
+
+test("«Контекст»: the side of 1d and 4h and the place of the entry, without a judgement; without candles it says so", async () => {
+  const HOUR = 3_600_000;
+  const candles = (ms: number, up: boolean) => Array.from({ length: 100 }, (_, i) => ({
+    t: Math.floor(plan.entryT / ms) * ms - (100 - i) * ms, o: 100, h: 110, l: 90, c: 100, v: 1, qv: 1, takerBuyQv: 1, trades: 1, closed: true,
+    ...(i === 50 && (up ? { h: 112 } : { l: 88 })), ...(i === 60 && (up ? { h: 114, c: 113 } : { l: 86, c: 87 })),
+  }));
+  const asked: string[] = [];
+  let ok = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const params = new URL(url, "http://x").searchParams;
+    const tf = params.get("tf");
+    if (!tf) return { ok: true, json: async () => ({ tiers: TIERS }) };
+    asked.push(`${tf}:${params.get("endTime")}`);
+    return { ok, status: ok ? 200 : 503, json: async () => ({ candles: candles(tf === "1h" ? HOUR : tf === "4h" ? 4 * HOUR : 24 * HOUR, tf === "4h") }) };
+  }));
+  setup(state(), { plan, takes: "leg" });
+  await waitFor(() => expect(screen.getByTestId("check-context").textContent).toBe("D1 за, 4ч против, вход в premium"));
+  expect(asked.sort()).toEqual(["1d", "1h", "4h"].map((tf) => `${tf}:${plan.entryT}`));
+  expect(screen.getByTestId("check-context").getAttribute("data-level")).toBeNull();
+  cleanup();
+  ok = false;
+  setup(state(), { plan, takes: "leg" });
+  await waitFor(() => expect(screen.getByTestId("check-context").textContent).toBe("нет данных: свечи не загрузились"));
 });
