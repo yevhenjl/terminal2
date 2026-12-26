@@ -59,6 +59,21 @@ export interface ImpulseRow {
   rvol5m: number | null;
 }
 
+/** A move of 10% and more within an hour (PRD §10.2.1), on the same tab under a mark of its own. One row a symbol. */
+export interface HourMoveRow {
+  id: string;
+  symbol: string;
+  side: Side;
+  /** `tail`: the move no longer holds; the row stays grey for 10 minutes. */
+  state: "active" | "tail";
+  /** From the lowest (long) or highest (short) price of the last 60 minutes, percent with its sign; frozen in the tail. */
+  m60Pct: number;
+  since: number;
+  tailSince: number | null;
+  /** As in `ImpulseRow`. */
+  oiChg15mPct: number | null;
+}
+
 /**
  * One row of the «Пробой ЛОНГ» / «Пробой ШОРТ» tabs (PRD §10.3, §10.5): the Breakout Signal of a symbol and
  * side. `expired` only appears in the journal, when the row leaves the table.
@@ -98,6 +113,7 @@ export interface WarmupStatus {
 /** `snapshot`: everything on connect (PRD §10.5). */
 export interface SnapshotEvent extends TickersEvent {
   impulses: ImpulseRow[];
+  hourMoves: HourMoveRow[];
   breakouts: BreakoutRow[];
   warmup: WarmupStatus;
   /** The last Scalp Rating recalculation (PRD §10.6); null before the first one. */
@@ -117,6 +133,8 @@ export interface DiffEvent {
   ts: number;
   impulses: ImpulseRow[];
   removed: string[];
+  hourMoves: HourMoveRow[];
+  removedHourMoves: string[];
   /** Breakout rows that changed, and the ones that left (`SYMBOL:side`). */
   breakouts: BreakoutRow[];
   removedBreakouts: string[];
@@ -145,6 +163,10 @@ export const impulseRow = z.object({
   // a server from before ticket 12 sends no RVOL column
   rvol5m: z.number().nullable().default(null),
 });
+const hourMoveRow = z.object({
+  id: z.string(), symbol: z.string(), side, state: z.enum(["active", "tail"]), m60Pct: z.number(), since: z.number(),
+  tailSince: z.number().nullable(), oiChg15mPct: z.number().nullable(),
+});
 export const breakoutRow = z.object({
   id: z.string(),
   symbol: z.string(),
@@ -167,6 +189,8 @@ const warmupStatus = z.object({ ready: z.number(), total: z.number() });
 // A server from before ticket 12 sends no breakouts and no warm-up, read as none
 export const snapshotEvent = tickersEvent.extend({
   impulses: z.array(impulseRow).default([]),
+  // a server from before ticket 54 sends no hour moves
+  hourMoves: z.array(hourMoveRow).default([]),
   breakouts: z.array(breakoutRow).default([]),
   warmup: warmupStatus.default({ ready: 0, total: 0 }),
   // a server from before ticket 27 sends no rating
@@ -183,6 +207,8 @@ export const diffEvent = z.object({
   ts: z.number(),
   impulses: z.array(impulseRow).default([]),
   removed: z.array(z.string()).default([]),
+  hourMoves: z.array(hourMoveRow).default([]),
+  removedHourMoves: z.array(z.string()).default([]),
   breakouts: z.array(breakoutRow).default([]),
   removedBreakouts: z.array(z.string()).default([]),
   warmup: warmupStatus.optional(),

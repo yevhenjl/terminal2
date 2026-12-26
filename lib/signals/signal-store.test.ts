@@ -10,9 +10,9 @@ const row = (symbol: string, over: Partial<ImpulseRow> = {}): ImpulseRow => ({
 test("snapshot sets the rows, diff updates and removes them", () => {
   const store = new SignalStore();
   store.applySnapshot({ impulses: [row("A"), row("B")] });
-  store.applyDiff({ ts: 2, impulses: [row("A", { state: "tail", tailSince: 2 }), row("C")], removed: ["B"], breakouts: [], removedBreakouts: [] });
+  store.applyDiff({ ts: 2, hourMoves: [], removedHourMoves: [], impulses: [row("A", { state: "tail", tailSince: 2 }), row("C")], removed: ["B"], breakouts: [], removedBreakouts: [] });
   expect(store.getImpulses().map((r) => [r.symbol, r.state]).sort()).toEqual([["A", "tail"], ["C", "active"]]);
-  store.applyDiff({ ts: 3, impulses: [row("C", { state: "expired" })], removed: [], breakouts: [], removedBreakouts: [] });
+  store.applyDiff({ ts: 3, hourMoves: [], removedHourMoves: [], impulses: [row("C", { state: "expired" })], removed: [], breakouts: [], removedBreakouts: [] });
   expect(store.getImpulses().map((r) => r.symbol)).toEqual(["A"]);
 });
 
@@ -55,7 +55,7 @@ test("Breakout rows: snapshot, diff by SYMBOL:side, warm-up status", () => {
   store.applySnapshot({ impulses: [], breakouts: [breakout("A"), breakout("A", { side: "short", level: 90 })], warmup: { ready: 3, total: 10 } });
   expect(store.getBreakouts()).toHaveLength(2);
   expect(store.getWarmup()).toEqual({ ready: 3, total: 10 });
-  store.applyDiff({ ts: 2, impulses: [], removed: [], breakouts: [breakout("B", { state: "preparing" })], removedBreakouts: ["A:short"], warmup: { ready: 10, total: 10 } });
+  store.applyDiff({ ts: 2, hourMoves: [], removedHourMoves: [], impulses: [], removed: [], breakouts: [breakout("B", { state: "preparing" })], removedBreakouts: ["A:short"], warmup: { ready: 10, total: 10 } });
   expect(store.getBreakouts().map((r) => `${r.symbol}:${r.side}`).sort()).toEqual(["A:long", "B:long"]);
   expect(store.getWarmup()).toEqual({ ready: 10, total: 10 });
 });
@@ -119,4 +119,20 @@ test("ended plans: `reversal` sends the whole list when it changed, and says not
   expect(store.getEndedPlans()).toEqual([ended("B")]);
   store.applySnapshot({ impulses: [] });
   expect(store.getEndedPlans()).toEqual([]);
+});
+
+test("hour moves come with the snapshot and change with `diff`; one hides behind the Impulse of its side and is back after it", () => {
+  const store = new SignalStore();
+  const move = { id: "m", symbol: "MEUSDT", side: "long" as const, state: "active" as const, m60Pct: 10.4, since: 1, tailSince: null, oiChg15mPct: null };
+  const impulse = { id: "i", symbol: "MEUSDT", side: "long" as const, state: "active" as const, m5Pct: 5, r5Pct: 5, since: 2, tailSince: null, oiChg15mPct: null, rvol5m: null };
+  const diff = { ts: 0, impulses: [], removed: [], hourMoves: [], removedHourMoves: [], breakouts: [], removedBreakouts: [] };
+  store.applySnapshot({ impulses: [], hourMoves: [move] });
+  expect(store.getHourMoves()).toEqual([move]);
+  expect(activeCount([...store.getImpulses(), ...store.getHourMoves()])).toBe(1);
+  store.applyDiff({ ...diff, impulses: [impulse] });
+  expect(store.getHourMoves()).toEqual([]);
+  store.applyDiff({ ...diff, impulses: [{ ...impulse, side: "short", m5Pct: -5 }] });
+  expect(store.getHourMoves()).toEqual([move]);
+  store.applyDiff({ ...diff, removedHourMoves: ["MEUSDT"] });
+  expect(store.getHourMoves()).toEqual([]);
 });

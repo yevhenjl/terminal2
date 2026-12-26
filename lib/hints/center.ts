@@ -3,7 +3,7 @@ import type { ReversalRow } from "@/lib/reversal/events";
 import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import type { Hint, Settings } from "@/lib/types";
 import { derivedHolds } from "./derived";
-import { hintRuleSettings, severityRank } from "./rules";
+import { hintRuleSettings, isMarketWide, severityRank } from "./rules";
 
 const CFG = DEFAULTS.hints;
 
@@ -30,7 +30,7 @@ interface Entry {
 /**
  * The page's Hints (PRD §11.1): which cards are on the chart, and the session's history behind the bell. Server Hints
  * of other symbols wait aside until the trader opens their symbol; then they join the history, and show as cards if
- * they still would. A fired Price Alert (H27) and a pump at a 4h level (H28) do not wait.
+ * they still would. A fired Price Alert (H27) and the news of the whole market (H28, H33) do not wait.
  */
 export class HintCenter {
   /** Oldest first. */
@@ -87,7 +87,7 @@ export class HintCenter {
     this.refresh();
   }
 
-  /** `watches`: the coins whose pumps (H28) are told on every chart, all or the favorites (`notify.favoritesOnly`). */
+  /** `watches`: the coins whose moves (H28, H33) are told on every chart, all or the favorites (`notify.favoritesOnly`). */
   configure(settings: Settings["hints"], watches: (symbol: string) => boolean = () => true): void {
     this.settings = settings;
     this.watches = watches;
@@ -134,15 +134,15 @@ export class HintCenter {
 
   /**
    * About the chart's symbol, or for whatever chart is open: a fired alert, which the trader set to be called back to its
-   * symbol, and a pump at a 4h level, which is news of the whole market.
+   * symbol, and a pump at a 4h level or 10% within an hour, which are news of the whole market.
    */
   private isHere({ ruleId, symbol }: Hint): boolean {
-    return symbol === this.symbol || ruleId === "H27" || (ruleId === "H28" && this.watches(symbol));
+    return symbol === this.symbol || ruleId === "H27" || (isMarketWide(ruleId) && this.watches(symbol));
   }
 
-  /** The newest Hints; pumps of other coins do not push out a critical card that would be there without them. */
+  /** The newest Hints; moves of other coins do not push out a critical card that would be there without them. */
   private cards(open: readonly Hint[]): Hint[] {
-    const own = open.filter((h) => h.ruleId !== "H28" || h.symbol === this.symbol);
+    const own = open.filter((h) => !isMarketWide(h.ruleId) || h.symbol === this.symbol);
     const kept = own.slice(0, CFG.maxVisible).filter((h) => h.severity === "critical");
     const rest = open.filter((h) => !kept.includes(h)).slice(0, CFG.maxVisible - kept.length);
     return open.filter((h) => kept.includes(h) || rest.includes(h));

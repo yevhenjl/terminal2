@@ -22,7 +22,11 @@ export interface ImpulseMetrics {
 
 /** The window of one symbol: feeds the deques and reads M↑₅ / M↓₅ / range for the current price. */
 export class ImpulseWindow {
-  private readonly window = new MinMaxWindow(CFG.windowSec);
+  private readonly window: MinMaxWindow;
+
+  constructor(private readonly windowSec: number = CFG.windowSec) {
+    this.window = new MinMaxWindow(windowSec);
+  }
 
   push(sec: number, price: number): void {
     this.window.push(sec, price);
@@ -34,7 +38,7 @@ export class ImpulseWindow {
    */
   rebuild(nowSec: number, priceAt: (sec: number) => number | null): void {
     this.window.clear();
-    for (let sec = nowSec - CFG.windowSec; sec < nowSec; sec++) {
+    for (let sec = nowSec - this.windowSec; sec < nowSec; sec++) {
       const price = priceAt(sec);
       if (price !== null) this.window.push(sec, price);
     }
@@ -65,7 +69,7 @@ export class ImpulseWindow {
  * `volatility`: the window's range ≥ 5%, even if the price has come back; the side is the direction
  * of the later extreme (a low after the high is a move down), the move is the range with that sign.
  */
-export function impulseCondition(m: ImpulseMetrics, mode: ImpulseMode, thresholdPct = CFG.pct5m): { side: Side; movePct: number } | null {
+export function impulseCondition(m: ImpulseMetrics, mode: ImpulseMode, thresholdPct: number = CFG.pct5m): { side: Side; movePct: number } | null {
   if (mode === "volatility") {
     if (m.rangePct < thresholdPct) return null;
     const side: Side = m.maxSec >= m.minSec ? "long" : "short";

@@ -9,9 +9,9 @@ import type { InPlayEvent } from "@/lib/in-play/events";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
-import type { BreakoutRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
+import type { BreakoutRow, HourMoveRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import type { SignalHistories } from "@/lib/signals/history";
-import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
+import { minutesAgo, movePct, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
 import { InPlayTable } from "./in-play-table";
 import { PumpsTable } from "./pumps-table";
@@ -19,10 +19,13 @@ import { TopTable } from "./top-table";
 
 export type RecommendedTab = "top" | "inPlay" | "pumps" | "impulse" | "breakoutLong" | "breakoutShort";
 
+const NO_MOVES: readonly HourMoveRow[] = [];
 const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
 export interface RecommendedPanelProps {
   impulses: readonly ImpulseRow[];
+  /** «10% за час», on the Impulse tab under a mark of their own. */
+  hourMoves?: readonly HourMoveRow[];
   breakouts?: readonly BreakoutRow[];
   /** Reversal Setups, for the «Разворот» column of the Impulse tab. */
   reversals?: readonly ReversalRow[];
@@ -115,7 +118,7 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, history, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, hourMoves = NO_MOVES, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, history, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -127,7 +130,7 @@ export function RecommendedPanel({
   const latestSelect = useRef(onSelect);
   useEffect(() => { latestSelect.current = onSelect; });
   const selectPump = useCallback((symbol: string) => latestSelect.current(symbol), []);
-  const impulseRows = useMemo(() => sortImpulses(impulses), [impulses]);
+  const impulseRows = useMemo(() => sortImpulses<ImpulseRow | HourMoveRow>([...impulses, ...hourMoves]), [impulses, hourMoves]);
   const scores = rating.scores;
   const longRows = useMemo(() => sortBreakouts(breakouts, "long", scores), [breakouts, scores]);
   const shortRows = useMemo(() => sortBreakouts(breakouts, "short", scores), [breakouts, scores]);
@@ -183,7 +186,7 @@ export function RecommendedPanel({
       ) : tab === "pumps" ? (
         <PumpsTable activeSymbol={activeSymbol} onSelect={selectPump} />
       ) : tab === "impulse" ? (
-        <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onOpenImpulse} />
+        <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onOpen={(row) => ("m60Pct" in row ? onSelect : onOpenImpulse)(row.symbol)} />
       ) : (
         <BreakoutTable
           side={tab === "breakoutLong" ? "long" : "short"}
@@ -198,15 +201,15 @@ export function RecommendedPanel({
   );
 }
 
-function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onSelect }: {
-  rows: ImpulseRow[]; reversals: readonly ReversalRow[]; scores: Scores; now: number; activeSymbol: string; onSelect: (symbol: string) => void;
+function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onOpen }: {
+  rows: (ImpulseRow | HourMoveRow)[]; reversals: readonly ReversalRow[]; scores: Scores; now: number; activeSymbol: string; onOpen: (row: ImpulseRow | HourMoveRow) => void;
 }) {
   return (
     <>
       <div className={`${IMPULSE_COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
         <span>Символ</span>
         <span title="Направление">Напр.</span>
-        <span className="text-right">M₅</span>
+        <span className="text-right" title="Ход за 5 минут; у строк «1ч» — за 60 минут">M₅</span>
         <span className="text-right">R₅</span>
         <span className="text-right" title="Объём текущей 5m-свечи (прогноз к закрытию) к среднему за 20 свечей">RVOL</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут">ΔOI 15м</span>
@@ -217,24 +220,27 @@ function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onSelect }: 
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label="Импульс ≥5%/5m">
         {rows.map((row) => {
           const tail = row.state === "tail";
+          const hour = "m60Pct" in row;
           const color = tail ? "text-muted-foreground" : row.side === "long" ? "text-emerald-400" : "text-red-400";
           return (
             <div
               key={row.symbol}
               role="row"
               tabIndex={-1}
-              data-testid="impulse-row"
+              data-testid={hour ? "hour-move-row" : "impulse-row"}
               data-symbol={row.symbol}
               data-state={row.state}
               aria-current={row.symbol === activeSymbol ? "true" : undefined}
-              onClick={() => onSelect(row.symbol)}
+              onClick={() => onOpen(row)}
               className={`${IMPULSE_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${tail ? "opacity-60" : ""}`}
             >
-              <span className="truncate font-medium">⚡ {tickerOf(row.symbol)}</span>
+              <span className="truncate font-medium">
+                {hour ? <span className="font-normal text-sky-400" title="Ход от 10% за час. Дальше такие монеты идут и разворачиваются одинаково часто">1ч</span> : "⚡"} {tickerOf(row.symbol)}
+              </span>
               <span className={color}>{row.side === "long" ? "▲ вверх" : "▼ вниз"}</span>
-              <span className={`text-right font-mono tabular-nums ${color}`}>{formatPct(row.m5Pct)}</span>
-              <span className="text-right font-mono text-muted-foreground tabular-nums">{formatPct(row.r5Pct)}</span>
-              <span className="text-right font-mono tabular-nums" data-testid="impulse-rvol">{formatRvol(row.rvol5m)}</span>
+              <span className={`text-right font-mono tabular-nums ${color}`}>{formatPct(movePct(row))}</span>
+              <span className="text-right font-mono text-muted-foreground tabular-nums">{hour ? "—" : formatPct(row.r5Pct)}</span>
+              <span className="text-right font-mono tabular-nums" data-testid="impulse-rvol">{formatRvol(hour ? null : row.rvol5m)}</span>
               <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg15mPct)}`} data-testid="impulse-oi">
                 {row.oiChg15mPct === null ? "нет данных" : formatPct(row.oiChg15mPct)}
               </span>
@@ -248,7 +254,7 @@ function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onSelect }: 
         })}
         {rows.length === 0 && (
           <p className="p-4 text-xs text-muted-foreground" data-testid="impulse-empty">
-            Сейчас нет монет, прошедших ≥5% за 5 минут
+            Сейчас нет монет, прошедших ≥5% за 5 минут или ≥10% за час
           </p>
         )}
       </div>

@@ -59,7 +59,7 @@ export interface HintSpec {
   sound: boolean;
 }
 
-/** The rules that exist so far; later tickets add theirs. H01–H05, H23–H25 and H27 are derived from Market Events (`derived.ts`), H28 comes from `lib/screener/pump-levels.ts`. */
+/** The rules that exist so far; later tickets add theirs. H01–H05, H23–H25 and H27 are derived from Market Events (`derived.ts`), H28 comes from `lib/screener/pump-levels.ts`, H33 from `lib/screener/hour-move.ts`. */
 export const HINT_CATALOG = {
   H01: { severity: "warning", scope: "server", title: "Возможен пробой вверх", sound: true },
   H02: { severity: "warning", scope: "server", title: "Возможен пробой вниз", sound: true },
@@ -97,7 +97,12 @@ export const HINT_CATALOG = {
   H28: { severity: "warning", scope: "server", title: "Памп дошёл до 4ч уровня (любая монета)", sound: true },
   H29: { severity: "warning", scope: "client", title: "Плотность уже снимали", sound: true },
   H30: { severity: "info", scope: "client", title: "Возврат к пробитой 4ч наклонной (при включённых наклонных)", sound: false },
+  // silent: as H05, it loses nothing by waiting for a look, and there are about 18 a day more than Impulses
+  H33: { severity: "warning", scope: "server", title: "Ход от 10% за час (любая монета)", sound: false },
 } as const satisfies Record<string, HintSpec>;
+
+/** Hints about any coin of the market, not the chart's: a card on every chart that opens the coin, and a browser notification. */
+export const isMarketWide = (ruleId: string): boolean => ruleId === "H28" || ruleId === "H33";
 
 export type HintRuleId = keyof typeof HINT_CATALOG;
 export const HINT_RULE_IDS = Object.keys(HINT_CATALOG) as HintRuleId[];

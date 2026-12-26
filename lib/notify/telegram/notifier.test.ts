@@ -79,6 +79,19 @@ test("only critical by default, so no Breakout and no Impulse; the severity, fav
   expect(told({ notify: { ...defaultSettings().notify, favoritesOnly: true } })).toEqual(["Каскад"]);
 });
 
+test("10% within an hour (H33) goes only to a chat set to warnings, whatever the SR of its coin, and names the coin once", () => {
+  const move = makeHint({ ruleId: "H33", ts, symbol: "MEUSDT", tf: "5m", payload: { symbol: "MEUSDT", side: "long", pct: 10.2 } });
+  const told = (over: Partial<Settings>) => {
+    const { hint, texts } = setup(over);
+    hint(move);
+    return texts();
+  };
+  expect(told({})).toEqual([]);
+  const [text] = told(fromWarning);
+  expect(text).toContain("<b>MEUSDT</b>: +10.2% за час");
+  expect(text.split("\n")[0].match(/MEUSDT/g)).toHaveLength(1);
+});
+
 test("a plan's cancellation goes when its Trigger did; a plan that does not pay its costs is left out", () => {
   const plan = (ruleId: "H24" | "H25", id: string, extra: object = {}) => makeHint({
     ruleId, ts, symbol: "BTCUSDT", tf: "1m", eventId: `${id}:${ruleId === "H24" ? "trigger" : "cancelled"}`, ...(ruleId === "H24" && { severity: "critical" }),

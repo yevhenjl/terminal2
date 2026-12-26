@@ -22,7 +22,7 @@ function compose(icon: string, parts: readonly string[], symbol: string, tf: TF 
 export function hintMessage(hint: Hint, sr: number | undefined, baseUrl: string): (lateMin: number) => string {
   const { ruleId, symbol, tf, severity, payload } = hint;
   const parts: string[] = [];
-  // the text of a market-wide Hint (H28) names the coin itself
+  // the text of a market-wide Hint (H28, H33) names the coin itself
   if (!hint.text.includes(symbol)) parts.push(tf ? `${symbol} ${tf}` : symbol);
   // H03's own text gives no side: on the chart its marker shows it
   const confirmed = ruleId === "H03";

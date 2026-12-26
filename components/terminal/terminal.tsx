@@ -112,7 +112,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
   const closePanel = useCallback(() => showPanel(null), [showPanel]);
   // «Рекомендуемые» and the gear share the space over the chart: one panel at a time
   const toggleRecommended = useCallback(() => showPanel(panel === "recommended" ? null : "recommended"), [panel, showPanel]);
-  const { impulses, breakouts, reversals, endedPlans, warmup, pulse } = useSignals();
+  const { impulses, hourMoves, breakouts, reversals, endedPlans, warmup, pulse } = useSignals();
   const rating = useRating();
   const inPlay = useInPlay();
   const signalHistory = useSignalHistory(settings);
@@ -455,7 +455,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           )}
           {panel === "recommended" && (
             <RecommendedPanel
-              impulses={impulses} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} inPlay={inPlay} history={signalHistory} activeSymbol={symbol}
+              impulses={impulses} hourMoves={hourMoves} breakouts={breakouts} reversals={reversals} warmup={warmup} rating={rating} inPlay={inPlay} history={signalHistory} activeSymbol={symbol}
               onSelect={openSymbol} onOpenImpulse={openImpulse} onOpenBreakout={openBreakout} onClose={closePanel}
             />
           )}
@@ -468,7 +468,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
           <div className="min-h-0 flex-1">
             <AssetList activeSymbol={symbol} onSelect={openSymbol} favorites={settings.favorites} onFavoritesChange={setFavorites} badges={badges} />
           </div>
-          <RecommendedButton count={activeCount(impulses, breakouts)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
+          <RecommendedButton count={activeCount([...impulses, ...hourMoves], breakouts)} pulse={pulse} open={panel === "recommended"} onToggle={toggleRecommended} />
           <TradeTape store={tape} />
         </aside>
       </div>

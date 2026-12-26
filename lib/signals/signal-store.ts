@@ -1,5 +1,5 @@
 import type { EndedPlan, ReversalEvent, ReversalRow } from "@/lib/reversal/events";
-import type { BreakoutRow, DiffEvent, ImpulseRow, SignalEvent, SnapshotEvent, WarmupStatus } from "@/lib/screener/events";
+import type { BreakoutRow, DiffEvent, HourMoveRow, ImpulseRow, SignalEvent, SnapshotEvent, WarmupStatus } from "@/lib/screener/events";
 import type { Side } from "@/lib/types";
 
 /**
@@ -10,6 +10,9 @@ import type { Side } from "@/lib/types";
 export class SignalStore {
   private readonly impulses = new Map<string, ImpulseRow>();
   private cache: ImpulseRow[] | null = [];
+  /** «10% за час» by symbol. */
+  private readonly hourMoves = new Map<string, HourMoveRow>();
+  private hourMoveCache: HourMoveRow[] | null = [];
   /** Breakout rows by `SYMBOL:side`. */
   private readonly breakouts = new Map<string, BreakoutRow>();
   private breakoutCache: BreakoutRow[] | null = [];
@@ -37,6 +40,10 @@ export class SignalStore {
 
   getImpulses = (): ImpulseRow[] => (this.cache ??= [...this.impulses.values()]);
 
+  /** Without the coins whose Impulse of the same side is in the table: that row says more. */
+  getHourMoves = (): HourMoveRow[] =>
+    (this.hourMoveCache ??= [...this.hourMoves.values()].filter((r) => this.impulses.get(r.symbol)?.side !== r.side));
+
   getBreakouts = (): BreakoutRow[] => (this.breakoutCache ??= [...this.breakouts.values()]);
 
   getReversals = (): ReversalRow[] => (this.reversalCache ??= [...this.reversals.values()]);
@@ -50,9 +57,11 @@ export class SignalStore {
 
   getLastSignal = (): SignalEvent["signal"] | null => this.lastSignal;
 
-  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "breakouts" | "reversals" | "endedPlans" | "warmup">>): void {
+  applySnapshot(event: Pick<SnapshotEvent, "impulses"> & Partial<Pick<SnapshotEvent, "hourMoves" | "breakouts" | "reversals" | "endedPlans" | "warmup">>): void {
     this.impulses.clear();
     for (const row of event.impulses) if (row.state !== "expired") this.impulses.set(row.symbol, row);
+    this.hourMoves.clear();
+    for (const row of event.hourMoves ?? []) this.hourMoves.set(row.symbol, row);
     this.breakouts.clear();
     for (const row of event.breakouts ?? []) if (row.state !== "expired") this.breakouts.set(breakoutKey(row), row);
     this.reversals.clear();
@@ -77,6 +86,8 @@ export class SignalStore {
       if (row.state === "expired") this.impulses.delete(row.symbol);
       else this.impulses.set(row.symbol, row);
     }
+    for (const symbol of event.removedHourMoves) this.hourMoves.delete(symbol);
+    for (const row of event.hourMoves) this.hourMoves.set(row.symbol, row);
     for (const key of event.removedBreakouts) this.breakouts.delete(key);
     for (const row of event.breakouts) {
       if (row.state === "expired") this.breakouts.delete(breakoutKey(row));
@@ -101,6 +112,7 @@ export class SignalStore {
 
   private changed(): void {
     this.cache = null;
+    this.hourMoveCache = null;
     this.breakoutCache = null;
     this.emit();
   }
@@ -113,10 +125,10 @@ export class SignalStore {
 export const breakoutKey = (row: Pick<BreakoutRow, "symbol" | "side">): string => `${row.symbol}:${row.side}`;
 
 /**
- * What the counter on the «Рекомендуемые» button shows (PRD §9): active Impulse rows plus Breakouts that are
+ * What the counter on the «Рекомендуемые» button shows (PRD §9): active rows of the «Импульс» tab plus Breakouts that are
  * breaking or confirmed («Готовится» and «Ложный пробой» are not something to act on now).
  */
-export function activeCount(rows: readonly ImpulseRow[], breakouts: readonly BreakoutRow[] = []): number {
+export function activeCount(rows: readonly Pick<ImpulseRow | HourMoveRow, "state">[], breakouts: readonly BreakoutRow[] = []): number {
   return rows.filter((r) => r.state === "active").length
     + breakouts.filter((b) => b.state === "breaking" || b.state === "confirmed").length;
 }
@@ -156,12 +168,15 @@ export function signalBadges(impulses: readonly ImpulseRow[], breakouts: readonl
 }
 
 /**
- * The «Импульс ≥5%/5m» tab order (PRD §10.2): signal time, newest first, then the larger |M₅|;
+ * The «Импульс ≥5%/5m» tab order (PRD §10.2), hour moves among the Impulses: signal time, newest first, then the larger move;
  * the symbol last, so the order is stable.
  */
-export function sortImpulses(rows: readonly ImpulseRow[]): ImpulseRow[] {
-  return [...rows].sort((a, b) => b.since - a.since || Math.abs(b.m5Pct) - Math.abs(a.m5Pct) || a.symbol.localeCompare(b.symbol));
+export function sortImpulses<T extends ImpulseRow | HourMoveRow>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => b.since - a.since || Math.abs(movePct(b)) - Math.abs(movePct(a)) || a.symbol.localeCompare(b.symbol));
 }
+
+/** M₅ of an Impulse, the move of the hour of an hour move. */
+export const movePct = (row: ImpulseRow | HourMoveRow): number => ("m60Pct" in row ? row.m60Pct : row.m5Pct);
 
 /** Whole minutes since the signal, for «сигнал X мин назад». */
 export function minutesAgo(since: number, now: number): number {

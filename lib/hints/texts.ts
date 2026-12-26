@@ -56,6 +56,8 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
   H27: (p) => p.tf === undefined
     ? `Алерт ${p.symbol}: цена ${num(p.price)} ${p.side === "long" ? "▲" : "▼"}`
     : `Алерт ${p.symbol}: закрытие ${p.tf} ${p.side === "long" ? "выше" : "ниже"} ${num(p.price)}`,
+  // no word of what comes next: such a move went on and turned back equally often
+  H33: (p) => `${p.symbol}: ${signed(p.pct, 1)}% за час`,
   // most of a pump's first levels are behind it when it is recognised: «дошёл» would be wrong of a price far above one
   H30: (p) => `Цена вернулась к пробитой 4ч наклонной ${num(p.price)} (${touchesText(Number(p.touches))})`,
   H28: (p) => {
