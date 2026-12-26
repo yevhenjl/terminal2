@@ -202,3 +202,33 @@ test("over a plan that ended it stands alone too: the reason stays, the grey pla
   await page.keyboard.press("Escape");
   await expect(chart(page)).toHaveAttribute("data-plan", / ended$/);
 });
+
+test("«Одним тейком»: one line that the buttons and a drag move, and «Записать» sends the plan as drawn", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  await mockPumpFade(page, { settings: { fibShow: true, exitMode: "single" } });
+  await page.route("**/api/trades", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ status: 201, json: { trade: { kind: "market", entry: 104.71 } } });
+  });
+  await page.goto("/");
+  await expect(chart(page)).toHaveAttribute("data-source", "network");
+  const [x, toY] = [await closedCandleX(page), await priceToY(page)];
+  await shiftClick(page, x, toY(104.8));
+  await page.mouse.click(x - 60, toY(105.3));
+  await expect(chart(page)).toHaveAttribute("data-plan", /^short /);
+
+  // entry, stop and the only take
+  const [entry, sl, tp, more] = await drawn(page);
+  expect(more).toBeUndefined();
+  await expect(page.getByTestId("plan-rr")).toHaveText(/^2\.0\d$/);
+  await expect(page.getByTestId("plan-exit")).toContainText("весь объём на TP");
+  await expect(page.getByTestId("check-tp1")).toContainText("нужно 33% сделок");
+  await page.getByTestId("calculator-take-r").getByRole("button", { name: "3R" }).click();
+  await expect(page.getByTestId("plan-rr")).toHaveText(/^3\.0\d$/);
+  expect((await drawn(page))[2]).toBeLessThan(tp);
+
+  await page.getByTestId("calculator-record").getByRole("button", { name: "Записать" }).click();
+  await expect(page.getByTestId("calculator-record")).toContainText("Записано, вход по рынку 104.71");
+  const shown = (await drawn(page))[2];
+  expect(sent).toEqual([expect.objectContaining({ symbol: "PUMPUSDT", side: "short", entry, sl, tp: [shown, shown, shown], exit: "single" })]);
+});

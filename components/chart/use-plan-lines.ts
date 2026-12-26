@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { tfMs } from "@/lib/chart/countdown";
 import type { EndedPlan } from "@/lib/reversal/events";
-import { dragLine, linePrice, sameLevels, takeToDrag, type ChartPlan, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
+import { dragLine, linePrice, planLines, sameLevels, takeToDrag, type ChartPlan, type PlanEdits, type PlanLine } from "@/lib/reversal/plan-lines";
 import { isGrey, type PlanPrimitive } from "@/lib/reversal/plan-primitive";
 import type { TF } from "@/lib/types";
 
@@ -53,7 +53,7 @@ export function usePlanLines({ containerRef, chartRef, seriesRef, planRef, symbo
       // Read by the e2e tests: the plan itself is drawn on the canvas
       if (!containerRef.current) return;
       containerRef.current.dataset.plan = plan
-        ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp].join(" ")}${past ? " ended" : cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
+        ? `${plan.side} ${[plan.entry, plan.sl, ...plan.tp.slice(0, planLines(plan).length - 1)].join(" ")}${past ? " ended" : cancelled ? " cancelled" : isGrey(plan) ? " grey" : ""}` : "";
       containerRef.current.dataset.planTrigger = trigger ? String(trigger.price) : "";
       containerRef.current.dataset.planEntry = entry ? String(entry.price) : "";
     };

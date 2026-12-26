@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Candle } from "@/lib/types";
 import { atr5, M5_MS, recentLegs } from "./leg";
-import { manualPlan, type ManualInput } from "./manual";
+import { manualPlan, singleTake, type ManualInput } from "./manual";
 import { minuteLevels, paysOff, tradePlan } from "./plan";
 import { candlesAt, MIN, priceAt, PUMP_AT, type Shape } from "./testing/pump-fade";
 import { ReversalTracker } from "./tracker";
@@ -116,4 +116,23 @@ test("the average 1m candle before the entry goes with the plan, by a leg or in 
   const inR = manualPlan({ ...RULES, spreadBps: null, candles5m, candles1m: market.candles1m, entryT: market.entryT, entry: 100, sl: 99 })!;
   expect(inR).toMatchObject({ takes: "r", plan: { atr1m: known } });
   expect(manualPlan({ ...market, candles1m: [], ...RULES, entry: 104.8, sl: 105.4 })!.plan.atr1m).toBeNull();
+});
+
+test("«Одним тейком»: one take of 2R after costs whatever leg or zone there is, held for 4 hours", () => {
+  const market = at(24);
+  const zones = [{ lo: 103, hi: 103.2, role: "S" as const, strength: 7 }];
+  const { plan, takes } = manualPlan({ ...market, ...RULES, zones, entry: 104.8, sl: 105.4, exitMode: "single" })!;
+  expect(takes).toBe("single");
+  // c = 0.0014 · 104.8 = 0.14672, the risk 0.74672: 104.8 − 2 · 0.74672 − 0.14672 = 103.15984, and the first tick past it
+  expect(plan).toMatchObject({ side: "short", exit: "single", tp: [103.15, 103.15, 103.15], timeStopBars: 48 });
+  expect(plan.rrNet[0]).toBeGreaterThanOrEqual(2);
+  expect(plan.rrNet[0]).toBeLessThan(2.02);
+  expect(paysOff(plan)).toBe(true);
+  expect(manualPlan({ ...market, ...RULES, entry: 104.8, sl: 105.4, exitMode: "split" })!.plan.exit).toBeUndefined();
+});
+
+test("a single take of any R stands on the first tick that gives it after costs", () => {
+  const costs = { feeBps: 10, spreadBps: null, slippageBps: 3 };
+  expect(singleTake({ side: "long", entry: 100, sl: 99, costs }, 1, "0.01")).toEqual([101.27, 101.27, 101.27]);
+  expect(singleTake({ side: "long", entry: 100, sl: 99, costs }, 3, "0.01")[0]).toBe(103.53);
 });

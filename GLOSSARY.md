@@ -93,6 +93,10 @@ A 1m candle close that breaks the last higher low (or lower high) near point B, 
 **Trade Plan**:
 The entry, stop, three take-profits, position size and cost-adjusted R:R that the terminal draws for a Reversal Setup or a manual Shift+click. It is displayed only and never executed. UI «план сделки».
 
+**Trade Journal**:
+Trade Plans of the manual calculator that the trader recorded; the server follows each to its end and compares it with the same trade on other coins. No order is sent. UI «Журнал».
+_Avoid_: signal journal (the `signals` table), backtest
+
 ## Chart overlays
 
 **Fib Extension / Fib Retracement**:

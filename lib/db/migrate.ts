@@ -188,6 +188,20 @@ export const MIGRATIONS: readonly Migration[] = [
       checked_ts INTEGER NOT NULL
     ) WITHOUT ROWID`,
   },
+  {
+    id: 11,
+    // «Журнал»: the recorded plans of the manual calculator (`JournalTrade`), the whole of one in `data`. `compared`: the same
+    // trade on other coins was counted
+    sql: `CREATE TABLE trades (
+      id         TEXT PRIMARY KEY,
+      symbol     TEXT NOT NULL,
+      created_ts INTEGER NOT NULL,
+      state      TEXT NOT NULL,
+      compared   INTEGER NOT NULL,
+      data       TEXT NOT NULL
+    );
+    CREATE INDEX trades_created_ts ON trades (created_ts)`,
+  },
 ];
 
 /** Applies the migrations that have not run yet, each in its own transaction. Safe to call on every start. */

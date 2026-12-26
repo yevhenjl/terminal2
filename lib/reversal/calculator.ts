@@ -4,7 +4,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
 import { scoredZones, type ScoredZone } from "@/lib/levels/zones";
-import type { Candle, HtfTF, TF } from "@/lib/types";
+import type { Candle, HtfTF, Settings, TF } from "@/lib/types";
 import { M5_MS } from "./leg";
 import { manualPlan, type ManualPlan } from "./manual";
 import type { ChartPlan, PlanEdits } from "./plan-lines";
@@ -144,11 +144,11 @@ export class PositionCalculator {
   }
 }
 
-/** The plan of the calculator with the trader's current risk and fee; null before the stop, the candles, or without ATR₅. */
-export function calculatorPlan({ entry, sl, market }: CalculatorState, { riskUsdt, takerFeeBps }: { riskUsdt: number; takerFeeBps: number }): ManualPlan | null {
+/** The plan of the calculator with the trader's current risk, fee and way out; null before the stop, the candles, or without ATR₅. */
+export function calculatorPlan({ entry, sl, market }: CalculatorState, { riskUsdt, takerFeeBps, exitMode }: Pick<Settings, "riskUsdt" | "takerFeeBps"> & Partial<Pick<Settings, "exitMode">>): ManualPlan | null {
   if (sl === null || typeof market === "string") return null;
   return manualPlan({
-    entry: entry.price, entryT: entry.t, sl, tickSize: entry.tickSize, spreadBps: entry.spreadBps, takerFeeBps, riskUsdt,
+    entry: entry.price, entryT: entry.t, sl, tickSize: entry.tickSize, spreadBps: entry.spreadBps, takerFeeBps, riskUsdt, exitMode,
     candles5m: market.candles5m, candles1m: market.candles1m ?? [], zones: market.zones ?? [],
   });
 }

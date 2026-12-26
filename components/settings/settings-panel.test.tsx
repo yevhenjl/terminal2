@@ -230,3 +230,11 @@ test("«Откат импульса» is off by default and switched by itself, 
   fireEvent.click(box);
   expect(onChange).toHaveBeenCalledWith({ impulsePullback: true });
 });
+
+test("the way out of the calculator's plan: in parts by default, or with one take", () => {
+  const { onChange } = setup();
+  const select = screen.getByLabelText<HTMLSelectElement>("Калькулятор: выход");
+  expect(select.value).toBe("split");
+  fireEvent.change(select, { target: { value: "single" } });
+  expect(onChange).toHaveBeenCalledWith({ exitMode: "single" });
+});

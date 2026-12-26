@@ -27,6 +27,8 @@ import { LongShortRatios } from "./long-short";
 import { loadFundingInfo } from "./funding-info";
 import { AlertStore } from "@/lib/alerts/store";
 import { AlertWatcher } from "@/lib/alerts/watcher";
+import { TradeJournal } from "@/lib/trades/journal";
+import { TradeStore } from "@/lib/trades/store";
 import { ArchiveLoader } from "@/lib/backtest/archive/loader";
 import { weightsOfE } from "@/lib/backtest/plan-history";
 import { BacktestRunner } from "@/lib/backtest/runner";
@@ -81,6 +83,7 @@ interface Runtime {
   liquidations: LiquidationStore | null;
   hints: HintJournal | null;
   alerts: AlertWatcher | null;
+  trades: TradeJournal | null;
   backtests: BacktestRunner | null;
   pumps: PumpService | null;
   /** Null when it is not configured, undefined before the first look. */
@@ -106,6 +109,7 @@ function runtime(): Runtime {
     liquidations: null,
     hints: null,
     alerts: null,
+    trades: null,
     backtests: null,
     pumps: null,
     telegram: undefined,
@@ -186,9 +190,29 @@ export function screenerEngine(): ScreenerEngine {
       },
       now: () => clock.exchangeNow(),
     });
+    const liquidations = new LiquidationTracker({ ws, store: liquidationStore });
+    const oiChange = (symbol: string, minutes: number) => bybitOi().changePct(symbol, minutes) ?? oiFallback().changePct(symbol, minutes);
+    let tradeStore: TradeStore | null = null;
+    rt.trades = new TradeJournal({
+      store: () => (tradeStore ??= new TradeStore(settingsDb())),
+      loadMinutes: async (symbol, startTime, limit) => {
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval: "1m", startTime: String(startTime), limit: String(limit) }, { weight: klinesWeight(limit) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} 1m answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
+      peers: () => rt.screener?.inPlaySymbols() ?? [],
+      context: (symbol) => ({
+        liquidated1m: { ...liquidations.lastMinute(symbol) }, oiPct: { 5: oiChange(symbol, 5), 15: oiChange(symbol, 15), 60: oiChange(symbol, 60) },
+        funding8hPct: rating.funding8hPct(symbol), longShort: longShortRatios().ratio(symbol),
+      }),
+      now: () => clock.exchangeNow(),
+    });
     rt.screener = new ScreenerEngine({
       ws,
       alerts: rt.alerts,
+      trades: rt.trades,
       now: () => clock.exchangeNow(),
       loadListed: async () => {
         const result = await getSymbols();
@@ -231,7 +255,7 @@ export function screenerEngine(): ScreenerEngine {
       rating,
       reversal,
       focus: () => focusStore().symbols(Date.now()),
-      liquidations: new LiquidationTracker({ ws, store: liquidationStore }),
+      liquidations,
     });
     let snapshots: RatingSnapshots | null = null;
     rt.screener.onEvent((event) => {
@@ -355,6 +379,12 @@ export function hintJournal(): HintJournal {
 export function alertWatcher(): AlertWatcher {
   screenerEngine();
   return runtime().alerts!;
+}
+
+/** «Журнал» of the manual plans: the screener feeds it, `/api/trades` records and reads. */
+export function tradeJournal(): TradeJournal {
+  screenerEngine();
+  return runtime().trades!;
 }
 
 /** Backtests (PRD §12.5), one at a time; one loader for all of them, because it paces its REST requests by itself. */

@@ -21,15 +21,18 @@ export type ChartPlan = Pick<ReversalRow, "id" | "symbol" | "state" | "plan" | "
 export const PLAN_LINES = ["sl", "tp1", "tp2", "tp3"] as const;
 export type PlanLine = (typeof PLAN_LINES)[number];
 
+/** The lines that this plan has: with one take there is nothing to tell TP2 and TP3 by. */
+export const planLines = ({ exit }: Pick<ReversalPlan, "exit">): readonly PlanLine[] => (exit === "single" ? ["sl", "tp1"] : PLAN_LINES);
+
 export type PlanLevels = Pick<ReversalPlan, "sl" | "tp">;
 
 export const linePrice = ({ sl, tp }: PlanLevels, line: PlanLine): number => (line === "sl" ? sl : tp[PLAN_LINES.indexOf(line) - 1]);
 
 /**
  * The levels with one line dragged to `price`: on the tick, the stop at least a tick on the losing side of the entry, the
- * takes at least one on the winning side and in their order (two may share a price).
+ * takes at least one on the winning side and in their order (two may share a price). An only take moves as a whole.
  */
-export function dragLine({ side, entry, sl, tp }: Pick<ReversalPlan, "side" | "entry" | "sl" | "tp">, line: PlanLine, price: number, tickSize: string): PlanLevels {
+export function dragLine({ side, entry, sl, tp, exit }: Pick<ReversalPlan, "side" | "entry" | "sl" | "tp" | "exit">, line: PlanLine, price: number, tickSize: string): PlanLevels {
   const d = side === "long" ? 1 : -1;
   const tick = Number(tickSize);
   const at = (p: number) => roundToTick(p, tickSize);
@@ -38,6 +41,10 @@ export function dragLine({ side, entry, sl, tp }: Pick<ReversalPlan, "side" | "e
   // a price is above zero whatever the pointer says
   const wanted = Math.max(at(price), tick);
   if (line === "sl") return { sl: at(nearer(wanted, entry - d * tick)), tp };
+  if (exit === "single") {
+    const take = at(further(wanted, entry + d * tick));
+    return { sl, tp: [take, take, take] };
+  }
   const i = PLAN_LINES.indexOf(line) - 1;
   const from = i === 0 ? entry + d * tick : tp[i - 1];
   const next = further(wanted, from);
@@ -50,8 +57,8 @@ export function dragLine({ side, entry, sl, tp }: Pick<ReversalPlan, "side" | "e
  * The take to drag of those that stand at the price of `line`: the furthest one away from the entry, the nearest one
  * towards it. The others would only be held by their neighbours.
  */
-export function takeToDrag(levels: PlanLevels, line: PlanLine, away: boolean): PlanLine {
-  if (line === "sl") return line;
+export function takeToDrag(levels: PlanLevels & Pick<ReversalPlan, "exit">, line: PlanLine, away: boolean): PlanLine {
+  if (line === "sl" || levels.exit === "single") return line;
   const shared = PLAN_LINES.filter((other) => other !== "sl" && linePrice(levels, other) === linePrice(levels, line));
   return shared.at(away ? -1 : 0) ?? line;
 }

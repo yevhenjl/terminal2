@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Wall } from "@/lib/book/walls";
 import { replan, tradePlan } from "./plan";
-import { dragLine, limitEntry, minLeverage, PlanEdits, takeToDrag, wallsBeyond } from "./plan-lines";
+import { dragLine, limitEntry, minLeverage, PlanEdits, planLines, takeToDrag, wallsBeyond } from "./plan-lines";
 
 /** Short from 105, SL 106.15, TP 103.67 / 102.95 / 102.23. */
 const short = tradePlan({
@@ -81,4 +81,14 @@ test("the trader's levels go with their Setup; without them the plan is the serv
   expect(edits.apply(row)).toBe(short);
   edits.set("r1", null);
   expect(told).toHaveBeenCalledTimes(2);
+});
+
+test("a plan of one take has one line for it, and a drag moves the whole of it", () => {
+  const single = { ...replan(short, { tp: [103, 103, 103] }), exit: "single" as const };
+  expect(planLines(short)).toEqual(["sl", "tp1", "tp2", "tp3"]);
+  expect(planLines(single)).toEqual(["sl", "tp1"]);
+  expect(takeToDrag(single, "tp1", true)).toBe("tp1");
+  expect(dragLine(single, "tp1", 101.004, "0.01")).toEqual({ sl: short.sl, tp: [101, 101, 101] });
+  expect(dragLine(single, "tp1", 107, "0.01").tp).toEqual([104.99, 104.99, 104.99]);
+  expect(dragLine(single, "sl", 105.6, "0.01")).toEqual({ sl: 105.6, tp: [103, 103, 103] });
 });

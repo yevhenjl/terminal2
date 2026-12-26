@@ -3,6 +3,7 @@ import { fetchKlines } from "@/lib/chart/api-client";
 import { isEditableTarget } from "@/lib/chart/hotkeys";
 import type { ChartPlan, PlanEdits } from "@/lib/reversal/plan-lines";
 import { calculatorPlan, calculatorRow, PositionCalculator, type CalculatorState } from "./calculator";
+import type { Settings } from "@/lib/types";
 import type { ManualPlan } from "./manual";
 
 /** The calculator on the chart's symbol. */
@@ -18,18 +19,21 @@ export interface UseCalculatorOptions {
   edits: PlanEdits;
   riskUsdt: number;
   takerFeeBps: number;
+  /** One take or in parts: levels dragged for one do not fit the other. */
+  exitMode: Settings["exitMode"];
 }
 
 /** The manual position calculator (PRD §10.7); `view` is null while it is off or stands on another symbol. Esc ends it. */
-export function useCalculator({ symbol, edits, riskUsdt, takerFeeBps }: UseCalculatorOptions): { calculator: PositionCalculator; view: CalculatorView | null } {
+export function useCalculator({ symbol, edits, riskUsdt, takerFeeBps, exitMode }: UseCalculatorOptions): { calculator: PositionCalculator; view: CalculatorView | null } {
   const [calculator] = useState(() => new PositionCalculator((of, tf, limit, signal, endTime) => fetchKlines(of, tf, limit, signal, endTime), edits));
   const current = useSyncExternalStore(calculator.subscribe, calculator.get, () => null);
   const state = current?.entry.symbol === symbol ? current : null;
   const view = useMemo(() => {
     if (!state) return null;
-    const result = calculatorPlan(state, { riskUsdt, takerFeeBps });
+    const result = calculatorPlan(state, { riskUsdt, takerFeeBps, exitMode });
     return { state, result, row: result && calculatorRow(state, result) };
-  }, [state, riskUsdt, takerFeeBps]);
+  }, [state, riskUsdt, takerFeeBps, exitMode]);
+  useEffect(() => () => { const id = calculator.get()?.id; if (id) edits.set(id, null); }, [exitMode, calculator, edits]);
 
   const on = state !== null;
   useEffect(() => {

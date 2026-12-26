@@ -32,6 +32,7 @@ import { useBrowserClock, useHealth } from "@/lib/health/use-health";
 import { setBookWalls } from "@/lib/reversal/book-walls";
 import { PlanEdits } from "@/lib/reversal/plan-lines";
 import { useCalculator } from "@/lib/reversal/use-calculator";
+import { bookContextOf, recordOf, recordTrade } from "@/lib/trades/client";
 import { useSettings, type UseSettings } from "@/lib/settings/use-settings";
 import type { SoundKind } from "@/lib/notify/filter";
 import type { BookFrame } from "@/lib/book/order-book";
@@ -39,7 +40,7 @@ import type { BreakoutRow } from "@/lib/screener/events";
 import { activeCount, signalBadges } from "@/lib/signals/signal-store";
 import { useSignalHistory } from "@/lib/signals/use-signal-history";
 import { useInPlay, useRating, useSignals } from "@/lib/stream/use-server-stream";
-import type { Candle, Hint, Settings, Side, Signal, TF } from "@/lib/types";
+import type { Candle, Hint, Settings, Side, Signal, TF, ReversalPlan } from "@/lib/types";
 import { DEFAULTS } from "@/config/defaults";
 import { nextHtfLevels } from "@/lib/levels/period";
 import { browserWsManager } from "@/lib/ws/browser-manager";
@@ -288,7 +289,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
   const endedPlan = endedPlans.find((p) => p.symbol === symbol) ?? null;
   const [planEdits] = useState(() => new PlanEdits());
   // The manual position calculator (PRD §10.7, `Shift+click`): its plan stands in the place of the Setup's until Esc
-  const { calculator, view: manual } = useCalculator({ symbol, edits: planEdits, riskUsdt: settings.riskUsdt, takerFeeBps: settings.takerFeeBps });
+  const { calculator, view: manual } = useCalculator({ symbol, edits: planEdits, riskUsdt: settings.riskUsdt, takerFeeBps: settings.takerFeeBps, exitMode: settings.exitMode });
   const reversal = useMemo(() => {
     if (!manual) return { row: reversalRow, ended: endedPlan, show: settings.reversalPlan, edits: planEdits };
     return { row: manual.row, ended: null, entry: manual.row ? null : manual.state.entry, show: true, edits: planEdits };
@@ -362,8 +363,13 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     }),
     onStop: (price) => calculator.setStop(price),
   }), [manualArmed, calculator, rating, spreadBps]);
+  const lastBookFrame = useRef<BookFrame | null>(null);
+  // «Записать» of the calculator: the plan, and what no archive will have of the order book of this moment
+  const recordPlan = useCallback(
+    (plan: ReversalPlan) => recordTrade(recordOf(symbol, plan, bookContextOf(lastBookFrame.current, symbol, spreadBps(symbol)))), [symbol, spreadBps],
+  );
   const { candleClosed, toggleHidden: toggleHintsHidden, bookFrame: hintsBookFrame } = hints;
-  const onBookFrame = useCallback((frame: BookFrame | null) => { hintsBookFrame(frame); setBookWalls(frame?.status === "live" ? frame : null); }, [hintsBookFrame]);
+  const onBookFrame = useCallback((frame: BookFrame | null) => { lastBookFrame.current = frame; hintsBookFrame(frame); setBookWalls(frame?.status === "live" ? frame : null); }, [hintsBookFrame]);
   // Price Alerts (PRD §13.4): drawn and edited on the chart; one that fires is told whatever its symbol
   const alerts = useAlerts({ symbol, ticker, notify: settings.notify, player, clockOffsetMs: browserClock?.offsetMs ?? 0, onOpen: openSymbol });
   const onLastCandle = useCallback((candle: Candle) => {
@@ -451,7 +457,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
             {manual && (
               <CalculatorCard
                 view={manual} edits={planEdits} depositUsdt={settings.depositUsdt} clockOffsetMs={browserClock?.offsetMs ?? 0}
-                onRetry={() => calculator.retry()} onClose={() => calculator.cancel()}
+                onRetry={() => calculator.retry()} onClose={() => calculator.cancel()} onRecord={recordPlan}
               />
             )}
             <HintToasts toasts={hints.toasts} symbol={symbol} history={signalHistory} onDismiss={hints.dismiss} onOpen={openSymbol} />

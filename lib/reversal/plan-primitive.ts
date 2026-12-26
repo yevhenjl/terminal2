@@ -6,7 +6,7 @@ import { DEFAULTS } from "@/config/defaults";
 import type { ChartLevel } from "@/lib/chart/chart-level";
 import type { ReversalPlan } from "@/lib/types";
 import { paysOff } from "./plan";
-import { linePrice, PLAN_LINES, type PlanLine } from "./plan-lines";
+import { linePrice, PLAN_LINES, planLines, type PlanLine } from "./plan-lines";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -56,6 +56,8 @@ interface Span {
 
 const NAME: Record<DrawnLine["key"], string> = { entry: "Вход", sl: "SL", tp1: "TP1", tp2: "TP2", tp3: "TP3" };
 
+const nameOf = (plan: ReversalPlan, key: DrawnLine["key"]): string => (key === "tp1" && plan.exit === "single" ? "TP" : NAME[key]);
+
 /** «+1.31%», with a real minus. */
 const signed = (x: number, digits: number): string => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(digits)}`;
 
@@ -64,7 +66,7 @@ export function lineText(plan: ReversalPlan, key: DrawnLine["key"], format: (pri
   if (key === "entry") return `${NAME.entry} ${format(plan.entry)}`;
   const price = linePrice(plan, key);
   const r = key === "sl" ? -1 : plan.rrNet[PLAN_LINES.indexOf(key) - 1];
-  return `${NAME[key]} ${format(price)} · ${signed((price / plan.entry - 1) * 100, 2)}% · ${signed(r, key === "sl" ? 0 : 2)}R`;
+  return `${nameOf(plan, key)} ${format(price)} · ${signed((price / plan.entry - 1) * 100, 2)}% · ${signed(r, key === "sl" ? 0 : 2)}R`;
 }
 
 /** Tops of the labels of lines at `ys`, given from the entry outwards: each at its line or pushed on by the one before it. */
@@ -131,14 +133,14 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     const plan = this.live();
     // right of the pane is the price scale, which is dragged itself
     if (!plan || x >= (this.params?.chart.timeScale().width() ?? 0)) return null;
-    for (const line of PLAN_LINES) {
+    for (const line of planLines(plan)) {
       const box = this.boxes.get(line);
       if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return line;
     }
     const span = this.span(plan.entryT);
     if (!span || x < span.lineLeft) return null;
     let best: { line: PlanLine; dist: number } | null = null;
-    for (const line of PLAN_LINES) {
+    for (const line of planLines(plan)) {
       const lineY = this.y(linePrice(plan, line));
       const dist = lineY === null ? Infinity : Math.abs(lineY - y);
       if (dist <= STYLE.grabPx && (best === null || dist < best.dist)) best = { line, dist };
@@ -159,7 +161,7 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     const plan = this.live();
     const fromX = plan ? this.span(plan.entryT)?.lineLeft : undefined;
     if (!plan || fromX === undefined) return [];
-    return PLAN_LINES.map((line) => ({ key: `plan|${line}`, label: `${NAME[line]} плана`, price: linePrice(plan, line), fromX, textBox: this.boxes.get(line) }));
+    return planLines(plan).map((line) => ({ key: `plan|${line}`, label: `${nameOf(plan, line)} плана`, price: linePrice(plan, line), fromX, textBox: this.boxes.get(line) }));
   }
 
   /**
@@ -244,7 +246,7 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
     });
     this.axisViews = trigger ? [label(trigger.price, STYLE.trigger, "#1b1b1f")]
       : entry ? [label(entry.price, STYLE.entry, "#1b1b1f")]
-      : plan ? PLAN_LINES.map((line) => label(linePrice(plan, line), lineColor(plan, line, false))) : [];
+      : plan ? planLines(plan).map((line) => label(linePrice(plan, line), lineColor(plan, line, false))) : [];
     this.params?.requestUpdate();
   }
 
@@ -263,7 +265,7 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
       };
       ctx.save();
       band(plan.entry, plan.sl, STYLE.stop, STYLE.band.stop);
-      [plan.entry, ...plan.tp].forEach((from, i, prices) => { if (i < 3) band(from, prices[i + 1], STYLE.take, STYLE.band.take[i]); });
+      [plan.entry, ...plan.tp].forEach((from, i, prices) => { if (i < planLines(plan).length - 1) band(from, prices[i + 1], STYLE.take, STYLE.band.take[i]); });
       ctx.restore();
     });
   }
@@ -294,13 +296,14 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
 
   private linesOf(plan: ReversalPlan, cancelled: boolean): DrawnLine[] {
     const entryY = this.y(plan.entry);
-    const ys = PLAN_LINES.map((line) => this.y(linePrice(plan, line)));
+    const lines = planLines(plan);
+    const ys = lines.map((line) => this.y(linePrice(plan, line)));
     if (entryY === null || !ys.every((y) => y !== null)) return [];
     const short = plan.side === "short";
     const tops = [...labelTops(entryY, ys.slice(0, 1), !short), ...labelTops(entryY, ys.slice(1), short)];
     const line = (key: DrawnLine["key"], price: number, y: number, labelTop: number): DrawnLine =>
       ({ key, price, y, labelTop, text: lineText(plan, key, this.format), color: lineColor(plan, key, cancelled) });
-    return [line("entry", plan.entry, entryY, entryY - LABEL_PX / 2), ...PLAN_LINES.map((key, i) => line(key, linePrice(plan, key), ys[i], tops[i]))];
+    return [line("entry", plan.entry, entryY, entryY - LABEL_PX / 2), ...lines.map((key, i) => line(key, linePrice(plan, key), ys[i], tops[i]))];
   }
 
   private drawDashed(ctx: CanvasRenderingContext2D, key: string, text: string, color: string, price: number, span: Span | null): void {
