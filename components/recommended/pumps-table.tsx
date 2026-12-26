@@ -78,6 +78,7 @@ export const PumpsTable = memo(function PumpsTable({ activeSymbol, onSelect }: {
             : ` Данные на ${momentOf(list.ts)}.`
         )}
         {list !== null && list.loaded < list.total && ` История загружена у ${list.loaded} из ${list.total} монет.`}
+        {list !== null && list.leftOut > 0 && <span data-testid="pumps-left-out"> Без последних часов и потому не показано монет: {list.leftOut}.</span>}
         {failed && <span className="text-yellow-500"> Сервер не ответил, показан прошлый список.</span>}
       </p>
       <div className={`${COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">

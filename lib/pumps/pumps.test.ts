@@ -100,6 +100,35 @@ test("the shares are those of the study for the same features", () => {
   expect(new Set(rows.map((r) => r.calm)).size).toBe(2);
 });
 
+test("every feature of a coin, from candles whose numbers are known", () => {
+  const n = 2200;
+  const s = series(n, () => 100);
+  const t = n - 1;
+  const put = (back: number, price: number) => { s.c[t - back] = s.h[t - back] = s.l[t - back] = price; };
+  put(0, 150);
+  put(72, 120);
+  put(168, 90);
+  put(336, 200); // its close is where the 14 days begin, its high is just outside them
+  s.h[t - 10] = 160;
+  s.l[t - 5] = 80;
+  s.h[t - 300] = 180;
+  s.h[t - 2159] = 250;
+  s.l[t - 2160] = 1; // 90 days and an hour ago
+  for (let i = t - 167; i <= t; i++) s.q[i] = 3_000_000;
+  const { features: f, ret7, quoteVolume24h, calm } = pumpState(s, [{ start: 0, hit: t - 240, peak: 0, risePct: 50 }, { start: 0, hit: 0, peak: 0, risePct: 50 }]);
+  expect(f).toMatchObject({
+    range24: expect.closeTo(Math.log(160 / 80)), ret3: expect.closeTo(Math.log(150 / 120)), ret14: expect.closeTo(Math.log(150 / 200)),
+    dd14: expect.closeTo(Math.log(150 / 180)), quiet14: expect.closeTo(-Math.log(200 / 150)), pos90: expect.closeTo((150 - 80) / (250 - 80)),
+    turn: expect.closeTo(Math.log(72_000_001)), futDrift: expect.closeTo(Math.log(3)), pumps90: expect.closeTo(Math.log(2)), since: 10, lowT: 0,
+  });
+  // the moves of an hour in the last 7 days: to 120 and back, to 150, back from 90 (the way down to it is an hour too early)
+  const moves = [Math.log(1.2), -Math.log(1.2), Math.log(1.5), Math.log(100 / 90)];
+  const deviation = (xs: number[], hours: number) => Math.sqrt(xs.reduce((a, x) => a + x * x, 0) / hours - (xs.reduce((a, x) => a + x, 0) / hours) ** 2);
+  expect(f.vol7).toBeCloseTo(Math.log(deviation(moves, 168)));
+  expect(f.vol30).toBeCloseTo(Math.log(deviation([...moves, -Math.log(100 / 90), Math.log(2), -Math.log(2)], 720)));
+  expect([ret7, quoteVolume24h, calm]).toEqual([expect.closeTo(Math.log(150 / 90)), 72_000_000, false]);
+});
+
 test("volume growth needs the 7 days and the 30 before them", () => {
   const pumping = (hours: number) => series(hours, (i) => bump(100 + 200 * Math.min(2, Math.floor(Math.max(0, i - 100) / 200)), 160)(i));
   expect(pumpRow("AUSDT", pumping(36 * 24), flat(36 * 24))?.row.volumeGrowth).toBeNull();
@@ -246,6 +275,45 @@ test("a coin without the newest hour is left out instead of shown with old numbe
   expect(pumps.get().ts).toBe(T0 + 1001 * HOUR_MS);
   expect(pumps.get().rows.map((r) => r.symbol)).not.toContain("C3USDT");
   expect(pumps.get().rows).toHaveLength(11);
+  expect(pumps.get().leftOut).toBe(1);
+});
+
+test("a round that breaks off keeps the whole list of the hour before, not the few new coins", async () => {
+  const { make, clock, fail } = setup(1000, ["BTCUSDT", ...Array.from({ length: 12 }, (_, i) => `C${i}USDT`)]);
+  const pumps = make();
+  await pumps.refresh();
+  clock.now += HOUR_MS;
+  fail.mockImplementation((symbol) => { if (symbol === "C2USDT") throw new LoadPaused(60); });
+  expect(await pumps.refresh()).toBe(120);
+  expect(pumps.get().ts).toBe(T0 + 1000 * HOUR_MS);
+  expect(pumps.get().rows).toHaveLength(12);
+});
+
+test("coins that always fail go last and do not hold up the others", async () => {
+  const { make, fail } = setup(1000, ["BTCUSDT", "XUSDT", "YUSDT", "ZUSDT", "AUSDT", "BUSDT"]);
+  fail.mockImplementation((symbol) => { if (/^[XYZ]/.test(symbol)) throw new Error("400"); });
+  const onRefreshed = vi.fn();
+  const pumps = make({ onRefreshed });
+  expect(await pumps.refresh()).toBe(120);
+  expect(await pumps.refresh()).toBeNull();
+  expect(pumps.get().rows.map((r) => r.symbol)).toEqual(["AUSDT", "BUSDT"]);
+  expect(onRefreshed).toHaveBeenCalledTimes(1);
+  expect(await pumps.refresh()).toBeNull();
+});
+
+test("delisted coins do not decide the hour of the first list, and are forgotten after a year", async () => {
+  const live = Array.from({ length: 10 }, (_, i) => `C${i}USDT`);
+  const gone = ["G0USDT", "G1USDT", "G2USDT", "G3USDT"];
+  const { make, clock, options } = setup(1000, ["BTCUSDT", ...live, ...gone]);
+  await make().refresh();
+  clock.now += 400 * HOUR_MS;
+  await make({ listed: async () => listing("BTCUSDT", ...live) }).refresh();
+  const offline = make({ listed: async () => { throw new Error("offline"); } });
+  await expect(offline.refresh()).rejects.toThrow("offline");
+  expect(offline.get()).toMatchObject({ ts: T0 + 1400 * HOUR_MS, leftOut: 0 });
+  expect(offline.get().rows.map((r) => r.symbol).sort()).toEqual(live);
+  options.store().prune(T0 + 1100 * HOUR_MS);
+  expect((options.store() as PumpCandleStore).symbols()).toHaveLength(11);
 });
 
 test("two rounds never overlap, and a disabled service asks for nothing", async () => {

@@ -13,7 +13,7 @@ const row = (symbol: string, strong: boolean, pumpShare: number) => ({
 test("«Пампы» shows both groups and opens a coin", async ({ page }) => {
   await mockBackend(page, { assets: true });
   await page.route("**/api/pumps", (route) => route.fulfill({
-    json: { ts: Date.now(), loaded: 2, total: 2, rows: [row("ETHUSDT", true, 0.44), row("BTCUSDT", false, 0.14)] },
+    json: { ts: Date.now(), loaded: 2, total: 2, leftOut: 0, rows: [row("ETHUSDT", true, 0.44), row("BTCUSDT", false, 0.14)] },
   }));
   await page.goto("/");
   await expect(page.getByTestId("symbol")).toHaveText("BTCUSDT");

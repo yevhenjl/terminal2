@@ -141,6 +141,24 @@ test("a refused pace ends the round at once, other failures after three in a row
   expect(await (await round(() => new Error("offline"), "b", "c", "d", "e")).refresh()).toBe("abcd");
 });
 
+test("coins that always fail go last and do not hold up the others", async () => {
+  const bad = await round(() => new CoinGeckoError(500), "a", "b", "c");
+  expect(await bad.refresh()).toBe("abc");
+  expect(await bad.refresh()).toBe("defabc");
+});
+
+test("a coin not found at its price keeps the unlocks known of it", async () => {
+  const { make, source, clock } = service(supplyOf(110, [1, 31, 61, 91]));
+  clock.now = (FIRST + 105) * DAY_MS;
+  await make().refresh(COINS);
+  clock.now += 7 * DAY_MS;
+  const known = make().unlockOf("AAAUSDT");
+  expect(known).not.toBeNull();
+  await make().refresh([{ symbol: "AAAUSDT", price: 1.3 }]);
+  expect(source.dailySupply).toHaveBeenCalledTimes(2);
+  expect(make().unlockOf("AAAUSDT")).toEqual(known);
+});
+
 test("an estimate next to a written date is the same unlock and is not shown again", async () => {
   const { make, clock } = service(supplyOf(110, [1, 31, 61, 91]));
   clock.now = (FIRST + 110) * DAY_MS;

@@ -17,7 +17,7 @@ const row = (symbol: string, unlock: PumpUnlock | null = null): PumpRow => ({
   symbol, strong: true, pumpShare: 0.2, dumpShare: 0.3, calm: false, pumps: 5, bigPumps: 3, corr: 0.1, sincePumpDays: 1, change7dPct: 1, volumeGrowth: null,
   quoteVolume24h: 1e7, price: 1, support: null, resistance: null, unlock,
 });
-const list = (ts: number, ...rows: PumpRow[]): PumpList => ({ ts, rows, loaded: 9, total: 9 });
+const list = (ts: number, ...rows: PumpRow[]): PumpList => ({ ts, rows, loaded: 9, total: 9, leftOut: 0 });
 
 beforeEach(() => { vi.useFakeTimers({ now: NOW }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -44,6 +44,11 @@ test("a list older than two hours is marked", async () => {
   cleanup();
   await open(list(NOW - 3 * HOUR, row("AUSDT")));
   expect(screen.getByTestId("pumps-stale").textContent).toContain("Данные устарели");
+});
+
+test("coins left out are counted", async () => {
+  await open({ ...list(NOW, row("AUSDT")), leftOut: 4 });
+  expect(screen.getByTestId("pumps-left-out").textContent).toContain("не показано монет: 4");
 });
 
 test("the table is not rendered anew with every second of the panel", async () => {

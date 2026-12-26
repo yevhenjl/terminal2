@@ -53,5 +53,7 @@ export const pumpList = z.object({
   /** Coins whose year of candles is loaded / all of them. */
   loaded: z.number(),
   total: z.number(),
+  /** Loaded coins without the newest hours: their load failed or they stopped trading. They are not in the rows. */
+  leftOut: z.number(),
 });
 export type PumpList = z.infer<typeof pumpList>;

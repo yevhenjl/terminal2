@@ -83,5 +83,7 @@ export class PumpCandleStore {
 
   prune(before: number): void {
     this.db.prepare("DELETE FROM pump_candles WHERE day < ?").run(Math.floor(before / DAY_MS));
+    // a coin delisted a year ago has no candles left and is forgotten
+    this.db.prepare("DELETE FROM pump_history WHERE NOT EXISTS (SELECT 1 FROM pump_candles c WHERE c.symbol = pump_history.symbol)").run();
   }
 }

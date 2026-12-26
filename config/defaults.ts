@@ -394,8 +394,9 @@ export const DEFAULTS = {
     // Hourly candles: the first look after the start, then once an hour; at most this REST weight a minute
     startDelaySec: 20, refreshAfterHourSec: 40, weightPerMin: 400,
     // A round ends when Binance asks to wait or after maxFailures coins in a row, and goes on from there after retrySec. The list
-    // is made for the newest hour that listShare of the coins have; volume growth needs growthDays of candles
-    retrySec: 120, maxFailures: 3, listShare: 0.9, growthDays: 37,
+    // is made for the newest hour that listShare of the coins have, those silent for goneDays (delisted) aside; volume growth
+    // needs growthDays of candles
+    retrySec: 120, maxFailures: 3, listShare: 0.9, goneDays: 3, growthDays: 37,
     // Token unlocks, from the daily circulating supply on CoinGecko: a jump of minJump that is still there a week later. A coin
     // with minGaps gaps of a month between them has a rhythm, and the next unlock is shown showDays ahead. CoinGecko shows an unlock
     // about lagDays late (23 dates compared with the calendars of the sites, 26 December 2026). A coin is asked for

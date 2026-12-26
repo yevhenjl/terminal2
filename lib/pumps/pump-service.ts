@@ -46,9 +46,11 @@ export interface PumpServiceOptions {
  * REST budget to the charts. A round that breaks off goes on from the same place a little later.
  */
 export class PumpService {
-  private list: PumpList = { ts: 0, rows: [], loaded: 0, total: 0 };
+  private list: PumpList = { ts: 0, rows: [], loaded: 0, total: 0, leftOut: 0 };
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  /** Coins that failed in the last round: they go last in the next one and cannot end it, so they do not hold up the others. */
+  private failing = new Set<string>();
   private stopped = false;
   private readonly wait: (ms: number) => Promise<void>;
 
@@ -97,7 +99,8 @@ export class PumpService {
       // before anything is asked for: without a network the stored list is still worth showing
       if (this.list.ts === 0) await this.rebuild(store.symbols().map((symbol) => ({ symbol })));
       const listed = await this.options.listed();
-      const coins = [...listed].sort((a, b) => Number(b.symbol === BTC) - Number(a.symbol === BTC));
+      const coins = [...listed].sort((a, b) => Number(b.symbol === BTC) - Number(a.symbol === BTC)
+        || Number(this.failing.has(a.symbol)) - Number(this.failing.has(b.symbol)));
       const from = Math.floor((this.options.now() - CFG.keepDays * DAY_MS) / DAY_MS) * DAY_MS;
       const retrySec = await this.loadAll(coins, from);
       if (this.stopped) return null;
@@ -114,7 +117,8 @@ export class PumpService {
   /** The new hours of every coin, then the years not loaded yet. Returns after how many seconds to go on when it had to break off. */
   private async loadAll(coins: readonly Pick<SymbolInfo, "symbol" | "onboardDate">[], from: number): Promise<number | null> {
     const store = this.options.store();
-    let failed = 0;
+    const failedBefore = this.failing;
+    const failed = (this.failing = new Set<string>());
     let inARow = 0;
     /** Null: go on with the next coin. */
     const attempt = async (symbol: string, load: () => Promise<void>): Promise<number | null> => {
@@ -123,9 +127,10 @@ export class PumpService {
         inARow = 0;
         return null;
       } catch (error) {
-        if (failed++ === 0) this.options.log.warn("pumps: candles not loaded", { symbol, error: String(error) });
+        if (failed.size === 0) this.options.log.warn("pumps: candles not loaded", { symbol, error: String(error) });
         if (error instanceof LoadPaused) return Math.max(CFG.retrySec, error.retryAfterSec);
-        return ++inARow >= CFG.maxFailures ? CFG.retrySec : null;
+        failed.add(symbol);
+        return !failedBefore.has(symbol) && ++inARow >= CFG.maxFailures ? CFG.retrySec : null;
       }
     };
     for (const { symbol } of coins) {
@@ -149,7 +154,7 @@ export class PumpService {
       if (retry !== null) return retry;
       if (++fresh % REBUILD_EVERY === 0) await this.rebuild(coins);
     }
-    if (failed > 0) this.options.log.warn("pumps: some coins were not refreshed", { failed });
+    if (failed.size > 0) this.options.log.warn("pumps: some coins were not refreshed", { failed: failed.size });
     return null;
   }
 
@@ -173,8 +178,9 @@ export class PumpService {
     const store = this.options.store();
     const loaded = coins.filter(({ symbol }) => store.loadedFrom(symbol) !== null);
     const lastTimes = new Map(loaded.map(({ symbol }) => [symbol, store.lastTime(symbol) ?? 0]));
-    const newest = [...lastTimes.values()].sort((a, b) => b - a);
-    const last = Math.min(lastTimes.get(BTC) ?? 0, newest[Math.floor((newest.length - 1) * CFG.listShare)] ?? 0);
+    const btcLast = lastTimes.get(BTC) ?? 0;
+    const newest = [...lastTimes.values()].filter((t) => t > btcLast - CFG.goneDays * DAY_MS).sort((a, b) => b - a);
+    const last = Math.min(btcLast, newest[Math.floor((newest.length - 1) * CFG.listShare)] ?? 0);
     if (last === 0) {
       this.list = { ...this.list, loaded: loaded.length, total: coins.length };
       return;
@@ -192,6 +198,6 @@ export class PumpService {
       if (row) ranked.push(row);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    this.list = { ts: until, rows: orderPumps(ranked), loaded: loaded.length, total: coins.length };
+    this.list = { ts: until, rows: orderPumps(ranked), loaded: loaded.length, total: coins.length, leftOut: newest.filter((t) => t < last).length };
   }
 }

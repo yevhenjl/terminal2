@@ -40,6 +40,8 @@ export function coinOf(symbol: string): { ticker: string; units: number } {
 export class UnlockService {
   private known: Map<string, Known> | null = null;
   private running = false;
+  /** Coins that failed in the last round: they go last in the next one and cannot end it. */
+  private failing = new Set<string>();
   private stopped = false;
   private readonly wait: (ms: number) => Promise<void>;
 
@@ -74,6 +76,9 @@ export class UnlockService {
     try {
       const due = coins.filter(({ symbol }) => this.options.now() - (this.all().get(symbol)?.checkedTs ?? 0) >= CFG.checkDays * DAY_MS);
       if (due.length === 0) return;
+      const failedBefore = this.failing;
+      this.failing = new Set();
+      due.sort((a, b) => Number(failedBefore.has(a.symbol)) - Number(failedBefore.has(b.symbol)));
       // looked up every time: an id found by a chance price does not stay for ever
       const ids = await this.identify(due, source);
       let failures = 0;
@@ -91,7 +96,11 @@ export class UnlockService {
         } catch (error) {
           const status = error instanceof CoinGeckoError ? error.status : null;
           if (status === 404 || error instanceof ZodError) this.saveMissing(symbol);
-          else if ((status !== null && REFUSED.includes(status)) || ++failures >= MAX_FAILURES) throw error;
+          else {
+            if (status !== null && REFUSED.includes(status)) throw error;
+            this.failing.add(symbol);
+            if (!failedBefore.has(symbol) && ++failures >= MAX_FAILURES) throw error;
+          }
           log.warn("pumps: unlocks of a coin not loaded", { symbol, error: error instanceof ZodError ? "unexpected format" : String(error) });
         }
         await this.wait(CFG.pauseMs);
@@ -134,9 +143,13 @@ export class UnlockService {
     return this.known;
   }
 
-  /** Not on CoinGecko, or not at this price: a fast move can do that, so it is looked for again after a day. */
+  /**
+   * Not on CoinGecko, or not at this price: a fast move can do that, so it is looked for again after a day, and what was known of
+   * its unlocks stays. Jumps that are no longer renewed give no date once theirs has passed.
+   */
   private saveMissing(symbol: string): void {
-    this.save(symbol, { coinId: null, jumps: [], checkedTs: this.options.now() - (CFG.checkDays - 1) * DAY_MS });
+    const { coinId, jumps } = this.all().get(symbol) ?? { coinId: null, jumps: [] };
+    this.save(symbol, { coinId, jumps, checkedTs: this.options.now() - (CFG.checkDays - 1) * DAY_MS });
   }
 
   private save(symbol: string, known: Known): void {
