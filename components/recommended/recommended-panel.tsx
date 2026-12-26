@@ -14,9 +14,10 @@ import type { SignalHistories } from "@/lib/signals/history";
 import { minutesAgo, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
 import { InPlayTable } from "./in-play-table";
+import { PumpsTable } from "./pumps-table";
 import { TopTable } from "./top-table";
 
-export type RecommendedTab = "top" | "inPlay" | "impulse" | "breakoutLong" | "breakoutShort";
+export type RecommendedTab = "top" | "inPlay" | "pumps" | "impulse" | "breakoutLong" | "breakoutShort";
 
 const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
 
@@ -110,7 +111,7 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
 
 /**
  * «Рекомендуемые» (PRD §4, §10.4, §10.6): a 640 px panel sliding over the chart with the «Топ для скальпа» (opens by
- * default), «Монеты в игре», «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
+ * default), «Монеты в игре», «Пампы», «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
@@ -131,6 +132,7 @@ export function RecommendedPanel({
   const tabs: { id: RecommendedTab; label: string; count: number }[] = [
     { id: "top", label: "Топ для скальпа", count: 0 },
     { id: "inPlay", label: "Монеты в игре", count: 0 },
+    { id: "pumps", label: "Пампы", count: 0 },
     { id: "breakoutLong", label: "Пробой ЛОНГ", count: longRows.length },
     { id: "breakoutShort", label: "Пробой ШОРТ", count: shortRows.length },
     { id: "impulse", label: "Импульс ≥5%/5m", count: impulseRows.length },
@@ -163,7 +165,7 @@ export function RecommendedPanel({
           </button>
         ))}
       </div>
-      {history && tab !== "top" && tab !== "inPlay" && (
+      {history && tab !== "top" && tab !== "inPlay" && tab !== "pumps" && (
         <p className="shrink-0 border-b border-border px-4 py-1">
           <SignalHistoryLine
             history={tab === "impulse" ? history.impulse5m : history.breakout15m} label={tab === "impulse" ? undefined : "Подтверждённый Пробой на истории"}
@@ -174,6 +176,8 @@ export function RecommendedPanel({
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "inPlay" ? (
         <InPlayTable inPlay={inPlay} activeSymbol={activeSymbol} onSelect={onSelect} />
+      ) : tab === "pumps" ? (
+        <PumpsTable activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "impulse" ? (
         <ImpulseTable rows={impulseRows} reversals={reversals} scores={scores} now={now} activeSymbol={activeSymbol} onSelect={onOpenImpulse} />
       ) : (

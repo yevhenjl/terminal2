@@ -47,6 +47,8 @@ next-env.d.ts
 
 # local data: SQLite file and archive cache
 /data/
+# Telegram export of the pump channel (922 MB)
+/docs/screener/result.json
 
 # playwright
 /test-results/

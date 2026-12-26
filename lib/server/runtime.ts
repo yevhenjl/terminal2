@@ -43,6 +43,11 @@ import { LiquidationTracker } from "@/lib/liquidations/tracker";
 import { TelegramNotifier } from "@/lib/notify/telegram/notifier";
 import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
+import { PumpCandleStore } from "@/lib/pumps/candle-store";
+import { CoinGecko } from "@/lib/pumps/coingecko";
+import { PumpService } from "@/lib/pumps/pump-service";
+import { UnlockFile } from "@/lib/pumps/unlock-file";
+import { UnlockService } from "@/lib/pumps/unlock-service";
 import { defaultSettings } from "@/lib/settings/schema";
 import type { Settings } from "@/lib/types";
 import { getSymbols, getTickers24h } from "./market-data";
@@ -77,6 +82,7 @@ interface Runtime {
   hints: HintJournal | null;
   alerts: AlertWatcher | null;
   backtests: BacktestRunner | null;
+  pumps: PumpService | null;
   /** Null when it is not configured, undefined before the first look. */
   telegram: TelegramSender | null | undefined;
   /** `startScreener` ran: its stop is registered for the shutdown. */
@@ -101,6 +107,7 @@ function runtime(): Runtime {
     hints: null,
     alerts: null,
     backtests: null,
+    pumps: null,
     telegram: undefined,
     stopRegistered: false,
   });
@@ -365,6 +372,42 @@ export function backtestRunner(): BacktestRunner {
   return rt.backtests;
 }
 
+/** «Пампы» (PRD §10.10), one per process; with FIXTURES=1 it loads nothing. */
+export function pumpService(): PumpService {
+  const rt = runtime();
+  if (!rt.pumps) {
+    const clock = serverClock();
+    let store: PumpCandleStore | null = null;
+    const key = process.env.COINGECKO_API_KEY?.trim();
+    const unlocks = new UnlockService({
+      db: settingsDb, dated: new UnlockFile(process.env.UNLOCKS_FILE || "./data/unlocks.csv", consoleLogger),
+      source: key && !fixturesEnabled() ? new CoinGecko(key) : null, now: () => clock.exchangeNow(), log: consoleLogger,
+    });
+    onShutdown(() => unlocks.stop());
+    rt.pumps = new PumpService({
+      unlockOf: (symbol) => unlocks.unlockOf(symbol),
+      onRefreshed: (rows) => void unlocks.refresh(rows),
+      store: () => (store ??= new PumpCandleStore(settingsDb())),
+      listed: async () => {
+        const result = await getSymbols();
+        if (!result.ok) throw new Error(`exchangeInfo answered ${result.error.status}`);
+        return result.value;
+      },
+      loadHours: async (symbol, startTime, limit) => {
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval: "1h", startTime: String(startTime), limit: String(limit) }, { weight: klinesWeight(limit) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} 1h answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
+      now: () => clock.exchangeNow(),
+      enabled: !fixturesEnabled(),
+      log: consoleLogger,
+    });
+  }
+  return rt.pumps;
+}
+
 /**
  * Telegram (PRD §13.2), one sender per process; null without `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and with
  * FIXTURES=1, when nothing may leave the process.
@@ -463,7 +506,7 @@ export function longShortRatios(): LongShortRatios {
   return rt.longShort;
 }
 
-/** Starts the screener engine, Bybit OI, the OI fallback and the long/short ratios (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. Not while the server stops. */
+/** Starts the screener engine, Bybit OI, the OI fallback, the long/short ratios and «Пампы» (idempotent): called from `instrumentation.ts` and, as a safety net, by `/api/stream`. Not while the server stops. */
 export function startScreener(): ScreenerEngine {
   const engine = screenerEngine();
   if (isStopping()) return engine;
@@ -474,13 +517,14 @@ export function startScreener(): ScreenerEngine {
     if (telegram) engine.onEvent(new TelegramNotifier({ sender: telegram, settings: telegramSettings, baseUrl: terminalUrl() }).handle);
     onShutdown(() => {
       telegram?.stop();
-      for (const part of [engine, bybitOi(), oiFallback(), longShortRatios()]) part.stop();
+      for (const part of [engine, bybitOi(), oiFallback(), longShortRatios(), pumpService()]) part.stop();
     });
   }
   engine.start();
   bybitOi().start();
   oiFallback().start();
   longShortRatios().start();
+  pumpService().start();
   return engine;
 }
 
