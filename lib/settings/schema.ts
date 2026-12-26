@@ -64,6 +64,7 @@ export const settingsSchema = {
   layout: z.enum(["1x1", "2x2"]),
   htfLevels: z.enum(["off", "4h", "1d", "1w"]),
   slopingLines: z.boolean(),
+  structureLayer: z.boolean(),
   vwap: z.object({
     session: z.boolean(), bands: z.boolean(),
     anchors: z.array(z.object({ symbol: z.string(), t: finite })).max(DEFAULTS.vwap.maxAnchors),
@@ -125,6 +126,7 @@ export function defaultSettings(): Settings {
     layout: "1x1",
     htfLevels: DEFAULTS.levels.htf,
     slopingLines: false, // they showed no edge on history: the trader asks for them
+    structureLayer: false, // the same
     vwap: { session: false, bands: true, anchors: [] }, // bands only show with the lines (`V`), so on by default
     riskUsdt: DEFAULTS.risk.usdt,
     depositUsdt: DEFAULTS.risk.depositUsdt,

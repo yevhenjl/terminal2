@@ -2,8 +2,10 @@
 
 import { DEFAULTS } from "@/config/defaults";
 import { plainPrice } from "@/lib/chart/price-format";
+import { tradeContextText } from "@/lib/levels/structure";
 import { checkTrade, type CheckLevel, type TradeChecks } from "@/lib/reversal/trade-check";
 import { useMarginTiers } from "@/lib/reversal/use-margin-tiers";
+import { useTradeContext } from "@/lib/reversal/use-trade-context";
 import type { ReversalPlan } from "@/lib/types";
 
 const { noise: NOISE } = DEFAULTS.reversal.check;
@@ -16,6 +18,7 @@ const TONE: Record<CheckLevel, { text: string; dot: string; word: string }> = {
 /** «Проверка» of a plan as it is drawn, dragged lines included. It only warns: nothing is hidden or forbidden by it. */
 export function TradeCheck({ plan, symbol, depositUsdt }: { plan: ReversalPlan; symbol: string; depositUsdt: number }) {
   const tiers = useMarginTiers(symbol);
+  const context = useTradeContext(symbol, plan.entryT, plan.entry);
   const { noise, margin, costs, tp1 } = checkTrade(plan, { tiers: tiers ?? null, depositUsdt });
   return (
     <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 border-t border-border/60 pt-1.5 tabular-nums" aria-label="Проверка сделки" data-testid="trade-check">
@@ -23,6 +26,11 @@ export function TradeCheck({ plan, symbol, depositUsdt }: { plan: ReversalPlan; 
       <Row name="Маржа" testId="check-margin" level={margin.level}>{tiers === undefined ? "загружаю данные Binance…" : marginText(margin)}</Row>
       <Row name="Затраты" testId="check-costs" level={costs.level}>{costsText(costs)}</Row>
       <Row name="TP1" testId="check-tp1" level={tp1.level}>{tp1Text(tp1)}</Row>
+      {/* where the entry stands, no judgement: on history it told nothing of the result */}
+      <dt className="text-muted-foreground">Контекст</dt>
+      <dd className="text-muted-foreground" title="Сторона последнего слома структуры на D1 и 4ч, место входа в диапазоне 72 часов. На истории преимущества нет" data-testid="check-context">
+        {context === undefined ? "загружаю свечи…" : context === null ? "нет данных: свечи не загрузились" : tradeContextText(context, plan.side)}
+      </dd>
     </dl>
   );
 }

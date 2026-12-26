@@ -58,6 +58,8 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
     : `Алерт ${p.symbol}: закрытие ${p.tf} ${p.side === "long" ? "выше" : "ниже"} ${num(p.price)}`,
   // most of a pump's first levels are behind it when it is recognised: «дошёл» would be wrong of a price far above one
   H30: (p) => `Цена вернулась к пробитой 4ч наклонной ${num(p.price)} (${touchesText(Number(p.touches))})`,
+  H31: (p) => `Сняты равные ${p.edge === "low" ? "минимумы" : "максимумы"} ${num(p.price)}, закрытие обратно`,
+  H32: (p) => `BOS 15m ${p.edge === "low" ? "вверх" : "вниз"} через ${num(p.price)} после снятия ${p.edge === "low" ? "EQL" : "EQH"}`,
   H28: (p) => {
     const level = p.level === "zone" ? `зоны ${htf(p.tf)} ${num(p.from)}–${num(p.to)} (сила ${num(p.s, 0)})` : `${htf(p.tf)} ${p.level} ${num(p.from)}`;
     return Number(p.beyond) > DEFAULTS.screener.pumpLevels.pastPct ? `Памп ${p.symbol} выше ${level} на ${num(p.beyond, 1)}%` : `Памп ${p.symbol} дошёл до ${level}`;

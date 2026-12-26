@@ -128,6 +128,7 @@ export class HintReplay {
       symbol: this.history.symbol, tf: TF, candles: this.candles, fibZone, levels,
       vwap: session && day ? { ...session, minutes: (part.t - day.t) / MIN_MS + 1 } : null,
       sloping: [], // H30 has no side to trade
+      structure: null, // nor have H31 and H32
     };
   }
 
