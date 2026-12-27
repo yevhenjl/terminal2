@@ -12,7 +12,7 @@ function fakeEngine() {
   const listeners = new Set<(e: EngineEvent) => void>();
   return {
     listeners,
-    snapshot: (): SnapshotEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], hourMoves: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, reversals: [], endedPlans: [], alerts: [], firings: [] }),
+    snapshot: (): SnapshotEvent => ({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], hourMoves: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, waking: null, reversals: [], endedPlans: [], alerts: [], firings: [] }),
     onEvent: (fn: (e: EngineEvent) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -58,7 +58,7 @@ test("sends `snapshot` on connect, carrying the engine exchange-time ts", async 
   const frame = text().split("\n\n")[0];
   expect(frame.split("\n")[0]).toBe("event: snapshot");
   const data = JSON.parse(frame.split("\n")[1].replace("data: ", ""));
-  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], hourMoves: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, reversals: [], endedPlans: [], alerts: [], firings: [] });
+  expect(data).toEqual({ ts: 111, tickers: [row("BTCUSDT", 100)], impulses: [], hourMoves: [], breakouts: [], warmup: { ready: 0, total: 0 }, rating: null, inPlay: null, waking: null, reversals: [], endedPlans: [], alerts: [], firings: [] });
 });
 
 test("forwards `diff` and `signal` under their own event names", async () => {
@@ -75,12 +75,13 @@ test("forwards `diff` and `signal` under their own event names", async () => {
   expect(text()).toContain(`event: signal\ndata: ${JSON.stringify(signal)}\n\n`);
 });
 
-test("`retest` is for Telegram and does not reach the page", async () => {
+test("`retest` and `wokeUp` are for Telegram and do not reach the page", async () => {
   const engine = fakeEngine();
   const res = createStreamResponse({ engine, signal: new AbortController().signal });
   const reader = res.body!.getReader();
   await reader.read(); // snapshot
   engine.emitEvent({ type: "retest", data: { ts: 1, retests: [] } });
+  engine.emitEvent({ type: "wokeUp", data: { ts: 1, rows: [] } });
   engine.emit({ ts: 222, tickers: [row("ETHUSDT", 2000)] });
   expect(new TextDecoder().decode((await reader.read()).value).split("\n")[0]).toBe("event: tickers");
   await reader.cancel();

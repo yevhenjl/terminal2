@@ -34,3 +34,9 @@ export function useInPlay() {
   const { inPlay } = useServerStream();
   return useSyncExternalStore(inPlay.subscribe, inPlay.get, inPlay.get);
 }
+
+/** «Просыпаются»: the last list from the server, null before the first one. */
+export function useWaking() {
+  const { waking } = useServerStream();
+  return useSyncExternalStore(waking.subscribe, waking.get, waking.get);
+}

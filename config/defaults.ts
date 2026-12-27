@@ -379,6 +379,32 @@ export const DEFAULTS = {
     tested: { movePct: 12, hours: 4, topPct: 32, anyPct: 3.7 },
   },
 
+  // «Просыпаются» (PRD §10.11): the rule is the one tested on history (`.scratch/waking-coins/RESULTS.md`). A change of any number of
+  // it makes the shares quoted above the list wrong. Gold and indices are left out as in `inPlay.exclude`
+  waking: {
+    // Turnover of the last 60 minutes, to the coin's median hour of the last week; a coin in the list stays down to leaveTimes
+    minTimes: 10, leaveTimes: 7, minHourTurnover: 300_000,
+    // Past this 24h range it has already gone: «Импульс» and «Монеты в игре» show it
+    maxRangePct: 25,
+    baseHours: 168, minBaseHours: 144,
+    showTop: 30,
+    recalcSec: 5,
+    // The usual hours come from the candles of «Пампы»: so many coins are read per recalculation, each again after refreshMin
+    refreshPerStep: 60, refreshMin: 10,
+    // An hour of yesterday from this many usual ones is asked for by the minute: spread evenly, a burst in it would come back as
+    // a false one 24 hours later. No more than loadPerStep requests of weight 1 per recalculation
+    unevenTimes: 2, loadPerStep: 20,
+    // Samples this many minutes too old still do; after a longer gap in the stream the last hour is loaded again
+    gapMin: 2,
+    // To the chat: a coin of the first group of «Пампы» as soon as it is listed (12 a day on history), any other from minTimes
+    // (17 a day): by then both go 12% and more within a day in 3 cases of 10, the first ones because they always move that much.
+    // Never a flood when the whole market moves
+    telegram: { strongMinTimes: 10, minTimes: 20, repeatHours: 24, maxPerHour: 10 },
+    // What the test gave: how often price went at least movePct up or down from where it was within `hours`: a coin new in the
+    // list against coins of the same 24h range that trade as usual, and the same two for the first group of «Пампы»
+    tested: { movePct: 12, hours: 24, listedPct: 23, usualPct: 21, strongPct: 31, strongUsualPct: 32 },
+  },
+
   // «Пампы» (PRD §10.10): what counts as a pump, who is listed and who comes first. The shares in `config/pump-model.json` hold
   // for these numbers only: they change together (`data/pumps/scripts/PLAN.txt`)
   pumps: {

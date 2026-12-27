@@ -3,9 +3,12 @@ import { chartHref } from "@/lib/chart/chart-link";
 import { alertHint } from "@/lib/hints/derived";
 import { num } from "@/lib/hints/texts";
 import { touchesText } from "@/lib/levels/sloping";
+import { formatPct, formatTurnover } from "@/lib/assets/view";
+import { pumpsText } from "@/lib/waking/texts";
 import type { ReversalRow } from "@/lib/reversal/events";
 import { signedR, tradeWord } from "@/lib/reversal/labels";
 import type { Retest } from "@/lib/screener/retest";
+import type { WakingRow } from "@/lib/waking/events";
 import type { Hint, Severity, TF } from "@/lib/types";
 
 const ICON: Record<Severity, string> = { info: "ℹ️", warning: "⚠️", critical: "⚡" };
@@ -90,6 +93,19 @@ export function retestMessage(retest: Retest, baseUrl: string): (lateMin: number
   ];
   // the chart has no 4h: a line's link opens the trader's own timeframe
   return (lateMin) => compose("↩️", parts, symbol, level ? "15m" : undefined, baseUrl, lateMin);
+}
+
+/** «Просыпается»: how much more than usual the coin trades. No word of a side: on history it went either way. */
+export function wokeUpMessage(row: WakingRow, baseUrl: string): (lateMin: number) => string {
+  const { symbol, times, hourTurnover, change24hPct, oiChg15mPct, pumps, strong } = row;
+  const parts = [
+    `${symbol} просыпается`,
+    `оборот за час ×${Math.round(times)} от обычного (${formatTurnover(hourTurnover)})`,
+    `цена за 24ч ${formatPct(change24hPct)}`,
+    ...(oiChg15mPct === null ? [] : [`OI за 15 мин ${formatPct(oiChg15mPct)}`]),
+    ...(strong && pumps !== null ? [`склонна к пампам: ${pumpsText(pumps)} за год`] : []),
+  ];
+  return (lateMin) => compose("🌅", parts, symbol, "5m", baseUrl, lateMin);
 }
 
 /** A fired Price Alert: the words of its Hint, and the trader's note. */

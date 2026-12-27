@@ -233,6 +233,18 @@ test("Telegram: «Рекомендации входа» is off until the trader 
   expect(screen.getByTestId("telegram-settings").textContent).toContain("прибыли они не дали");
 });
 
+test("Telegram: waking coins have a switch for the pump-prone ones and one for the rest, both off at first", async () => {
+  telegram.mockImplementation(async () => Response.json({ configured: true, queued: 0, lastError: null }));
+  const { onChange } = setup();
+  const base = defaultSettings().telegram;
+  for (const [label, key] of [["Просыпаются: склонные к пампам", "wakingStrong"], ["Просыпаются: остальные монеты", "waking"]] as const) {
+    const box = await screen.findByLabelText<HTMLInputElement>(label);
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenLastCalledWith({ telegram: { ...base, [key]: true } });
+  }
+});
+
 test("«Откат импульса» is off by default and switched by itself, apart from the Fib settings", () => {
   const { onChange } = setup();
   const box = screen.getByLabelText(/^Откат импульса/) as HTMLInputElement;

@@ -5,7 +5,7 @@ import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { Hint, Settings } from "@/lib/types";
-import { adviceMessage, alertMessage, hintMessage, retestMessage } from "./message";
+import { adviceMessage, alertMessage, hintMessage, retestMessage, wokeUpMessage } from "./message";
 import type { TelegramSender } from "./sender";
 
 /**
@@ -69,6 +69,9 @@ export class TelegramNotifier {
   /** Reversal Setups whose Trigger went to the chat; in memory, so a restart forgets them. */
   private readonly triggered = new Set<string>();
 
+  /** When the «Просыпается» messages of the last hour went. */
+  private wokeUp: number[] = [];
+
   constructor(private readonly opts: TelegramNotifierOptions) {}
 
   handle = (event: EngineEvent): void => {
@@ -100,6 +103,19 @@ export class TelegramNotifier {
         for (const retest of event.data.retests) {
           if (!(retest.kind === "level" ? telegram.levelRetest : telegram.slopingRetest)) continue;
           if (isWatched(retest.symbol, telegram, favorites)) sender.send({ severity: "warning", text: retestMessage(retest, baseUrl) });
+        }
+        return;
+      }
+      case "wokeUp": {
+        // the trader's own choices again; the cap is for the hour in which the whole market wakes
+        const { telegram, favorites } = this.opts.settings();
+        const { ts, rows } = event.data;
+        this.wokeUp = this.wokeUp.filter((t) => ts - t < 3_600_000);
+        for (const row of rows) {
+          if (!telegram.enabled || !(row.strong ? telegram.wakingStrong : telegram.waking) || !isWatched(row.symbol, telegram, favorites)) continue;
+          if (this.wokeUp.length >= DEFAULTS.waking.telegram.maxPerHour) return;
+          this.wokeUp.push(ts);
+          sender.send({ severity: "warning", text: wokeUpMessage(row, baseUrl) });
         }
         return;
       }

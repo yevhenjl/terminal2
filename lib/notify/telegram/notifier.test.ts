@@ -6,6 +6,7 @@ import type { ReversalRow } from "@/lib/reversal/events";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { Retest } from "@/lib/screener/retest";
 import { defaultSettings } from "@/lib/settings/schema";
+import type { WakingRow } from "@/lib/waking/events";
 import type { PriceAlert, Settings } from "@/lib/types";
 import type { TelegramMessage } from "./sender";
 import { TelegramNotifier } from "./notifier";
@@ -176,6 +177,43 @@ test("the retests go past the severity and SR, each by its own switch and «то
   expect(told({ favoritesOnly: true }, ["BUSDT"])[0]).toContain("BUSDT");
   expect(told({ favoritesOnly: true })).toEqual([]);
   expect(told({ enabled: false })).toEqual([]);
+});
+
+const awake = (symbol: string, over: Partial<WakingRow> = {}): WakingRow => ({
+  symbol, times: 27.4, hourTurnover: 1_415_000, rangePct: 11.6, change24hPct: 9.8, oiChg15mPct: 7, pumps: 26, strong: true, since: ts, ...over,
+});
+
+test("waking coins go past the severity and SR, the pump-prone and the others each by its own switch, off at first", () => {
+  const rows = [awake("PIPPINUSDT"), awake("CALMUSDT", { times: 41, change24hPct: -1.2, oiChg15mPct: null, pumps: null, strong: false })];
+  const told = (over: Partial<Settings["telegram"]>, favorites: string[] = []) => {
+    const { notifier, texts } = setup({ telegram: { ...defaultSettings().telegram, minSr: 100, ...over }, favorites });
+    notifier.handle({ type: "wokeUp", data: { ts, rows } });
+    return texts();
+  };
+  expect(told({})).toEqual([]);
+  expect(told({ wakingStrong: true })).toEqual([
+    `🌅 <b>PIPPINUSDT</b> просыпается · оборот за час ×27 от обычного (1.42M) · цена за 24ч +9.80% · OI за 15 мин +7.00% · склонна к пампам: 26 пампов за год\n<a href="${URL_BASE}/?symbol=PIPPINUSDT&amp;tf=5m">Открыть график</a>`,
+  ]);
+  expect(told({ waking: true })).toEqual([
+    `🌅 <b>CALMUSDT</b> просыпается · оборот за час ×41 от обычного (1.42M) · цена за 24ч -1.20%\n<a href="${URL_BASE}/?symbol=CALMUSDT&amp;tf=5m">Открыть график</a>`,
+  ]);
+  const both = { wakingStrong: true, waking: true };
+  expect(told(both)).toHaveLength(2);
+  expect(told({ ...both, favoritesOnly: true }, ["CALMUSDT"])[0]).toContain("CALMUSDT");
+  expect(told({ ...both, enabled: false })).toEqual([]);
+});
+
+test("no more than 10 waking coins an hour go to the chat; the ones a switch leaves out do not count", () => {
+  const { notifier, texts } = setup({ telegram: { ...defaultSettings().telegram, wakingStrong: true } });
+  const many = (strong: boolean, at: number) =>
+    notifier.handle({ type: "wokeUp", data: { ts: at, rows: Array.from({ length: 12 }, (_, i) => awake(`C${i}USDT`, { strong })) } });
+  many(false, ts);
+  many(true, ts);
+  expect(texts()).toHaveLength(10);
+  many(true, ts + 3_599_000);
+  expect(texts()).toHaveLength(10);
+  many(true, ts + 3_600_000);
+  expect(texts()).toHaveLength(20);
 });
 
 const advised = { telegram: { ...defaultSettings().telegram, entryAdvice: true, minSr: 100 } };

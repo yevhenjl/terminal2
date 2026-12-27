@@ -18,6 +18,10 @@ _Avoid_: selected symbol, current symbol
 The ten symbols with the widest 24h range (high / low − 1) among those with at least 5M 24h turnover, listed for at least 3 days. They are likelier to make a big move soon; the list never says to which side. It does not need the Universe. UI «Монеты в игре».
 _Avoid_: hot, pump list, signal
 
+**Waking coin**:
+A coin whose turnover of the last 60 minutes is at least 10 times its own usual hour (the median of a week) and at least 300K, while its 24h range is still below 25%. The ones from the first group of «Пампы» stand first. It is likelier to make a big move soon; the list never says to which side. UI «Просыпаются».
+_Avoid_: signal, pump, volume spike
+
 **Pump**:
 A rise of at least 30% from the lowest low of 48 hours, at least 25 points of it beyond beta × BTC. The tab «Пампы» lists the coins with 3 and more of them in a year; it says how often a Pump and a fall of 25% followed within 7 days in like cases and gives no entry.
 _Avoid_: impulse (5% in 5 minutes), breakout
