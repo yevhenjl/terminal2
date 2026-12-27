@@ -58,6 +58,11 @@ export class PumpService {
     this.wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
+  /** The list as it was made, without the unlocks `get` looks up for every row. */
+  listed(): Pick<PumpList, "rows"> {
+    return this.list;
+  }
+
   get(): PumpList {
     const { unlockOf } = this.options;
     return unlockOf ? { ...this.list, rows: this.list.rows.map((row) => ({ ...row, unlock: unlockOf(row.symbol) })) } : this.list;

@@ -10,6 +10,8 @@ import type { RatingEvent } from "@/lib/rating/events";
 import { hourTurnoverPerMin } from "@/lib/book/walls";
 import type { InPlayEvent } from "@/lib/in-play/events";
 import { inPlayRows } from "@/lib/in-play/in-play";
+import type { WakingEvent, WakingRow } from "@/lib/waking/events";
+import { WakingCoins, type HourlyTurnover, type PumpHabit } from "@/lib/waking/waking";
 import type { AlertFiring, AlertsEvent } from "@/lib/alerts/events";
 import type { AlertWatcher } from "@/lib/alerts/watcher";
 import type { TradeJournal } from "@/lib/trades/journal";
@@ -60,6 +62,10 @@ export interface ScreenerEngineOptions {
   loadKlines?: (symbol: string, tf: HtfTF, limit: number) => Promise<Candle[]>;
   /** Lines of the Breakout Signals in the journal since a time, read once at start: the confirmed ones are watched for a retest. */
   loadBreakouts?: (sinceTs: number) => Pick<JournalRow, "state" | "payload">[];
+  /** Turnover of `hours` whole hours of a coin from `from` (a UTC midnight), for «Просыпаются» (PRD §10.11); null when it is not stored. Without it there is no such list. */
+  hourlyTurnover?: (symbol: string, from: number, hours: number) => HourlyTurnover | null;
+  /** What «Пампы» know of a coin, for the same list; null for one that is not on theirs. */
+  pumpHabit?: (symbol: string) => PumpHabit | null;
   /** Whether the broken 4h Sloping Lines are watched, read every second; without it they are not. */
   slopingRetests?: () => boolean;
   /** Funding per 8 h of a symbol in percent (H14); null when unknown. */
@@ -87,13 +93,15 @@ export interface ScreenerEngineOptions {
   log?: Logger;
 }
 
-/** What the engine publishes; `/api/stream` turns each into an SSE event of the same name, but `retest`, which is for Telegram. */
+/** What the engine publishes; `/api/stream` turns each into an SSE event of the same name, but `retest` and `wokeUp`, which are for Telegram. */
 export type EngineEvent =
   | { type: "tickers"; data: TickersEvent }
   | { type: "diff"; data: DiffEvent }
   | { type: "signal"; data: SignalEvent }
   | { type: "rating"; data: RatingEvent }
   | { type: "inPlay"; data: InPlayEvent }
+  | { type: "waking"; data: WakingEvent }
+  | { type: "wokeUp"; data: { ts: number; rows: WakingRow[] } }
   | { type: "reversal"; data: ReversalEvent }
   | { type: "liquidations"; data: LiquidationsEvent }
   | { type: "hint"; data: HintEvent }
@@ -182,6 +190,9 @@ export class ScreenerEngine {
   private pricesLate = false;
   private hintsFailing = false;
   private inPlay: InPlayEvent | null = null;
+  private readonly wakingCoins: WakingCoins | null;
+  private waking: WakingEvent | null = null;
+  private wakingFailing = false;
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private readonly pumpLevels: PumpLevelWatch | null;
   private readonly levelRetests = new LevelRetestWatch();
@@ -200,6 +211,7 @@ export class ScreenerEngine {
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
     this.pumpLevels = opts.loadKlines ? new PumpLevelWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
+    this.wakingCoins = opts.hourlyTurnover ? new WakingCoins(opts.hourlyTurnover) : null;
     this.slopingWatch = opts.loadKlines && opts.slopingRetests ? new SlopingRetestWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
     // a plan cancelled by a trade does not wait for the next second
     opts.reversal?.listen((step) => this.publishHints(step.event.ts, this.publishReversal(step), []));
@@ -266,7 +278,7 @@ export class ScreenerEngine {
     }
     return {
       ts, tickers, ...this.late(), impulses: this.impulseRows(ts), hourMoves: this.hourMoveRows(), breakouts: this.breakoutRows(), warmup: this.warmupStatus(),
-      rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, reversals: this.opts.reversal?.rows() ?? [],
+      rating: this.opts.rating?.latest() ?? null, inPlay: this.inPlay, waking: this.waking, reversals: this.opts.reversal?.rows() ?? [],
       endedPlans: this.opts.reversal?.endedPlans() ?? [], ...this.alertsSnapshot(),
     };
   }
@@ -418,6 +430,7 @@ export class ScreenerEngine {
     this.retestStep(ts);
     this.ratingStep(ts);
     this.inPlayStep(ts);
+    this.wakingStep(ts);
     const liquidations = this.opts.liquidations?.tick(ts);
     if (liquidations) this.publish({ type: "liquidations", data: liquidations });
     // after the `diff`: the page already has the Signal row a derived Hint speaks of
@@ -667,6 +680,34 @@ export class ScreenerEngine {
     };
     this.inPlay = { ts, rows: inPlayRows(markets, ts, funding) };
     this.publish({ type: "inPlay", data: this.inPlay });
+  }
+
+  /** «Просыпаются» (PRD §10.11): a sample of the 24h turnovers every minute, the list every `waking.recalcSec`, published as `waking`. */
+  private wakingStep(ts: number): void {
+    const coins = this.wakingCoins;
+    if (!coins || !this.listed || !this.tickers24hLoaded || !this.pricesLive(ts, 0)) return; // a turnover carried over a gap is an old one
+    const recalc = !this.waking || ts - this.waking.ts >= DEFAULTS.waking.recalcSec * 1000;
+    try {
+      const markets = [];
+      for (const symbol of this.listed) {
+        const state = this.states.get(symbol);
+        if (!state || DEFAULTS.inPlay.exclude.includes(symbol)) continue;
+        // before the first tick there is only the number of the start: later samples would not follow from it
+        if (state.tickAt !== null) coins.sample(symbol, ts, state.quoteVolume24h);
+        if (recalc) markets.push({ symbol, high24h: state.high24h, low24h: state.low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h: state.quoteVolume24h });
+      }
+      if (!recalc) return;
+      const { event, woke } = coins.step(markets, ts, {
+        oiChange: (symbol) => this.oiChange(symbol), pumps: (symbol) => this.opts.pumpHabit?.(symbol) ?? null,
+      });
+      this.waking = event;
+      this.publish({ type: "waking", data: event });
+      if (woke.length > 0) this.publish({ type: "wokeUp", data: { ts, rows: woke } });
+      this.wakingFailing = false;
+    } catch (error) {
+      if (!this.wakingFailing) this.log.warn("screener: waking coins step failed", { error: String(error) }); // once per outage
+      this.wakingFailing = true;
+    }
   }
 
   /**
@@ -962,7 +1003,8 @@ export class ScreenerEngine {
     if (!load || this.coldStarted || !this.listed || !this.tickers24hLoaded) return;
     this.coldStarted = true;
     const symbols = [...this.states]
-      .filter(([symbol, s]) => this.listed!.has(symbol) && s.quoteVolume24h >= Math.min(DEFAULTS.impulse.minQuoteVol24h, CFG.hourMove.minQuoteVol24h))
+      // a coin that wakes up is a quiet one: for «Просыпаются» every coin has its last hour loaded
+      .filter(([symbol, s]) => this.listed!.has(symbol) && (this.wakingCoins !== null || s.quoteVolume24h >= Math.min(DEFAULTS.impulse.minQuoteVol24h, CFG.hourMove.minQuoteVol24h)))
       .sort((a, b) => b[1].quoteVolume24h - a[1].quoteVolume24h)
       .map(([symbol]) => symbol);
     let filled = 0;
@@ -1001,6 +1043,7 @@ export class ScreenerEngine {
         if (inRing) state.ring.backfill(start + sec, price);
       }
     }
+    this.wakingCoins?.backfill(symbol, candles, this.opts.now(), state.quoteVolume24h);
     state.window.rebuild(nowSec, (sec) => state.ring.priceAt(sec));
     state.hour.rebuild(nowSec, (sec) => state.ring.priceAt(sec) ?? older.get(sec) ?? null);
     this.impulses.release(symbol);

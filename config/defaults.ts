@@ -379,6 +379,26 @@ export const DEFAULTS = {
     tested: { movePct: 12, hours: 4, topPct: 32, anyPct: 3.7 },
   },
 
+  // «Просыпаются» (PRD §10.11): the rule is the one tested on history (`.scratch/waking-coins/RESULTS.md`). A change of any number of
+  // it makes the shares quoted above the list wrong. Gold and indices are left out as in `inPlay.exclude`
+  waking: {
+    // Turnover of the last 60 minutes, to the coin's median hour of the last week; a coin in the list stays down to leaveTimes
+    minTimes: 10, leaveTimes: 7, minHourTurnover: 300_000,
+    // Past this 24h range it has already gone: «Импульс» and «Монеты в игре» show it
+    maxRangePct: 25,
+    baseHours: 168, minBaseHours: 144,
+    showTop: 30,
+    recalcSec: 5,
+    // The usual hours come from the candles of «Пампы»: so many coins are read per recalculation, each again after refreshMin
+    refreshPerStep: 60, refreshMin: 10,
+    // To the chat: a coin of the first group of «Пампы» as soon as it is listed (12 a day on history), any other from minTimes
+    // (17 a day): by then both go 12% and more within a day in 3 cases of 10. Never a flood when the whole market moves
+    telegram: { strongMinTimes: 10, minTimes: 20, repeatHours: 24, maxPerHour: 10 },
+    // What the test gave: how often price went at least movePct up or down from where it was within `hours`: a coin new in the
+    // list, one of them from the first group of «Пампы», and any coin that traded as much in an hour with the same limit of range
+    tested: { movePct: 12, hours: 24, listedPct: 23, strongPct: 31, anyPct: 15 },
+  },
+
   // «Пампы» (PRD §10.10): what counts as a pump, who is listed and who comes first. The shares in `config/pump-model.json` hold
   // for these numbers only: they change together (`data/pumps/scripts/PLAN.txt`)
   pumps: {

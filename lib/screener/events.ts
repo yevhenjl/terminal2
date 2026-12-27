@@ -2,6 +2,7 @@ import { z } from "zod";
 import { endedPlan, reversalRow, type EndedPlan, type ReversalRow } from "@/lib/reversal/events";
 import { alertsSnapshot, type AlertFiring } from "@/lib/alerts/events";
 import { inPlayEvent, type InPlayEvent } from "@/lib/in-play/events";
+import { wakingEvent, type WakingEvent } from "@/lib/waking/events";
 import { ratingEvent, type RatingEvent } from "@/lib/rating/events";
 import type { BreakoutState, PriceAlert, Side, Signal } from "@/lib/types";
 
@@ -120,6 +121,8 @@ export interface SnapshotEvent extends TickersEvent {
   rating: RatingEvent | null;
   /** «Монеты в игре» (PRD §10.8); null before the 24h numbers are loaded. */
   inPlay: InPlayEvent | null;
+  /** «Просыпаются» (PRD §10.11); null before the first list. */
+  waking: WakingEvent | null;
   /** The Reversal Setups (PRD §10.7). */
   reversals: ReversalRow[];
   endedPlans: EndedPlan[];
@@ -197,6 +200,8 @@ export const snapshotEvent = tickersEvent.extend({
   rating: ratingEvent.nullable().default(null),
   // a server from before ticket 50 sends no «Монеты в игре»
   inPlay: inPlayEvent.nullable().default(null),
+  // a server from before «Просыпаются» sends none
+  waking: wakingEvent.nullable().default(null),
   // a server from before ticket 37 sends no Reversal Setups
   reversals: z.array(reversalRow).default([]),
   endedPlans: z.array(endedPlan).default([]),

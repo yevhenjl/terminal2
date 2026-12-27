@@ -273,6 +273,8 @@ function TelegramSettings({ telegram, onChange }: {
           <CheckboxField label="Высокая вероятность пробоя" checked={telegram.likelyBreakout} onChange={(likelyBreakout) => set({ likelyBreakout })} />
           <CheckboxField label="Ретест пробитого уровня" checked={telegram.levelRetest} onChange={(levelRetest) => set({ levelRetest })} />
           <CheckboxField label="Ретест пробитой 4ч наклонной" checked={telegram.slopingRetest} onChange={(slopingRetest) => set({ slopingRetest })} />
+          <CheckboxField label="Просыпаются: склонные к пампам" checked={telegram.wakingStrong} onChange={(wakingStrong) => set({ wakingStrong })} />
+          <CheckboxField label="Просыпаются: остальные монеты" checked={telegram.waking} onChange={(waking) => set({ waking })} />
           <CheckboxField label="Рекомендации входа" checked={telegram.entryAdvice} onChange={(entryAdvice) => set({ entryAdvice })} />
           <p className="text-muted-foreground">
             Ценовые алерты приходят при любых фильтрах. Порог SR не касается импульсов, пампов у 4ч уровня и разворотов: после сильного
@@ -282,6 +284,11 @@ function TelegramSettings({ telegram, onChange }: {
             Высокая вероятность пробоя (сила от {DEFAULTS.notify.telegram.likelyBreakoutMinStrength}) и оба ретеста приходят при любых важности и SR;
             «только избранное» действует и на них. Без первой галочки H01 и H02 не приходят совсем. Ретест уровня ждут 4 часа после
             подтверждения пробоя, ретест наклонной ищут у монет вселенной.
+          </p>
+          <p className="text-muted-foreground">
+            Просыпаются — монеты с необычно большим оборотом, вкладка «Просыпаются». Склонные к пампам (★) приходят от ×{DEFAULTS.waking.telegram.strongMinTimes} к
+            обычному часу, на истории около 12 в сутки; остальные от ×{DEFAULTS.waking.telegram.minTimes}, около 17. Важность и SR не спрашиваются, «только избранное»
+            действует. Одна монета не чаще раза в {DEFAULTS.waking.telegram.repeatHours} часа, всего не больше {DEFAULTS.waking.telegram.maxPerHour} в час. Сторону движения такие сообщения не подсказывают.
           </p>
           <p className="text-muted-foreground">
             «Рекомендации входа»: на триггер разворота (H24) приходит «Рекомендую войти» с направлением, входом, стопом, тейками и

@@ -246,6 +246,46 @@ describe("ScreenerEngine", () => {
     engine.stop();
   });
 
+  test("«Просыпаются»: the last hour at once after a start, then by the stream; the chat hears of a coin that wakes up later", async () => {
+    const ws = new WsManager({ baseUrl: "wss://fake.test", createSocket: server.createSocket, log: quietLog });
+    const loadColdStart = vi.fn(async (symbol: string) => Array.from({ length: 61 }, (_, i): Candle => ({
+      t: (Math.floor(Date.now() / 60_000) - 60 + i) * 60_000, o: 100, h: 100, l: 100, c: 100, v: 0, takerBuyQv: 0, trades: 1, closed: i < 60,
+      qv: symbol === "EARLYUSDT" ? 20_000 : 500,
+    })));
+    const symbols = ["EARLYUSDT", "QUIETUSDT", "XAUTUSDT"];
+    const engine = new ScreenerEngine({
+      ws, now: () => Date.now(), log: quietLog, loadColdStart,
+      loadListed: async () => symbols.map(info),
+      loadTickers: async () => symbols.map((symbol) => ({ symbol, last: 100, change24hPct: 1, high24h: 110, low24h: 100, quoteVolume24h: 2e6 })),
+      hourlyTurnover: (_symbol, from, hours) => ({ t0: from, q: Array.from({ length: hours }, () => 30_000) }),
+      pumpHabit: (symbol) => (symbol === "QUIETUSDT" ? { pumps: 26, strong: true } : null),
+      oiChange15m: () => 3.456,
+    });
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
+    const woke = () => events.flatMap((e) => (e.type === "wokeUp" ? e.data.rows.map((r) => r.symbol) : []));
+    const tick = (symbol: string, last: number, turnover: number) => ({ ...mini(symbol, last, 100, turnover), h: "110", l: "100" });
+    engine.start();
+    await advance(100);
+    frame(tick("EARLYUSDT", 100, 2e6), tick("QUIETUSDT", 105, 2e6), tick("XAUTUSDT", 100, 9e9));
+    await advance(10_000);
+    // every coin has its hour loaded, also one below the floors of the Impulse
+    expect(loadColdStart.mock.calls.map((c) => c[0]).sort()).toEqual(symbols);
+    expect(engine.snapshot().waking?.rows.map((r) => [r.symbol, Math.round(r.times)])).toEqual([["EARLYUSDT", 41]]);
+    expect(woke()).toEqual([]); // it was awake before the server looked
+
+    frame(tick("QUIETUSDT", 105, 2e6 + 400_000));
+    await advance(5000);
+    expect(engine.snapshot().waking?.rows[0]).toMatchObject({ symbol: "QUIETUSDT", pumps: 26, strong: true, change24hPct: 5, rangePct: expect.closeTo(10, 6), oiChg15mPct: 3.46 });
+    expect(woke()).toEqual(["QUIETUSDT"]);
+
+    const lists = () => events.filter((e) => e.type === "waking").length;
+    const before = lists();
+    await advance(60_000); // no frames: an old turnover is not a new one
+    expect(lists() - before).toBeLessThan(12);
+    engine.stop();
+  });
+
   test("«Монеты в игре» drops a coin that went silent while the others trade, but not after an outage of the whole stream", async () => {
     const { engine } = setup({
       listed: async () => [info("BTCUSDT"), info("HALTUSDT"), info("DEADUSDT")],

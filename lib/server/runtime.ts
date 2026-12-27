@@ -46,6 +46,7 @@ import { TelegramNotifier } from "@/lib/notify/telegram/notifier";
 import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
 import { PumpCandleStore } from "@/lib/pumps/candle-store";
+import type { PumpHabit } from "@/lib/waking/waking";
 import { CoinGecko } from "@/lib/pumps/coingecko";
 import { LoadPaused, PumpService } from "@/lib/pumps/pump-service";
 import { UnlockFile } from "@/lib/pumps/unlock-file";
@@ -247,6 +248,24 @@ export function screenerEngine(): ScreenerEngine {
       lastHints: (sinceTs) => hintJournal().lastRaised(sinceTs),
       hintsSince: (ruleId, sinceTs) => hintJournal().since(ruleId, sinceTs),
       loadKlines,
+      // a recording has no such history, and its 24h turnovers do not move with it
+      ...(!fixturesEnabled() && { hourlyTurnover: (() => {
+        let store: PumpCandleStore | null = null;
+        return (symbol: string, from: number, hours: number) => {
+          const { t0, q } = (store ??= new PumpCandleStore(settingsDb())).read(symbol, from, hours);
+          return { t0, q };
+        };
+      })() }),
+      pumpHabit: (() => {
+        let made: ReturnType<PumpService["listed"]> | null = null;
+        let coins = new Map<string, PumpHabit>();
+        return (symbol: string) => {
+          const list = pumpService().listed(); // a new one once an hour, and while the first year loads
+          if (list !== made) coins = new Map(list.rows.map(({ symbol, pumps, strong }) => [symbol, { pumps, strong }]));
+          made = list;
+          return coins.get(symbol) ?? null;
+        };
+      })(),
       funding8hPct: (symbol) => rating.funding8hPct(symbol),
       longShortRatio: (symbol) => longShortRatios().ratio(symbol),
       impulseMode: () => settings().impulseMode,

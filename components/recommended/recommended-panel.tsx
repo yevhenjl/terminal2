@@ -6,6 +6,7 @@ import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
 import { useNow } from "@/lib/chart/use-now";
 import type { InPlayEvent } from "@/lib/in-play/events";
+import type { WakingEvent } from "@/lib/waking/events";
 import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
@@ -16,8 +17,9 @@ import type { Side, TF } from "@/lib/types";
 import { InPlayTable } from "./in-play-table";
 import { PumpsTable } from "./pumps-table";
 import { TopTable } from "./top-table";
+import { WakingTable } from "./waking-table";
 
-export type RecommendedTab = "top" | "inPlay" | "pumps" | "impulse" | "breakoutLong" | "breakoutShort";
+export type RecommendedTab = "top" | "inPlay" | "waking" | "pumps" | "impulse" | "breakoutLong" | "breakoutShort";
 
 const NO_MOVES: readonly HourMoveRow[] = [];
 const NO_RATING: RatingEvent = { ts: 0, rows: [], scores: {}, betas: {}, warmup: { ready: 0, total: 0 }, calibrated: false, gaps: [] };
@@ -34,6 +36,8 @@ export interface RecommendedPanelProps {
   rating?: RatingEvent;
   /** «Монеты в игре»; null until the server has the 24h numbers. */
   inPlay?: InPlayEvent | null;
+  /** «Просыпаются»; null until the server has made the first list. */
+  waking?: WakingEvent | null;
   /** What the Signals gave in the backtests, over the Impulse and Breakout tables; undefined while it loads. */
   history?: SignalHistories;
   activeSymbol: string;
@@ -114,11 +118,11 @@ function ReversalCell({ row }: { row: ReversalRow | undefined }) {
 
 /**
  * «Рекомендуемые» (PRD §4, §10.4, §10.6): a 640 px panel sliding over the chart with the «Топ для скальпа» (opens by
- * default), «Монеты в игре», «Пампы», «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
+ * default), «Монеты в игре», «Просыпаются», «Пампы», «Пробой ЛОНГ», «Пробой ШОРТ» and «Импульс ≥5%/5m» tabs. A row click opens the symbol and leaves the panel
  * open; Esc or `R` close it.
  */
 export function RecommendedPanel({
-  impulses, hourMoves = NO_MOVES, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, history, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
+  impulses, hourMoves = NO_MOVES, breakouts = [], reversals = [], warmup, rating = NO_RATING, inPlay = null, waking = null, history, activeSymbol, onSelect, onOpenImpulse = onSelect, onOpenBreakout, onClose, initialTab = "top",
 }: RecommendedPanelProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -139,6 +143,7 @@ export function RecommendedPanel({
   const tabs: { id: RecommendedTab; label: string; count: number }[] = [
     { id: "top", label: "Топ для скальпа", count: 0 },
     { id: "inPlay", label: "Монеты в игре", count: 0 },
+    { id: "waking", label: "Просыпаются", count: waking?.rows.length ?? 0 },
     { id: "pumps", label: "Пампы", count: 0 },
     { id: "breakoutLong", label: "Пробой ЛОНГ", count: longRows.length },
     { id: "breakoutShort", label: "Пробой ШОРТ", count: shortRows.length },
@@ -157,7 +162,7 @@ export function RecommendedPanel({
           Esc
         </button>
       </header>
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2 text-xs" role="tablist" aria-label="Вкладки рекомендуемых">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 text-xs" role="tablist" aria-label="Вкладки рекомендуемых">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -172,7 +177,7 @@ export function RecommendedPanel({
           </button>
         ))}
       </div>
-      {history && tab !== "top" && tab !== "inPlay" && tab !== "pumps" && (
+      {history && tab !== "top" && tab !== "inPlay" && tab !== "waking" && tab !== "pumps" && (
         <p className="shrink-0 border-b border-border px-4 py-1">
           <SignalHistoryLine
             history={tab === "impulse" ? history.impulse5m : history.breakout15m} label={tab === "impulse" ? undefined : "Подтверждённый Пробой на истории"}
@@ -183,6 +188,8 @@ export function RecommendedPanel({
         <TopTable rating={rating} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "inPlay" ? (
         <InPlayTable inPlay={inPlay} activeSymbol={activeSymbol} onSelect={onSelect} />
+      ) : tab === "waking" ? (
+        <WakingTable waking={waking} activeSymbol={activeSymbol} onSelect={onSelect} />
       ) : tab === "pumps" ? (
         <PumpsTable activeSymbol={activeSymbol} onSelect={selectPump} />
       ) : tab === "impulse" ? (
