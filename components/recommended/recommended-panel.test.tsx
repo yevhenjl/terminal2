@@ -300,15 +300,15 @@ test("«Просыпаются»: turnover to the usual, pumps a year and the ma
   const row = (over: Partial<WakingRow>): WakingRow => ({
     symbol: "PIPPINUSDT", times: 27.4, hourTurnover: 1_415_000, rangePct: 11.64, change24hPct: 9.8, oiChg15mPct: 7.01, pumps: 26, strong: true, since: new Date(2026, 11, 27, 12, 32).getTime(), ...over,
   });
-  const panel = (waking: { ts: number; rows: WakingRow[] } | null) => (
-    <RecommendedPanel impulses={[]} waking={waking} initialTab="waking" activeSymbol="INITUSDT" onSelect={onSelect} onClose={() => {}} />
+  const panel = (waking: { ts: number; rows: WakingRow[]; known?: number } | null) => (
+    <RecommendedPanel impulses={[]} waking={waking && { known: 510, total: 511, ...waking }} initialTab="waking" activeSymbol="INITUSDT" onSelect={onSelect} onClose={() => {}} />
   );
   const { rerender } = render(panel({ ts: 1, rows: [row({}), row({ symbol: "INITUSDT", times: 40, change24hPct: -3, oiChg15mPct: null, pumps: null, strong: false })] }));
   const shown = screen.getAllByTestId("waking-row");
   expect(shown.map((r) => r.textContent)).toEqual(["PIPPIN★×271.42M+9.80%11.6%+7.01%2612:32", "INIT×401.42M-3.00%11.6%——12:32"]);
   expect(screen.getByLabelText("склонна к пампам").title).toBe("Склонна к пампам: 26 пампов за год");
   expect(screen.getByTestId("recommended-tab-waking").textContent).toBe("Просыпаются 2");
-  expect(screen.getByTestId("waking-note").textContent).toContain("вверх или вниз в 23% случаев, склонной к пампам (★) в 31%, любой монеты с таким же оборотом в 15%");
+  expect(screen.getByTestId("waking-note").textContent).toContain("вверх или вниз в 23% случаев, монеты с обычным оборотом и таким же размахом в 21%. Склонные к пампам (★) ходят сильнее всегда: 31% и 32%");
   for (const r of shown) expect(r.outerHTML).not.toMatch(/emerald|green|red-|rose|▲|▼|↑|↓|лонг|шорт|вверх|вниз/i);
   fireEvent.click(shown[0]);
   expect(onSelect).toHaveBeenCalledWith("PIPPINUSDT");
@@ -316,6 +316,8 @@ test("«Просыпаются»: turnover to the usual, pumps a year and the ma
   expect(screen.getByTestId("waking-empty").textContent).toContain("Список появится");
   rerender(panel({ ts: 2, rows: [] }));
   expect(screen.getByTestId("waking-empty").textContent).toContain("Сейчас ни одна монета");
+  rerender(panel({ ts: 3, rows: [], known: 40 }));
+  expect(screen.getByTestId("waking-empty").textContent).toBe("Загружаются обороты за последний час: готово 40 из 511 монет");
 });
 
 test("the Impulse and Breakout tabs say what such Signals gave on history; the other tabs and an unanswered request say nothing", () => {

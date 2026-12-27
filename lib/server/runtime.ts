@@ -256,6 +256,14 @@ export function screenerEngine(): ScreenerEngine {
           return { t0, q };
         };
       })() }),
+      loadHourMinutes: async (symbol, from) => {
+        const limit = 60;
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval: "1m", startTime: String(from), limit: String(limit) }, { weight: klinesWeight(limit) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
       pumpHabit: (() => {
         let made: ReturnType<PumpService["listed"]> | null = null;
         let coins = new Map<string, PumpHabit>();
@@ -263,7 +271,7 @@ export function screenerEngine(): ScreenerEngine {
           const list = pumpService().listed(); // a new one once an hour, and while the first year loads
           if (list !== made) coins = new Map(list.rows.map(({ symbol, pumps, strong }) => [symbol, { pumps, strong }]));
           made = list;
-          return coins.get(symbol) ?? null;
+          return list.rows.length === 0 ? undefined : (coins.get(symbol) ?? null);
         };
       })(),
       funding8hPct: (symbol) => rating.funding8hPct(symbol),

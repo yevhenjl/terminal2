@@ -391,12 +391,18 @@ export const DEFAULTS = {
     recalcSec: 5,
     // The usual hours come from the candles of «Пампы»: so many coins are read per recalculation, each again after refreshMin
     refreshPerStep: 60, refreshMin: 10,
+    // An hour of yesterday from this many usual ones is asked for by the minute: spread evenly, a burst in it would come back as
+    // a false one 24 hours later. No more than loadPerStep requests of weight 1 per recalculation
+    unevenTimes: 2, loadPerStep: 20,
+    // Samples this many minutes too old still do; after a longer gap in the stream the last hour is loaded again
+    gapMin: 2,
     // To the chat: a coin of the first group of «Пампы» as soon as it is listed (12 a day on history), any other from minTimes
-    // (17 a day): by then both go 12% and more within a day in 3 cases of 10. Never a flood when the whole market moves
+    // (17 a day): by then both go 12% and more within a day in 3 cases of 10, the first ones because they always move that much.
+    // Never a flood when the whole market moves
     telegram: { strongMinTimes: 10, minTimes: 20, repeatHours: 24, maxPerHour: 10 },
     // What the test gave: how often price went at least movePct up or down from where it was within `hours`: a coin new in the
-    // list, one of them from the first group of «Пампы», and any coin that traded as much in an hour with the same limit of range
-    tested: { movePct: 12, hours: 24, listedPct: 23, strongPct: 31, anyPct: 15 },
+    // list against coins of the same 24h range that trade as usual, and the same two for the first group of «Пампы»
+    tested: { movePct: 12, hours: 24, listedPct: 23, usualPct: 21, strongPct: 31, strongUsualPct: 32 },
   },
 
   // «Пампы» (PRD §10.10): what counts as a pump, who is listed and who comes first. The shares in `config/pump-model.json` hold

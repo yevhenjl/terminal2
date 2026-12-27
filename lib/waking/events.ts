@@ -24,6 +24,9 @@ export interface WakingRow {
 export interface WakingEvent {
   ts: number;
   rows: WakingRow[];
+  /** Coins whose last hour is known, of all: until most are, a short list does not mean a quiet market. */
+  known: number;
+  total: number;
 }
 
 export const wakingEvent = z.object({
@@ -32,4 +35,5 @@ export const wakingEvent = z.object({
     symbol: z.string(), times: z.number(), hourTurnover: z.number(), rangePct: z.number(), change24hPct: z.number(),
     oiChg15mPct: z.number().nullable(), pumps: z.number().nullable(), strong: z.boolean(), since: z.number(),
   })),
+  known: z.number(), total: z.number(),
 });

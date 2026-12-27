@@ -14,8 +14,8 @@ test("«Просыпаются» follows the server's list and opens a coin", as
   await page.route("**/api/stream", (route) => {
     const tickers = ["BTCUSDT", "ETHUSDT"].map((symbol, i) => ({ symbol, last: 1000 * (2 - i), change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 / (i + 1) }));
     const body = "retry: 60000\n"
-      + sse("snapshot", { ts: Date.now(), tickers, waking: { ts: Date.now(), rows: [row("BTCUSDT", 12, false)] } })
-      + sse("waking", { ts: Date.now(), rows: [row("ETHUSDT", 27.4, true), row("BTCUSDT", 40, false)] });
+      + sse("snapshot", { ts: Date.now(), tickers, waking: { ts: Date.now(), rows: [row("BTCUSDT", 12, false)], known: 2, total: 2 } })
+      + sse("waking", { ts: Date.now(), rows: [row("ETHUSDT", 27.4, true), row("BTCUSDT", 40, false)], known: 2, total: 2 });
     return route.fulfill({ status: 200, contentType: "text/event-stream", body });
   });
   await page.goto("/");

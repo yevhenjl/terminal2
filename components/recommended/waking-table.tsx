@@ -19,13 +19,16 @@ const time = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2
 export function WakingTable({ waking, activeSymbol, onSelect }: {
   waking: WakingEvent | null; activeSymbol: string; onSelect: (symbol: string) => void;
 }) {
-  const { movePct, hours, listedPct, strongPct, anyPct } = CFG.tested;
+  const { movePct, hours, listedPct, usualPct, strongPct, strongUsualPct } = CFG.tested;
+  // after a start, a gap in the stream, or while the year of «Пампы» is loading
+  const loading = waking !== null && waking.known < waking.total * 0.8;
   return (
     <>
       <p className="shrink-0 border-b border-border px-4 py-1.5 text-[11px] text-muted-foreground" data-testid="waking-note">
         Оборот за последний час в {CFG.minTimes} раз и больше выше обычного для этой монеты, а размах за сутки ещё меньше {CFG.maxRangePct}%.
-        С сентября по 26 декабря 2026 цена такой монеты за следующие {hours} часа уходила на {movePct}% и больше вверх или вниз в {listedPct}% случаев,
-        склонной к пампам (★) в {strongPct}%, любой монеты с таким же оборотом в {anyPct}%. Сторону список не подсказывает, это не сигнал на вход.
+        Список рано показывает, где началась торговля, но хода не обещает. С сентября по 26 декабря 2026 цена такой монеты за {hours} часа уходила
+        на {movePct}% и больше вверх или вниз в {listedPct}% случаев, монеты с обычным оборотом и таким же размахом в {usualPct}%. Склонные к пампам (★)
+        ходят сильнее всегда: {strongPct}% и {strongUsualPct}%. Сторону список не подсказывает, это не сигнал на вход.
       </p>
       <div className={`${COLUMNS} h-7 shrink-0 border-b border-border text-[11px] text-muted-foreground`} role="row">
         <span title="★ — первая группа вкладки «Пампы»: от 3 пампов по 50% за год и слабая связь с BTC. Такие стоят первыми">Символ</span>
@@ -34,7 +37,7 @@ export function WakingTable({ waking, activeSymbol, onSelect }: {
         <span className="text-right">Цена 24ч</span>
         <span className="text-right" title={`Максимум за 24 часа к минимуму за 24 часа, минус 1. От ${CFG.maxRangePct}% монета уходит из списка: дальше её показывают «Импульс» и «Монеты в игре»`}>Размах</span>
         <span className="text-right" title="Изменение открытого интереса на Bybit за 15 минут. О стороне оно не говорит">ΔOI 15м</span>
-        <span className="text-right" title="Пампов от 30% за год, вкладка «Пампы»; «—»: меньше трёх">Пампов</span>
+        <span className="text-right" title="Пампов от 30% за год, вкладка «Пампы»; «—»: меньше трёх, или та вкладка ещё загружается">Пампов</span>
         <span className="text-right" title="Когда монета попала в список; после перезапуска сервера — когда он увидел её впервые">С</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label="Просыпаются">
@@ -64,7 +67,9 @@ export function WakingTable({ waking, activeSymbol, onSelect }: {
         ))}
         {!waking?.rows.length && (
           <p className="p-4 text-xs text-muted-foreground" data-testid="waking-empty">
-            {waking ? "Сейчас ни одна монета не торгуется намного активнее обычного" : "Список появится, когда загрузятся данные за 24 часа"}
+            {!waking ? "Список появится, когда загрузятся данные за 24 часа"
+              : loading ? `Загружаются обороты за последний час: готово ${waking.known} из ${waking.total} монет`
+                : "Сейчас ни одна монета не торгуется намного активнее обычного"}
           </p>
         )}
       </div>
