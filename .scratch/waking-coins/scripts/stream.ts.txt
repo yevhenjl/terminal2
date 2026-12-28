@@ -18,7 +18,7 @@ if (await file.exists()) data = await file.json(); else {
   for (const s of hot.filter((_, i) => i % Math.max(1, Math.floor(hot.length / 24)) === 0).slice(0, 24)) { const m: [number, K][] = []; for (const from of [F - DAY - H, F - H]) { const k = await (await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${s}&interval=1m&startTime=${from}&limit=${(HOURS + 1) * 60}`)).json() as any[]; for (const c of k) m.push([c[0], { q: +c[7], n: c[8], h: +c[2], l: +c[3] }]); } coins[s] = m; }
   data = { F: F - H, coins }; await Bun.write(DATA, JSON.stringify(data)); }
 const { F, coins } = data, N = (HOURS + 1) * 60; let seed = Number(process.env.SEED ?? 1) * 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-const r = { awake: 0, shown: 0, lost: 0, falseRows: 0, told: 0, falselyTold: 0 }, notes: string[] = [], err: number[] = [], look = { oiChange: () => null, pumps: () => ({ pumps: 9, strong: true }) };
+const r = { awake: 0, shown: 0, lost: 0, falseRows: 0, told: 0, falselyTold: 0 }, notes: string[] = [], err: number[] = [], errGrid: number[] = [], look = { oiChange: () => null, pumps: () => ({ pumps: 9, strong: true }) };
 for (const [s, list] of Object.entries(coins)) {
   const m = new Map(list), sec = new Float64Array(N * 60), traded = new Uint8Array(N * 60);
   for (let i = 0; i < N; i++) { const c = m.get(F + i * MIN); if (!c || c.n === 0) continue; const k = Math.min(60, c.n); for (let j = 0; j < k; j++) { const at = i * 60 + Math.floor(rnd() * 60); sec[at] += c.q / k; traded[at] = 1; } }
@@ -32,9 +32,9 @@ for (const [s, list] of Object.entries(coins)) {
     if (Number.isNaN(us) || t % 600 < 5) us = usualAt(s, ts); const now = Math.floor(t / 60); let hi = 0, lo = 1e18; for (let h = Math.floor(ts / H) - 23; h < F / H; h++) { const x = day(s, Math.floor(h / 24))[h % 24]; if (x[0] > 0) { hi = Math.max(hi, x[1]); lo = Math.min(lo, x[2]); } } for (let i = 0; i <= now; i++) { const c = m.get(F + i * MIN); if (c) { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); } }
     const mk = [{ symbol: s, high24h: hi, low24h: lo, change24hPct: 0, live: true, ...d }], out = w.step(mk, ts, look); await Promise.resolve(); await Promise.resolve();
     const truth = cum[t] - cum[t - 3600], fits = hi / lo - 1 < 0.25, should = fits && truth >= Math.max(3e5, (was ? 7 : 10) * us), row = out.event.rows[0], known = out.event.known > 0, clear = (x: number, k: number) => x * k;
-    was = should; if (should) r.awake++; if (row && known) { r.shown++; err.push(Math.abs(row.hourTurnover / truth - 1)); if (truth < clear(Math.max(3e5, (had ? 7 : 10) * us), 0.97)) r.falseRows++; }
+    was = should; if (should) r.awake++; if (row && known) { r.shown++; err.push(Math.abs(row.hourTurnover / truth - 1)); errGrid.push(Math.abs(row.hourTurnover / (cum[t] - cum[Math.floor((t - 3600) / 60) * 60]) - 1)); if (truth < clear(Math.max(3e5, (had ? 7 : 10) * us), 0.97)) r.falseRows++; }
     if (known && had && !row && fits && truth > clear(Math.max(3e5, 7 * us), 1.03)) { r.lost++; notes.push(`${s} ${new Date(ts).toISOString().slice(11, 19)} lost at ×${(truth / us).toFixed(1)}`); } if (known) had = !!row;
     for (const x of out.woke) { r.told++; if (truth < Math.max(2.9e5, 9.5 * us)) { r.falselyTold++; notes.push(`${s} ${new Date(ts).toISOString().slice(11, 19)} told ×${x.times.toFixed(1)}, is ×${(truth / us).toFixed(1)}`); } }
   } }
-err.sort((a, b) => a - b); const p = (x: number) => ((err[Math.floor((err.length - 1) * x)] ?? 0) * 100).toFixed(1) + "%";
-console.log(`coins ${Object.keys(coins).length}, from ${new Date(F + H).toISOString().slice(0, 16)}, ${HOURS} h |`, JSON.stringify(r), `| error median ${p(0.5)}, 90% ${p(0.9)}, 99% ${p(0.99)}, max ${p(1)}`); console.log(notes.slice(0, 8).join("; "));
+for (const e of [err, errGrid]) e.sort((a, b) => a - b); const p = (x: number, e = err) => ((e[Math.floor((e.length - 1) * x)] ?? 0) * 100).toFixed(1) + "%";
+console.log(`coins ${Object.keys(coins).length}, from ${new Date(F + H).toISOString().slice(0, 16)}, ${HOURS} h |`, JSON.stringify(r), `| error median ${p(0.5)}, 90% ${p(0.9)}, 99% ${p(0.99)}, max ${p(1)} | to the turnover since the whole minute 99% ${p(0.99, errGrid)}, max ${p(1, errGrid)}`); console.log(notes.slice(0, 8).join("; "));

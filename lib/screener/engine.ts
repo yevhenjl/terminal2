@@ -150,7 +150,7 @@ const DAY_MIN = 1440;
 // The usual second or so on the way is not worth moving the windows for
 const PRICE_LAG_MS = 2000;
 const PRICE_GAP_MS = DEFAULTS.hints.priceGapSec * 1000;
-/** Errors of «Просыпаются» further apart than this belong to two outages, and are logged twice. */
+/** The same error of «Просыпаются» after a longer time than this belongs to another outage, and is logged again. */
 const OUTAGE_OVER_MS = 5 * MIN_MS;
 // Cold-start requests in flight at once; the REST limiter paces them anyway
 const COLD_START_CONCURRENCY = 4;
@@ -198,8 +198,8 @@ export class ScreenerEngine {
   private inPlay: InPlayEvent | null = null;
   private readonly wakingCoins: WakingCoins | null;
   private waking: WakingEvent | null = null;
-  /** When the last error of this list came. */
-  private wakingErrorAt = -Infinity;
+  /** When each error of this list came last, by its text without the coin. */
+  private readonly wakingErrors = new Map<string, number>();
   /** When the 24h turnovers were last sampled, to see that some minutes were missed. */
   private wakingSampledAt = -Infinity;
   private readonly hintRules = new HintEngine(SERVER_RULES);
@@ -223,7 +223,7 @@ export class ScreenerEngine {
     this.wakingCoins = opts.hourlyTurnover ? new WakingCoins({
       hourly: opts.hourlyTurnover, lastHour: opts.loadColdStart, minutes: opts.loadHourMinutes,
       now: (symbol) => { const { quoteVolume24h, asOf } = this.state(symbol); return { ts: opts.now(), quoteVolume24h, asOf }; },
-      onError: (error) => this.wakingFailed(error),
+      onError: (error, symbol) => this.wakingFailed(error, symbol),
     }) : null;
     this.slopingWatch = opts.loadKlines && opts.slopingRetests ? new SlopingRetestWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
     // a plan cancelled by a trade does not wait for the next second
@@ -716,10 +716,9 @@ export class ScreenerEngine {
     for (const symbol of this.listed) {
       const state = this.states.get(symbol);
       if (!state || DEFAULTS.inPlay.exclude.includes(symbol)) continue;
-      // before its first tick, and after a gap until the next one, a coin has only an old number: later samples would not follow from it
-      const live = state.tickAt !== null && state.tickAt >= this.gapEndedAt;
+      const live = this.isLive(state);
       if (live) coins.sample(symbol, ts, state);
-      // a coin that stopped trading keeps the turnover of its last day: the same hour of yesterday would pass for this one
+      // a halted coin leaves the list as it leaves «Монеты в игре»: its last extremes and price stay in the stream's numbers
       if (recalc && !this.isSilent(state)) {
         const { high24h, low24h, quoteVolume24h, asOf } = state;
         markets.push({ symbol, high24h, low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h, asOf, live });
@@ -736,11 +735,21 @@ export class ScreenerEngine {
     }
   }
 
-  /** Once per outage: what failed is tried again every minute, so an outage is over when nothing has failed for some. */
-  private wakingFailed(error: unknown): void {
+  /**
+   * Each error once per outage, whichever coins it hits: what failed is tried again every minute, so an outage is over when the
+   * same has not come for some. Another error is another outage, or one unreadable coin would hide a broken database.
+   */
+  private wakingFailed(error: unknown, symbol = ""): void {
     const now = this.opts.now();
-    if (now - this.wakingErrorAt > OUTAGE_OVER_MS) this.log.warn("screener: waking coins incomplete", { error: String(error) });
-    this.wakingErrorAt = now;
+    for (const [known, at] of this.wakingErrors) if (now - at > OUTAGE_OVER_MS) this.wakingErrors.delete(known);
+    const key = symbol ? String(error).replaceAll(symbol, "") : String(error);
+    if (!this.wakingErrors.has(key)) this.log.warn("screener: waking coins incomplete", { error: String(error) });
+    this.wakingErrors.set(key, now);
+  }
+
+  /** It has traded since the stream began or came back: until then its numbers may lack what was traded meanwhile. */
+  private isLive(state: SymbolState): boolean {
+    return state.tickAt !== null && state.tickAt >= this.gapEndedAt;
   }
 
   /**
@@ -1079,7 +1088,7 @@ export class ScreenerEngine {
     state.hour.rebuild(nowSec, (sec) => state.ring.priceAt(sec) ?? older.get(sec) ?? null);
     this.impulses.release(symbol);
     // «Просыпаются» needs the same candles; it asks for those of the other coins itself
-    if (state.tickAt !== null) this.wakingCoins?.backfill(symbol, candles, this.opts.now(), state);
+    if (this.isLive(state)) this.wakingCoins?.backfill(symbol, candles, this.opts.now(), state);
   }
 }
 

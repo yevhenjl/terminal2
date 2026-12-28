@@ -77,7 +77,7 @@ export interface WakingSources {
   now: (symbol: string) => { ts: number } & DayTurnover;
   /** The 60 1m candles from `from`, the start of an hour of yesterday; without it such an hour counts as an even one. */
   minutes?: (symbol: string, from: number) => Promise<Candle[]>;
-  onError?: (error: unknown) => void;
+  onError?: (error: unknown, symbol: string) => void;
 }
 
 interface Known {
@@ -272,7 +272,7 @@ export class WakingCoins {
     try {
       hourly = this.from.hourly(symbol, from, Math.ceil((ts - from) / HOUR_MS));
     } catch (error) {
-      this.from.onError?.(error); // one unreadable coin must not hold up the others
+      this.from.onError?.(error, symbol); // one unreadable coin must not hold up the others
     }
     // the candles of the last hours come some time after a start: a coin without them is looked at again soon
     const whole = hourly !== null && [0, 1].every((k) => hourly!.q[Math.floor((ts - DAY_MS - from) / HOUR_MS) - k] > 0);
@@ -286,7 +286,7 @@ export class WakingCoins {
     const live = new Set(markets.filter((m) => m.live).map((m) => m.symbol));
     const key = (symbol: string) => `hour ${symbol}`;
     for (const symbol of [...this.missing].filter((s) => live.has(s) && !this.failed(key(s), ts)).slice(0, CFG.loadPerStep)) {
-      this.run(key(symbol), ts, async () => {
+      this.run(key(symbol), symbol, ts, async () => {
         const candles = await lastHour(symbol);
         const now = this.from.now(symbol);
         this.backfill(symbol, candles, now.ts, now);
@@ -310,7 +310,7 @@ export class WakingCoins {
         const key = `minutes ${symbol} ${hour}`;
         if (q < CFG.unevenTimes * usual! || details.has(hour) || left <= 0 || this.failed(key, ts)) continue;
         left--;
-        this.run(key, ts, async () => {
+        this.run(key, symbol, ts, async () => {
           const candles = await minutes(symbol, hour);
           const byMinute = new Float64Array(60);
           for (const c of candles) if (c.t >= hour && c.t < hour + HOUR_MS) byMinute[(c.t - hour) / MIN_MS] = c.qv;
@@ -326,12 +326,12 @@ export class WakingCoins {
   }
 
   /** One request at a time for each thing asked for; one that fails is tried again after a minute. */
-  private run(key: string, ts: number, load: () => Promise<void>): void {
+  private run(key: string, symbol: string, ts: number, load: () => Promise<void>): void {
     if (this.loading.has(key)) return;
     this.loading.add(key);
     void load().then(() => this.retryAt.delete(key), (error) => {
       this.retryAt.set(key, ts + MIN_MS);
-      this.from.onError?.(error);
+      this.from.onError?.(error, symbol);
     }).finally(() => this.loading.delete(key));
   }
 }

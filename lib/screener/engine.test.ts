@@ -365,6 +365,34 @@ describe("ScreenerEngine", () => {
         engine.stop();
       });
 
+      test("the candles of a start are joined with the turnover of the coin's last trade, by both ways they are asked for", async () => {
+        vi.setSystemTime(start + 5 * 60_000 + 58_000);
+        const asked = new Set<string>();
+        // each coin's first answer comes when the burst has just left the 24 h, a second one never
+        const loadColdStart = (symbol: string) => new Promise<Candle[]>((resolve) => {
+          if (!asked.has(symbol)) setTimeout(() => resolve(lastHour(20_000)), 5000);
+          asked.add(symbol);
+        });
+        const { engine, shown } = wakingSetup({ LARGEUSDT: 0, SMALLUSDT: 0 }, {
+          ...over, loadColdStart,
+          loadTickers: async () => [["LARGEUSDT", 9e6], ["SMALLUSDT", 2.5e6]].map(([symbol, q]) => ({
+            symbol: String(symbol), last: 100, change24hPct: 1, high24h: 110, low24h: 100, quoteVolume24h: Number(q),
+          })),
+        });
+        engine.start();
+        await advance(1000);
+        frame(tick("LARGEUSDT", 100, 9e6), tick("SMALLUSDT", 100, 2.5e6)); // of 08:05:59
+        for (let i = 0; i < 4; i++) {
+          await advance(5000);
+          frame(tick("OTHERUSDT", 100, 1e6)); // the stream runs, the two do not trade
+        }
+        expect(asked).toEqual(new Set(["LARGEUSDT", "SMALLUSDT"]));
+        frame(tick("LARGEUSDT", 100, 7.5e6), tick("SMALLUSDT", 100, 1e6));
+        await advance(10_000);
+        expect(shown()?.sort()).toEqual([["LARGEUSDT", 40], ["SMALLUSDT", 40]]);
+        engine.stop();
+      });
+
       test("after a gap in the stream nobody is told of a coin before it trades again", async () => {
         const { engine, woke, shown } = wakingSetup({ AUSDT: 500, BUSDT: 500 }, over);
         engine.start();
@@ -381,6 +409,54 @@ describe("ScreenerEngine", () => {
         expect(woke()).toEqual([]);
         engine.stop();
       });
+    });
+
+    test("candles of the start that come during a gap in the stream are not joined with the turnover from before it", async () => {
+      const answers: ((perMin: number) => void)[] = [];
+      const loadColdStart = vi.fn(() => new Promise<Candle[]>((resolve) => { answers.push((perMin) => resolve(lastHour(perMin))); }));
+      const { engine, shown } = wakingSetup({ AUSDT: 0 }, {
+        loadColdStart, loadTickers: async () => [{ symbol: "AUSDT", last: 100, change24hPct: 1, high24h: 110, low24h: 100, quoteVolume24h: 9e6 }],
+      });
+      engine.start();
+      await advance(100);
+      frame(tick("AUSDT", 100, 9e6));
+      await advance(60_000);
+      frame(tick("OTHERUSDT", 100, 1e6)); // the stream is back, AUSDT has not traded since
+      answers[0](10_000); // 600K, the trades of the gap among them
+      await advance(5000);
+      frame(tick("AUSDT", 100, 9.6e6), tick("OTHERUSDT", 100, 1e6)); // the same 600K
+      await advance(10_000);
+      expect(engine.snapshot().waking).toMatchObject({ rows: [], known: 0 });
+      answers[1](10_000);
+      await advance(5000);
+      expect(shown()).toEqual([["AUSDT", 20]]);
+      engine.stop();
+    });
+
+    test("another error is logged while the first one goes on, the same of another coin is not", async () => {
+      let error: (symbol: string) => Error | null = () => new Error("row unreadable");
+      const { engine } = wakingSetup({ AUSDT: 500, BUSDT: 500 }, {
+        hourlyTurnover: (symbol, from, hours) => {
+          const failure = error(symbol);
+          if (failure) throw failure;
+          return { t0: from, q: Array.from({ length: hours }, () => usual) };
+        },
+      });
+      const warned = () => quietLog.warn.mock.calls.filter(([m]) => m === "screener: waking coins incomplete").map(([, o]) => (o as { error: string }).error);
+      const run = async (minutes: number) => {
+        for (let i = 0; i < minutes * 6; i++) {
+          frame(tick("AUSDT", 100, 2e6), tick("BUSDT", 100, 2e6));
+          await advance(10_000);
+        }
+      };
+      engine.start();
+      await advance(100);
+      await run(3);
+      expect(warned()).toEqual(["Error: row unreadable"]);
+      error = (symbol) => new Error(`klines ${symbol} answered 500`);
+      await run(3);
+      expect(warned()).toEqual(["Error: row unreadable", "Error: klines AUSDT answered 500"]);
+      engine.stop();
     });
 
     test("an outage of the database is logged once, however long it takes, and the next one again", async () => {

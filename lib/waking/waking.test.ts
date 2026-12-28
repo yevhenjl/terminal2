@@ -175,6 +175,14 @@ describe("WakingCoins", () => {
     expect(woke(25, 40)).toEqual([]);
   });
 
+  test("a coin awake at the start that turns out not to be on «Пампы» is told of when it reaches its own, higher threshold", () => {
+    const { step } = setup({ AUSDT: hourly(50_000) }, { AUSDT: 1e6 });
+    const woke = (times: number, sec: number, over: Partial<WakingLookups> = {}) => step([market("AUSDT", grown(times))], NOW + sec * 1000, over).woke.map((r) => r.symbol);
+    expect(woke(11, 0, { pumps: () => undefined })).toEqual([]);
+    expect(woke(12, 30)).toEqual([]);
+    expect(woke(25, 35)).toEqual(["AUSDT"]);
+  });
+
   test("when the whole market wakes at once the list is cut to 30", () => {
     const names = Array.from({ length: 40 }, (_, i) => `C${i}USDT`);
     const { step } = setup(Object.fromEntries(names.map((s) => [s, hourly(50_000)])), Object.fromEntries(names.map((s) => [s, 1e6])));
@@ -258,6 +266,32 @@ describe("WakingCoins", () => {
       expect(step(now, at(now, 650_000)).event.rows.map((r) => Math.round(r.times))).toEqual([14]);
     });
 
+    test("the loaded hour goes on from the turnover it came with, also when that one is of the minute before", async () => {
+      // the candles come a second after the burst left the 24 h, the coin has not traded since
+      const lastHour = async () => Array.from({ length: 61 }, (_, i) => minuteCandle(LEAVES - (60 - i) * MIN, i === 60 ? 0 : 50_000 / 60));
+      const waking = new WakingCoins({ hourly: () => hourly(50_000, { 24: 1.5e6 + 50_000 }), minutes, lastHour, now: () => ({ ts: LEAVES + 1000, ...at(LEAVES - 500) }) });
+      const step = (ts: number, more = 0) => waking.step([market("AUSDT", at(ts, more).quoteVolume24h, { asOf: ts })], ts, lookups).event;
+      waking.reload(["AUSDT"]);
+      step(LEAVES + 1000);
+      await settled();
+      step(LEAVES + 20 * MIN, 600_000);
+      await settled(); // the minutes of yesterday's hour
+      expect(step(LEAVES + 20 * MIN, 600_000).rows.map((r) => Math.round(r.times))).toEqual([13]);
+    });
+
+    test("a coin that trades again after hours of silence is asked for by the minutes of all these hours", async () => {
+      const asked = vi.fn(async (_symbol: string, from: number) => Array.from({ length: 60 }, (_, i) => minuteCandle(from + i * MIN, i === 30 ? 1.5e6 : 0)));
+      const waking = new WakingCoins({ hourly: () => hourly(50_000, { 27: 1.5e6 }), minutes: asked, now: () => ({ ts: NOW, ...at(NOW) }) });
+      const lastTrade = NOW - 3 * HOUR + 10 * MIN;
+      for (let m = 60; m >= 0; m--) waking.sample("AUSDT", NOW - m * MIN, day(6.5e6, lastTrade));
+      // 2 h 50 min of yesterday have left at once: the burst and 100K in the two hours after it; 600K were traded just now
+      const step = () => waking.step([market("AUSDT", 6.5e6 - 1.6e6 + 600_000)], NOW, lookups).event;
+      expect(step().known).toBe(0);
+      expect(asked.mock.calls).toEqual([["AUSDT", NOW - 27 * HOUR]]);
+      await settled();
+      expect(step().rows.map((r) => Math.round(r.times))).toEqual([12]);
+    });
+
     test("a coin that has not traded since a gap in the stream is unknown: nobody is told of it, and it keeps its place", async () => {
       const { step } = await coin(NOW);
       expect(step(NOW + 5000, at(NOW + 5000, 600_000)).event.rows).toHaveLength(1);
@@ -331,13 +365,13 @@ describe("WakingCoins", () => {
     });
   });
 
-  test("one coin whose hours cannot be read does not hold up the others", () => {
+  test("one coin whose hours cannot be read does not hold up the others, and is named with its error", () => {
     const onError = vi.fn();
     const { step } = setup({ GOODUSDT: hourly(50_000) }, { BADUSDT: 1e6, GOODUSDT: 1e6 }, {
       hourly: (symbol) => { if (symbol === "BADUSDT") throw new Error("unreadable"); return hourly(50_000); }, onError,
     });
     expect(step([market("BADUSDT", 9e6), market("GOODUSDT", grown(12))]).event.rows.map((r) => r.symbol)).toEqual(["GOODUSDT"]);
-    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls).toEqual([[new Error("unreadable"), "BADUSDT"]]);
   });
 
   test("the usual hours are read a few coins at a step, and again after a while", () => {
