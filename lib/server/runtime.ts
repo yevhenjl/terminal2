@@ -46,7 +46,7 @@ import { TelegramNotifier } from "@/lib/notify/telegram/notifier";
 import { TelegramSender } from "@/lib/notify/telegram/sender";
 import { consoleLogger } from "@/lib/log";
 import { PumpCandleStore } from "@/lib/pumps/candle-store";
-import type { PumpHabit } from "@/lib/waking/waking";
+import { pumpHabits } from "@/lib/waking/pump-habit";
 import { CoinGecko } from "@/lib/pumps/coingecko";
 import { LoadPaused, PumpService } from "@/lib/pumps/pump-service";
 import { UnlockFile } from "@/lib/pumps/unlock-file";
@@ -264,16 +264,7 @@ export function screenerEngine(): ScreenerEngine {
         if (!result.ok) throw new Error(`klines ${symbol} answered ${result.error.status}`);
         return parseKlineRows(await result.response.json(), result.fetchedAt);
       },
-      pumpHabit: (() => {
-        let made: ReturnType<PumpService["listed"]> | null = null;
-        let coins = new Map<string, PumpHabit>();
-        return (symbol: string) => {
-          const list = pumpService().listed(); // a new one once an hour, and while the first year loads
-          if (list !== made) coins = new Map(list.rows.map(({ symbol, pumps, strong }) => [symbol, { pumps, strong }]));
-          made = list;
-          return list.rows.length === 0 ? undefined : (coins.get(symbol) ?? null);
-        };
-      })(),
+      pumpHabit: pumpHabits(() => pumpService().listed()),
       funding8hPct: (symbol) => rating.funding8hPct(symbol),
       longShortRatio: (symbol) => longShortRatios().ratio(symbol),
       impulseMode: () => settings().impulseMode,

@@ -59,7 +59,7 @@ export class PumpService {
   }
 
   /** The list as it was made, without the unlocks `get` looks up for every row. */
-  listed(): Pick<PumpList, "rows"> {
+  listed(): Omit<PumpList, "ts"> {
     return this.list;
   }
 
