@@ -63,6 +63,9 @@ export async function mockPumpFade(page: Page, opts: BackendOptions = {}): Promi
     const { closed, forming } = candlesAt(until, minutes, Math.min(Number(params.get("limit")), 300));
     return route.fulfill({ json: { candles: shiftTimes(forming ? [...closed.slice(1), forming] : closed, by) } });
   });
+  // No live point of open interest: it stands on the candle of the page's clock, which is past the fixture's last one. The answer
+  // came at any moment and moved the chart by a bar, sometimes between measuring a candle and the click on it
+  await page.route("**/api/oi/live*", (route) => route.fulfill({ json: { oi: 22_000, time: Date.now(), bybit: "unavailable" } }));
   const symbols = [PUMP, "BTCUSDT"];
   await page.route("**/api/symbols*", (route) =>
     route.fulfill({ json: { symbols: symbols.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }));

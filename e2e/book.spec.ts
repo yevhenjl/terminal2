@@ -10,7 +10,8 @@ const chart = (page: Page) => page.getByTestId("candle-chart");
 
 test("the strip shows the replayed Bybit book in bins of the visible range, bids below asks", async ({ page }) => {
   await mockSettings(page);
-  await page.goto("/");
+  // at the common ×20 the 70 s of the books are over in 3.5 s, before a slow page has shown them, and nothing moves any more
+  await page.goto("/?fixtures_speed=1");
   await expect(chart(page)).toHaveAttribute("data-book", "on");
   await expect(page.getByTestId("book-toggle")).toHaveAttribute("aria-pressed", "true");
   await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
