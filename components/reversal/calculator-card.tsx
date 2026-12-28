@@ -53,7 +53,7 @@ export function CalculatorCard({ view: { state, result, row }, edits, depositUsd
           <>
             <PlanNumbers
               plan={plan} row={row} depositUsdt={depositUsdt} clockOffsetMs={clockOffsetMs}
-              onReset={levels ? () => edits.set(state.id, null) : null}
+              onReset={levels ? () => edits.set(state.id, null) : null} recorded={state.recorded !== undefined}
             />
             {plan.exit === "single" && (
               <div className="flex items-center gap-1.5 text-muted-foreground" data-testid="calculator-take-r">
@@ -70,7 +70,7 @@ export function CalculatorCard({ view: { state, result, row }, edits, depositUsd
               </div>
             )}
             <p className="text-muted-foreground" data-testid="calculator-takes">{takesNote(result, state)}</p>
-            {onRecord && <RecordButton key={state.id} plan={plan} onRecord={onRecord} />}
+            {onRecord && <RecordButton key={state.id} plan={plan} trade={state.recorded} onRecord={onRecord} />}
           </>
         )
         : <Waiting state={state} onRetry={onRetry} />}

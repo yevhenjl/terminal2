@@ -4,6 +4,7 @@
 import { DEFAULTS } from "@/config/defaults";
 import { roundToTick } from "@/lib/fib/levels";
 import { scoredZones, type ScoredZone } from "@/lib/levels/zones";
+import type { JournalTrade } from "@/lib/trades/trade";
 import type { Candle, HtfTF, Settings, TF } from "@/lib/types";
 import { M5_MS } from "./leg";
 import { manualPlan, type ManualPlan } from "./manual";
@@ -36,6 +37,8 @@ export interface CalculatorState {
   /** Null until the second click. */
   sl: number | null;
   market: CalculatorMarket | "loading" | "failed";
+  /** Its record in «Журнал», once «Записать» was answered: kept here, as the card goes away with the coin on the chart. */
+  recorded?: JournalTrade;
 }
 
 export type LoadKlines = (symbol: string, tf: TF | HtfTF, limit: number, signal: AbortSignal, endTime: number) => Promise<Candle[]>;
@@ -104,6 +107,14 @@ export class PositionCalculator {
     if (this.state?.market !== "failed") return;
     this.set({ ...this.state, market: "loading" });
     void this.loadMarket();
+  }
+
+  /** «Записать»: `send` puts the plan of now into the journal; a plan started meanwhile is another one. */
+  async record(send: () => Promise<JournalTrade>): Promise<JournalTrade> {
+    const id = this.state?.id;
+    const recorded = await send();
+    if (this.state && this.state.id === id) this.set({ ...this.state, recorded });
+    return recorded;
   }
 
   cancel(): void {

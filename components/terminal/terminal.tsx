@@ -367,7 +367,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
   const lastBookFrame = useRef<BookFrame | null>(null);
   // «Записать» of the calculator: the plan, and what no archive will have of the order book of this moment
   const recordPlan = useCallback(
-    (plan: ReversalPlan) => recordTrade(recordOf(symbol, plan, bookContextOf(lastBookFrame.current, symbol, spreadBps(symbol)))), [symbol, spreadBps],
+    (plan: ReversalPlan) => calculator.record(() => recordTrade(recordOf(symbol, plan, bookContextOf(lastBookFrame.current, symbol, spreadBps(symbol))))), [calculator, symbol, spreadBps],
   );
   const { candleClosed, toggleHidden: toggleHintsHidden, bookFrame: hintsBookFrame } = hints;
   const onBookFrame = useCallback((frame: BookFrame | null) => { lastBookFrame.current = frame; hintsBookFrame(frame); setBookWalls(frame?.status === "live" ? frame : null); }, [hintsBookFrame]);

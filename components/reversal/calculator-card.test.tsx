@@ -73,7 +73,7 @@ const day = (worst: number) => Array.from({ length: 1440 }, (_, i) => ({
   t: plan.entryT - (1440 - i) * 60_000, o: 100, h: i === 700 ? 100 * (1 + worst) : 100.1, l: 99.9, c: 100, v: 1, qv: 1, takerBuyQv: 1, trades: 1, closed: true,
 }));
 const levels = () => ["check-noise", "check-margin", "check-costs", "check-tp1"].map((id) => screen.getByTestId(id).getAttribute("data-level"));
-const answer = (tiers: unknown, ok = true) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ tiers }), { status: ok ? 200 : 502 })));
+const answer = (tiers: unknown, ok = true) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ tiers, open: [], beta: null }), { status: ok ? 200 : 502 })));
 
 test("«Проверка»: rows that follow a dragged stop", async () => {
   answer(TIERS);
@@ -139,6 +139,44 @@ test("«Прыжок»: a coin that had a sharp minute within 24 hours, a calm o
   expect(jump().getAttribute("data-level")).toBe("warn");
 });
 
+test("«Всего»: this plan with those of the journal, asked for again every 10 seconds; without an answer it says so", async () => {
+  let open: unknown[] | null = [{ side: "short", riskUsdt: 30, beta: 1.2 }];
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.startsWith("/api/trades")) return new Response("{}", { status: 502 });
+    asked.push(url);
+    return open ? Response.json({ open, beta: 0.8 }) : new Response("{}", { status: 503 });
+  }));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const total = () => screen.getByTestId("check-total");
+    setup(state(), { plan, takes: "leg" });
+    expect(total().textContent).toBe("загружаю журнал…");
+    await act(async () => {});
+    expect(total().textContent).toBe("все стопы сразу: −40 USDT, 20% депозита (2 плана, 2 за падение BTC)");
+    expect(total().getAttribute("data-level")).toBe("warn");
+    expect(asked).toEqual(["/api/trades?open=1&symbol=SOLUSDT"]);
+    const next = () => act(async () => { vi.advanceTimersByTime(10_000); });
+    open = [...open, { side: "long", riskUsdt: 10, beta: null }];
+    await next();
+    expect(total().textContent).toBe("все стопы сразу: −50 USDT, 25% депозита (3 плана, 2 за падение BTC, у 1 связь с BTC неизвестна)");
+    expect(total().getAttribute("data-level")).toBe("bad");
+    // an old sum is no answer
+    open = null;
+    await next();
+    expect(total().textContent).toBe("нет данных: журнал не загружен");
+    expect(total().getAttribute("data-level")).toBe("warn");
+    open = [];
+    await next();
+    expect(total().textContent).toBe("только этот план: −10 USDT, 5% депозита");
+    cleanup();
+    await next();
+    expect(asked).toHaveLength(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("«Контекст»: the side of 1d and 4h and the place of the entry, without a judgement; without candles it says so", async () => {
   const HOUR = 3_600_000;
   const candles = (ms: number, up: boolean) => Array.from({ length: 100 }, (_, i) => ({
@@ -150,7 +188,7 @@ test("«Контекст»: the side of 1d and 4h and the place of the entry, wi
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const params = new URL(url, "http://x").searchParams;
     const tf = params.get("tf");
-    if (!tf) return { ok: true, json: async () => ({ tiers: TIERS }) };
+    if (!tf) return { ok: true, json: async () => ({ tiers: TIERS, open: [], beta: null }) };
     if (tf === "1m") return { ok: true, json: async () => ({ candles: day(0.004) }) };
     asked.push(`${tf}:${params.get("endTime")}`);
     return { ok, status: ok ? 200 : 503, json: async () => ({ candles: candles(tf === "1h" ? HOUR : tf === "4h" ? 4 * HOUR : 24 * HOUR, tf === "4h") }) };
@@ -193,7 +231,11 @@ test("«Записать» sends the plan as it is drawn and tells at what price
   const { rerender } = render(<CalculatorCard view={{ state: state(), result: { plan, takes: "leg" }, row }} {...props} />);
   act(() => edits.set("manual:1", { sl: 106, tp: plan.tp }));
   fireEvent.click(screen.getByRole("button", { name: "Записать" }));
-  await waitFor(() => expect(screen.getByTestId("calculator-record").textContent).toContain("Ждёт лимит 105.2"));
+  await act(async () => {});
+  // the calculator keeps the answer
+  const done = state({ recorded: { kind: "limit", entry: 105.2 } as never });
+  rerender(<CalculatorCard view={{ state: done, result: { plan, takes: "leg" }, row }} {...props} />);
+  expect(screen.getByTestId("calculator-record").textContent).toContain("Ждёт лимит 105.2");
   expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ entry: 105, sl: 106, tp: plan.tp }));
   expect(screen.getByRole("link", { name: "Журнал" }).getAttribute("href")).toBe("/journal");
   expect(screen.queryByRole("button", { name: "Записать" })).toBeNull();

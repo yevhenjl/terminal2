@@ -1,5 +1,6 @@
 import type { BookFrame } from "@/lib/book/order-book";
 import type { ReversalPlan } from "@/lib/types";
+import type { OpenPlansResponse } from "./open-risk";
 import type { BookContext, JournalTrade, NewTrade, TradesResponse } from "./trade";
 
 const API = "/api/trades";
@@ -16,8 +17,8 @@ export function bookContextOf(frame: BookFrame | null, symbol: string, spreadBps
 }
 
 /** The plan as it is drawn, for `POST /api/trades`. */
-export const recordOf = (symbol: string, { side, entry, sl, tp, exit, costs, atr1m }: ReversalPlan, book: BookContext | null): NewTrade =>
-  ({ symbol, side, entry, sl, tp, exit, costs, atr1m: atr1m ?? null, book });
+export const recordOf = (symbol: string, { side, entry, sl, tp, exit, costs, atr1m, riskUsdt }: ReversalPlan, book: BookContext | null): NewTrade =>
+  ({ symbol, side, entry, sl, tp, exit, costs, atr1m: atr1m ?? null, riskUsdt, book });
 
 async function request(query: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API}${query}`, init).catch((error: unknown) => {
@@ -35,6 +36,10 @@ export async function recordTrade(trade: NewTrade): Promise<JournalTrade> {
 }
 
 export const fetchTrades = async (signal?: AbortSignal): Promise<TradesResponse> => (await (await request("", { signal })).json()) as TradesResponse;
+
+/** The open plans alone, and the beta of `symbol`. */
+export const fetchOpenPlans = async (symbol: string, signal?: AbortSignal): Promise<OpenPlansResponse> =>
+  (await (await request(`?${new URLSearchParams({ open: "1", symbol })}`, { signal })).json()) as OpenPlansResponse;
 
 export async function removeTrade(id: string): Promise<void> {
   await request(`?${new URLSearchParams({ id })}`, { method: "DELETE" });

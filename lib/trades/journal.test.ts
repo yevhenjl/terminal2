@@ -46,6 +46,32 @@ test("a plan at the market enters at the price of now, whatever the plan says; i
   expect(new TradeStore(store.db).all()).toEqual(j.all());
 });
 
+test("the risk is that of the card's size from the price it entered at; a limit order keeps that of the plan", () => {
+  const j = journal();
+  price(j, 100.04);
+  // costs of 0.16%: 1.2 to lose from 100.04 for every 1.16 from 100
+  expect(j.create({ ...PLAN, riskUsdt: 10 }).riskUsdt).toBeCloseTo((10 * (1.04 + 0.160064)) / 1.16);
+  price(j, 99.2);
+  expect(j.create({ ...PLAN, riskUsdt: 10 }).riskUsdt).toBeCloseTo((10 * (0.2 + 0.15872)) / 1.16);
+  price(j, 101);
+  expect(j.create({ ...PLAN, riskUsdt: 10 })).toMatchObject({ kind: "limit", riskUsdt: 10 });
+  expect(j.create(PLAN).riskUsdt).toBeUndefined();
+});
+
+test("the open ones are those that go on or wait", () => {
+  const j = journal();
+  j.start();
+  price(j, 100);
+  const [a, b] = [j.create(PLAN), j.create({ ...PLAN, sl: 97 })];
+  price(j, 101);
+  const c = j.create(PLAN);
+  expect(j.open().map((t) => t.id).sort()).toEqual([a.id, b.id, c.id].sort());
+  now += 1000;
+  price(j, 98.5);
+  expect(j.open().map((t) => t.id)).toEqual([b.id]);
+  expect(j.all()).toHaveLength(3);
+});
+
 test("an entry better than the market waits as a limit order", () => {
   const j = journal();
   j.start();

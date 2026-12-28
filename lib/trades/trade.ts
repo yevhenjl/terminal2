@@ -8,6 +8,7 @@ import { M5_MS } from "@/lib/reversal/leg";
 import { breakEven, costShare } from "@/lib/reversal/plan";
 import { minuteAtr } from "@/lib/reversal/trade-check";
 import type { Candle } from "@/lib/types";
+import type { OpenPlan } from "./open-risk";
 
 const { exitSplit, timeStopBars, maxPlanBars, manual, check } = DEFAULTS.reversal;
 const CFG = DEFAULTS.trades;
@@ -29,6 +30,8 @@ export const newTrade = z.object({
   symbol: symbolSchema, side: z.enum(["long", "short"]), entry: price, sl: price, tp: z.tuple([price, price, price]), exit: z.literal("single").optional(),
   costs: z.object({ feeBps: z.number().min(0), spreadBps: z.number().min(0).nullable(), slippageBps: z.number().min(0) }),
   atr1m: z.number().positive().nullable(), book: bookContext.nullable(),
+  // lost at the stop, costs included; a page from before it was kept sends none
+  riskUsdt: z.number().positive().optional(),
 }).refine(({ side, entry, sl, tp }) => {
   const d = side === "long" ? 1 : -1;
   return d * (entry - sl) > 0 && d * (tp[0] - entry) > 0 && d * (tp[1] - tp[0]) >= 0 && d * (tp[2] - tp[1]) >= 0;
@@ -50,7 +53,7 @@ export interface ServerContext {
 export type ExitReason = "tp" | "sl" | "be" | "time";
 export interface TradeExit { share: number; price: number; ts: number; why: ExitReason }
 
-export interface JournalTrade extends Pick<NewTrade, "symbol" | "side" | "entry" | "sl" | "tp" | "exit" | "costs" | "atr1m"> {
+export interface JournalTrade extends Pick<NewTrade, "symbol" | "side" | "entry" | "sl" | "tp" | "exit" | "costs" | "atr1m" | "riskUsdt"> {
   id: string;
   /** `limit`: the entry of the plan was better than the market. */
   kind: "market" | "limit";
@@ -183,4 +186,4 @@ function meanOf(xs: readonly number[]): Mean | null {
 }
 
 /** Answer of `GET /api/trades`; the page trusts its own server. */
-export interface TradesResponse { trades: JournalTrade[]; summary: TradeSummary }
+export interface TradesResponse { trades: JournalTrade[]; summary: TradeSummary; open: OpenPlan[]; depositUsdt: number }
