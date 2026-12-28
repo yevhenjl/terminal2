@@ -86,8 +86,9 @@ async function stripFollowsFeed(page: Page, origin: string) {
     setTimeout(() => resolve(count), 6_000);
   }));
   expect(changes).toBeGreaterThanOrEqual(3);
-  // The server publishes once a second, so 6 s have room for 7, and for one that was late before them. Their number is held and not
-  // the time between two: a busy page shows one late and the next in time, and those are closer than a second
+  // The server publishes once a second, so 6 s have room for 7, and for one more: the snapshot of the stream that replaces the price of
+  // `/api/symbols`, or an update that was late. Their number is held and not the time between two: the snapshot comes at any moment of
+  // the second, and a busy page shows one update late and the next in time
   expect(changes).toBeLessThanOrEqual(8);
 }
 
