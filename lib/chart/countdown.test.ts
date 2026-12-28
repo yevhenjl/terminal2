@@ -7,6 +7,7 @@ describe("tfMs", () => {
     expect(tfMs("5m")).toBe(300_000);
     expect(tfMs("15m")).toBe(900_000);
     expect(tfMs("1h")).toBe(3_600_000);
+    expect(tfMs("4h")).toBe(14_400_000);
   });
 });
 
@@ -34,6 +35,8 @@ describe("formatCandleCountdown (mm:ss)", () => {
     [59_000, "00:59"],
     [272_000, "04:32"],
     [3_600_000, "60:00"],
+    [3_600_001, "1:00:01"], // a 4h candle
+    [14_400_000, "4:00:00"],
   ])("%d ms -> %s", (ms, text) => {
     expect(formatCandleCountdown(ms)).toBe(text);
   });

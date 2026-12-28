@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { DEFAULTS } from "@/config/defaults";
+import { TIMEFRAMES } from "@/lib/chart/timeframes";
 import { symbolSchema } from "@/lib/exchange/symbol";
 import type { Settings } from "@/lib/types";
 
-const tf = z.enum(["1m", "5m", "15m", "1h"]);
+const tf = z.enum(TIMEFRAMES);
 const severity = z.enum(["info", "warning", "critical"]);
 const finite = z.number().finite();
 const points = finite.min(0).max(100); // SR points a penalty takes off
@@ -78,7 +79,8 @@ export const settingsSchema = {
   rpi: z.boolean(),
   bookShow: z.boolean(),
   bookScale: z.enum(["linear", "sqrt", "log"]),
-  heatmap: z.object({ "1m": z.boolean(), "5m": z.boolean(), "15m": z.boolean(), "1h": z.boolean() }),
+  // 4h was added later: without a default a `heatmap` stored before it would not fit, and the trader's choices would be lost
+  heatmap: z.object({ "1m": z.boolean(), "5m": z.boolean(), "15m": z.boolean(), "1h": z.boolean(), "4h": z.boolean().default(false) }),
   srCalibration: z.object({
     runId: z.string(), weights: srWeights, thresholds: srThresholds, directionMode, feeBps: finite.min(0), impulseMode,
     deciles: z.array(z.object({

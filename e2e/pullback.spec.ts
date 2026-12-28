@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { makeCandles, mockBackend } from "./support/backend";
+import { pickTf } from "./support/tf";
 
 // «Откат импульса» (PRD §7): its switch in the settings, a grid of its own beside the Fib grid, the same on every timeframe
 
@@ -45,11 +46,11 @@ test("«Откат импульса»: switched on in the settings; its levels b
   }).toPass();
   await hovers(/Откат импульса 0\.\d+: 4\d{4}(\.\d)?\s*На истории преимущества нет/);
   // the ends of the move are on the price scale only where the chart's own candles are the pumped 1m ones
-  await page.getByTestId("tf-1m").click();
+  await pickTf(page, "1m");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1m");
   await hovers(/Откат импульса, (вершина|начало хода): 4\d{4}\s*На истории преимущества нет/);
 
-  await page.getByTestId("tf-1h").click();
+  await pickTf(page, "1h");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1h");
   await expect(chart(page)).toHaveAttribute("data-pullback", levels);
 

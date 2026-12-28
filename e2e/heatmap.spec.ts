@@ -53,13 +53,13 @@ test("on by default for 5m; T switches it for the shown timeframe and the choice
   await expect(page.getByTestId("heatmap-toggle")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("t");
   await expect(chart(page)).toHaveAttribute("data-heatmap", "off");
-  await expect.poll(() => puts.at(-1)?.heatmap).toEqual({ "1m": false, "5m": false, "15m": false, "1h": false });
+  await expect.poll(() => puts.at(-1)?.heatmap).toEqual({ "1m": false, "5m": false, "15m": false, "1h": false, "4h": false });
   // 15m has its own switch, off by default
   await page.keyboard.press("3");
   await expect(chart(page)).toHaveAttribute("data-heatmap", "off");
   await page.getByTestId("heatmap-toggle").click();
   await expect(chart(page)).toHaveAttribute("data-heatmap", "on");
-  await expect.poll(() => puts.at(-1)?.heatmap).toEqual({ "1m": false, "5m": false, "15m": true, "1h": false });
+  await expect.poll(() => puts.at(-1)?.heatmap).toEqual({ "1m": false, "5m": false, "15m": true, "1h": false, "4h": false });
 });
 
 test("keeps a column a second with Δ = 0.05% of the price, and draws the history under the last candle", async ({ page }) => {
@@ -119,7 +119,7 @@ test("the heatmap keeps its history while the strip is hidden", async ({ page })
 });
 
 test("after a timeframe switch the heatmap's candles are the new timeframe's", async ({ page }) => {
-  await mockSettings(page, { heatmap: { "1m": false, "5m": true, "15m": true, "1h": true } });
+  await mockSettings(page, { heatmap: { "1m": false, "5m": true, "15m": true, "1h": true, "4h": true } });
   await page.goto("/");
   await expect(chart(page)).toHaveAttribute("data-book-status", "live", { timeout: 30_000 });
   await expect.poll(async () => Number(await chart(page).getAttribute("data-heatmap-columns")), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);

@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { makeCandles, mockBackend } from "./support/backend";
 import { prepareDevServer, startDevServer, stopDevServer } from "./support/dev-server";
 import { writeLiquidationsRecording } from "./support/liquidations-recording";
+import { pickTf } from "./support/tf";
 
 const chart = (page: Page) => page.getByTestId("candle-chart");
 const MIN = 60_000;
@@ -37,7 +38,7 @@ test("liquidation markers: stored and live minutes summed on their candles, size
     "data-liquidations", `${older}:long:550000:large ${older}:short:60000:medium ${last}:short:40000:small`,
   );
 
-  await page.getByTestId("tf-15m").click();
+  await pickTf(page, "15m");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|15m");
   await expect(chart(page)).toHaveAttribute(
     "data-liquidations", `${quarter(older)}:long:550000:large ${quarter(older)}:short:60000:medium ${quarter(last)}:short:40000:small`,

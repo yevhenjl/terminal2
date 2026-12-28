@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Candle, HtfTF, TF } from "../lib/types";
 import { makeCandles, mockBackend } from "./support/backend";
+import { pickTf } from "./support/tf";
 
 // The layer «Структура» (PRD §5): off by default and beside the other levels, the same on every timeframe; H31 at a sweep of equal lows
 
@@ -56,7 +57,7 @@ test("«Структура»: off at first; levels, context, H31, the tooltip; t
   await expect(card).toHaveAttribute("data-severity", "info");
 
   // another timeframe has the same levels; the other switches are as they were
-  await page.getByTestId("tf-1h").click();
+  await pickTf(page, "1h");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1h");
   await expect(chart(page)).toHaveAttribute("data-structure", /equal:low:44800:swept/);
   await expect(page.getByTestId("sloping-toggle")).toHaveAttribute("aria-pressed", "false");

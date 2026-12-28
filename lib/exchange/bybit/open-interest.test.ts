@@ -9,6 +9,7 @@ test("intervals follow the chart timeframe, 5min on the 1m chart", () => {
   expect(bybitInterval("5m")).toBe("5min");
   expect(bybitInterval("15m")).toBe("15min");
   expect(bybitInterval("1h")).toBe("1h");
+  expect(bybitInterval("4h")).toBe("4h");
 });
 
 test("parses a page (strings as Bybit sends them)", () => {

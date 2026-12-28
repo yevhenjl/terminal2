@@ -39,7 +39,7 @@ async function readStream(response: Response): Promise<{ name: string; data: { s
 }
 
 // The books' sockets live in a worker, out of the mock's reach
-const BOOK_OFF: Partial<Settings> = { bookShow: false, heatmap: { "1m": false, "5m": false, "15m": false, "1h": false } };
+const BOOK_OFF: Partial<Settings> = { bookShow: false, heatmap: { "1m": false, "5m": false, "15m": false, "1h": false, "4h": false } };
 
 /** A server with the made-up history. While the gate is shut its archive does not answer: a run stays where it is. */
 async function startServer() {

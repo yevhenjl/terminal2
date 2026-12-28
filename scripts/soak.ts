@@ -217,7 +217,7 @@ async function putSettings(patch: Partial<Settings>): Promise<void> {
 async function switchOnM2(): Promise<void> {
   const { fibShow, bookShow, bookSource, heatmap, htfLevels, vwap } = await getSettings();
   const set: Partial<Settings> = {
-    fibShow: true, bookShow: true, heatmap: { "1m": true, "5m": true, "15m": true, "1h": true },
+    fibShow: true, bookShow: true, heatmap: { "1m": true, "5m": true, "15m": true, "1h": true, "4h": true },
     // a book of Bybit alone would be absent for the symbols it does not list
     bookSource: "sum", htfLevels: htfLevels === "off" ? "1d" : htfLevels, vwap: { ...vwap, session: true, bands: true },
   };
@@ -264,8 +264,10 @@ async function churn(page: Page, round: number): Promise<void> {
   const rows = page.getByTestId("asset-row");
   const count = Math.min(await rows.count(), 15);
   if (count > 0) await rows.nth(round % count).click({ timeout: 5000 });
-  await page.getByTestId(round % 2 === 0 ? "tf-15m" : "tf-5m").click({ timeout: 5000 });
-  if (round % 2 === 0) await page.getByTestId("tf-5m").click({ timeout: 5000 });
+  for (const tf of round % 2 === 0 ? ["15m", "5m"] : ["5m"]) {
+    await page.getByTestId("tf-current").click({ timeout: 5000 });
+    await page.getByTestId(`tf-${tf}`).click({ timeout: 5000 });
+  }
   // a look at «Рекомендуемые»
   await page.locator("body").press("r");
   await page.getByTestId("recommended-panel").waitFor({ timeout: 5000 });

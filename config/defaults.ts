@@ -182,7 +182,7 @@ export const DEFAULTS = {
         ask: [[255, 235, 59], [255, 23, 68]] as readonly (readonly [number, number, number])[],
       },
       // on by default for 5m only (PRD §6), `T` switches it for the shown timeframe
-      tfs: { "1m": false, "5m": true, "15m": false, "1h": false } as Record<TF, boolean>,
+      tfs: { "1m": false, "5m": true, "15m": false, "1h": false, "4h": false } as Record<TF, boolean>,
     },
     // Bybit `orderbook.full` sync (PRD §2): a snapshot older than the stream is asked again after this pause; a book
     // that is not live this long after its last snapshot request starts over (the PRD's «пересобирается за 2 с»)

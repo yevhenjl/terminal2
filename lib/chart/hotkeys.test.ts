@@ -5,11 +5,11 @@ const press = (key: string, over: Partial<Parameters<typeof tfForHotkey>[0]> = {
   tfForHotkey({ key, ctrlKey: false, metaKey: false, altKey: false, targetIsEditable: false, ...over });
 
 test("1 2 3 4 select 1m 5m 15m 1h (PRD §4)", () => {
-  expect(["1", "2", "3", "4"].map((k) => press(k))).toEqual(["1m", "5m", "15m", "1h"]);
+  expect(["1", "2", "3", "4", "5"].map((k) => press(k))).toEqual(["1m", "5m", "15m", "1h", "4h"]);
 });
 
 test("other keys select nothing", () => {
-  expect(press("5")).toBeNull();
+  expect(press("6")).toBeNull();
   expect(press("a")).toBeNull();
 });
 
