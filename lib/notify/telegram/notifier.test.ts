@@ -203,6 +203,41 @@ test("waking coins go past the severity and SR, the pump-prone and the others ea
   expect(told({ ...both, enabled: false })).toEqual([]);
 });
 
+const fallen = (symbol: string, pct: number, coins = 1) => makeHint({
+  ruleId: "H34", ts, symbol, tf: "5m", eventId: `f-${symbol}`, payload: { symbol, side: "long", pct, price: 67.1, take: 68.9, stop: 61.2, coins },
+});
+
+test("coins that fell with BTC go as one message, at any severity and SR, ahead of the others and for a minute only", () => {
+  const { hint, sent, texts } = setup();
+  hint(fallen("SOLUSDT", -2.6, 7), fallen("HYPEUSDT", -1.83, 7));
+  expect(sent).toMatchObject([{ severity: "critical", urgent: true, staleMin: 1 }]);
+  expect(texts()[0].split("\n")).toEqual([
+    "📉 Упали за минуту вместе с BTC: 7 монет, самые глубокие",
+    `<a href="${URL_BASE}/?symbol=SOLUSDT&amp;tf=5m"><b>SOLUSDT</b></a> -2.6% · вход 67.1 · тейк 68.9 · стоп 61.2`,
+    `<a href="${URL_BASE}/?symbol=HYPEUSDT&amp;tf=5m"><b>HYPEUSDT</b></a> -1.8% · вход 67.1 · тейк 68.9 · стоп 61.2`,
+    "Лонг по рынку сейчас, выход на тейке или через 10 мин. Через минуту входить поздно",
+    "На истории в среднем +1% после издержек, в плюсе 7 из 10, худший -16% (277 случаев)",
+  ]);
+  const one = setup();
+  one.hint(fallen("SOLUSDT", -2.6));
+  expect(one.texts()[0].split("\n")[0]).toBe("📉 Упала за минуту вместе с BTC");
+});
+
+test("a fall with BTC follows its own switch, the rule's one and «только избранное», and leaves the other hints of the second alone", () => {
+  const telegram = defaultSettings().telegram;
+  const lines = (over: Partial<Settings>) => {
+    const { hint, texts } = setup(over);
+    hint(fallen("SOLUSDT", -2.6, 2), cascade("BTCUSDT"), fallen("HYPEUSDT", -1.8, 2));
+    return texts().map((t) => t.split("\n").filter((l) => l.includes("вход 67.1")).map((l) => /<b>(\w+)</.exec(l)![1]));
+  };
+  expect(lines({})).toEqual([["SOLUSDT", "HYPEUSDT"]]); // BTC has no SR here
+  expect(lines({ telegram: { ...telegram, btcFall: false } })).toEqual([]);
+  expect(lines({ telegram: { ...telegram, enabled: false } })).toEqual([]);
+  expect(lines({ hints: { H34: { enabled: false, sound: true, minSeverity: "info" } } })).toEqual([]);
+  expect(lines({ telegram: { ...telegram, favoritesOnly: true }, favorites: ["HYPEUSDT"] })).toEqual([["HYPEUSDT"]]);
+  expect(lines({ telegram: { ...telegram, minSeverity: "info" } })).toEqual([["SOLUSDT", "HYPEUSDT"]]);
+});
+
 test("no more than 10 waking coins an hour go to the chat; the ones a switch leaves out do not count", () => {
   const { notifier, texts } = setup({ telegram: { ...defaultSettings().telegram, wakingStrong: true } });
   const many = (strong: boolean, at: number) =>

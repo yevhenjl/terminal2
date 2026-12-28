@@ -155,6 +155,42 @@ test("a pump of another coin at a 4h level (H28): card, sound and notification o
   await expect(chart).toHaveAttribute("data-key", "SOLUSDT|5m");
 });
 
+test("a coin that fell with BTC (H34): card with the take, the stop and the history, sound and notification on any chart; a click opens the coin", async ({ page }) => {
+  await installNotifyRecorders(page, "granted");
+  await mockBackend(page, { assets: true, settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } } });
+  await page.route("**/api/symbols*", (route) =>
+    route.fulfill({ json: { symbols: SYMBOLS.map((symbol) => ({ symbol, tickSize: "0.01", pricePrecision: 2 })), tickers: [] } }),
+  );
+  let send = () => {};
+  const asked = new Promise<void>((resolve) => { send = resolve; });
+  let connections = 0;
+  await page.route("**/api/stream", async (route) => {
+    let body = `retry: 200\n${sse("snapshot", { ts: Date.now(), tickers, impulses: [] })}`;
+    if (connections++ > 0) {
+      await asked;
+      const ts = Date.now();
+      const hint = makeHint({
+        ruleId: "H34", ts, symbol: "SOLUSDT", tf: "5m", eventId: "fall",
+        payload: { symbol: "SOLUSDT", side: "long", pct: -2.64, price: 185.1, take: 190.12, stop: 170.05, coins: 3 },
+      });
+      body = `retry: 600000\n${sse("snapshot", { ts, tickers, impulses: [] })}${sse("hint", { ts, hints: [hint] })}`;
+    }
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body }).catch(() => {});
+  });
+  await page.goto("/");
+  const chart = page.getByTestId("candle-chart");
+  await expect(chart).toHaveAttribute("data-key", "BTCUSDT|5m");
+  await page.getByTestId("main-chart").click({ position: { x: 5, y: 5 } }); // unlocks the sound
+  send();
+  const card = page.locator('[data-testid="hint-toast"][data-rule="H34"]');
+  await expect(card).toContainText("SOLUSDT -2.6% за минуту с BTC: вход сейчас, тейк 190.12, 10 мин");
+  await expect(card).toContainText("Стоп 170.05. На истории в среднем +1%");
+  await expect.poll(() => notifications(page)).toEqual(["SOLUSDT"]);
+  await expect.poll(async () => (await tones(page)).length).toBeGreaterThan(0);
+  await card.click();
+  await expect(chart).toHaveAttribute("data-key", "SOLUSDT|5m");
+});
+
 test("10% within an hour (H33): the row «1ч» on the Impulse tab, a card and a notification on any chart, no sound; both open the coin", async ({ page }) => {
   await installNotifyRecorders(page, "granted");
   await mockBackend(page, { assets: true, settings: { hints: { H16: { enabled: false, sound: false, minSeverity: "info" } } } });

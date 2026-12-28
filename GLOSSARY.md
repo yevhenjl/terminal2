@@ -58,6 +58,10 @@ _Avoid_: pump, spike; never use "impulse" for a Swing Leg
 A move of at least 10% within 60 minutes, up or down, of a coin with at least 3M 24h turnover. It has a row beside the Impulses and a Hint (H33), and is no Signal: the Scalp Rating, the Candidates and the backtest do not see it. UI «1ч», «10% за час».
 _Avoid_: impulse (5% in 5 minutes), Pump
 
+**Fall with BTC**:
+A coin that fell sharply within one minute (12 of its average 1m candles and at least 1.2%) while BTC fell too, and was still near the low when the minute closed. It raises a Hint (H34) with an entry at once, a take, a stop and ten minutes of time, because this entry held on unseen history; a minute later it is worth nothing. It is no Signal. UI «Падение вместе с BTC».
+_Avoid_: impulse, cascade, wick
+
 **Breakout**:
 A Signal on the 15m timeframe that price is leaving a consolidation range, long or short; it moves through the states Preparing, Breaking, Confirmed and Failed (UI «Готовится / Пробой / Подтверждён / Ложный пробой»). UI «Пробой».
 

@@ -5,7 +5,7 @@ import type { RatingEvent } from "@/lib/rating/events";
 import type { ReversalRow } from "@/lib/reversal/events";
 import type { EngineEvent } from "@/lib/screener/engine";
 import type { Hint, Settings } from "@/lib/types";
-import { adviceMessage, alertMessage, hintMessage, retestMessage, wokeUpMessage } from "./message";
+import { adviceMessage, alertMessage, btcFallMessage, hintMessage, retestMessage, wokeUpMessage } from "./message";
 import type { TelegramSender } from "./sender";
 
 /**
@@ -13,6 +13,9 @@ import type { TelegramSender } from "./sender";
  * would silence them. The browser lets every Impulse through for the same reason (`shouldNotify`).
  */
 const ANY_SR: readonly string[] = ["H05", "H23", "H24", "H28", "H33"];
+
+/** «Падение вместе с BTC»: the coins of a minute come in one event and go as one message, by a switch of its own. */
+const BTC_FALL = "H34";
 
 /** «Возможен пробой вверх / вниз»: a Breakout in «Готовится». */
 const LIKELY: readonly string[] = ["H01", "H02"];
@@ -120,9 +123,11 @@ export class TelegramNotifier {
         return;
       }
       case "hint": {
-        const hints = event.data.hints.filter((h) => h.ruleId !== "H27"); // the `alert` event told of it, with its note
-        if (hints.length === 0) return;
+        const told = event.data.hints.filter((h) => h.ruleId !== "H27"); // the `alert` event told of it, with its note
+        if (told.length === 0) return;
         const settings = this.opts.settings();
+        this.btcFalls(told.filter((h) => h.ruleId === BTC_FALL), settings);
+        const hints = told.filter((h) => h.ruleId !== BTC_FALL);
         for (const hint of hints) {
           const sr = this.signalSr.get(hint.eventId ?? "") ?? this.scores[hint.symbol]?.sr;
           const row = this.triggerRows.get(setupOf(hint));
@@ -136,6 +141,14 @@ export class TelegramNotifier {
       }
     }
   };
+
+  /** Neither the severity nor the SR is asked: the trader's own choice again, and it is worth something for a minute only. */
+  private btcFalls(hints: readonly Hint[], { telegram, hints: rules, favorites }: Settings): void {
+    if (!telegram.enabled || !telegram.btcFall || !hintRuleSettings(rules, BTC_FALL).enabled) return;
+    const watched = hints.filter((h) => isWatched(h.symbol, telegram, favorites));
+    if (watched.length === 0) return;
+    this.opts.sender.send({ severity: "critical", urgent: true, staleMin: DEFAULTS.screener.btcFall.telegramStaleMin, text: () => btcFallMessage(watched, this.opts.baseUrl) });
+  }
 
   private goes(hint: Hint, sr: number | undefined, settings: Settings, advice: boolean): boolean {
     // whoever heard of a plan has to hear that it is over, whatever the severity; nobody else needs to

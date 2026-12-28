@@ -1,0 +1,58 @@
+# events of the frozen rule from monthly 1m archives, in memory; usage: collect.py shard shards out [limit]
+import numpy as np,json,sys,io,zipfile,time,urllib.request as u,urllib.parse as up
+from concurrent.futures import ThreadPoolExecutor
+M='/Users/yevhen/apps/terminal/data/pumps/market/';MON=[f'2026-0{k}' for k in range(1,8)]
+def month(s,m):
+    q=up.quote(s)
+    for k in range(4):
+        try:
+            z=zipfile.ZipFile(io.BytesIO(u.urlopen(f'https://data.binance.vision/data/futures/um/monthly/klines/{q}/1m/{q}-1m-{m}.zip',timeout=40).read()))
+            return np.loadtxt(io.TextIOWrapper(z.open(z.namelist()[0])),delimiter=',',skiprows=1,usecols=(0,1,2,3,4,7))
+        except u.HTTPError as e:
+            if e.code==404: return None
+            time.sleep(1+k)
+        except Exception: time.sleep(1+k)
+    return 'fail'
+def coin(s,b):
+    P=[month(s,m) for m in MON];bad=sum(isinstance(x,str) for x in P);P=[x for x in P if isinstance(x,np.ndarray) and x.ndim==2]
+    if not P: return [],bad
+    t,o,h,l,c,q=np.vstack(P).T;n=len(c);R=[]
+    if n<3000: return [],bad
+    cs=np.r_[0,np.cumsum((h-l)/c)];atr=np.full(n,np.nan);atr[60:]=(cs[60:-1]-cs[:-61])/60;qs=np.r_[0,np.cumsum(q)];d=np.maximum(12*atr,.012)
+    cont=np.zeros(n,bool);cont[1441:-31]=(t[1472:]-t[:-1472])<=1472*60000*1.0001
+    px=np.r_[np.nan,c[:-1]]*(1-d);last=-99
+    for i in np.where(cont&(l<px*.9998))[0]:
+        if i-last<30: continue
+        last=i
+        if qs[i]-qs[i-1440]<3e6: continue
+        j=np.searchsorted(b[:,0],t[i])
+        if j<1 or j>=len(b) or b[j,0]!=t[i] or b[j,0]-b[j-1,0]!=60000: continue
+        f=min(px[i],o[i]);v=lambda p:p/f-1;res=None;dd=d[i];end=i
+        if v(l[i])<-4*dd: res=-4*dd-.0025
+        else:
+            for k in range(i+1,i+11):
+                end=k
+                if v(l[k])<-4*dd: res=min(-4*dd,v(o[k]))-.0025;break
+                if v(h[k])>dd*1.0002: res=dd-.0004;break
+            if res is None: res=v(c[i+10])-.0007
+        def human(e):  # market entry at the close of minute e
+            p0=c[e];w=lambda p:p/p0-1;tk=c[i-1];sl=px[i]-4*dd*px[i]
+            if p0>=tk*.9995 or p0<=sl: return None
+            for k in range(e+1,i+11):
+                if l[k]<=sl: return w(min(sl,o[k]))-.0032
+                if h[k]>tk*1.0002: return w(tk)-.0009
+            return w(c[i+10])-.0014
+        H1,H2=human(i),human(i+1);R.append([s]+[float('nan') if x is None else float(x) for x in (H1,H2,c[i]/c[i-1]-1,t[i],dd,res,b[j,3]/b[j-1,4]-1,b[j,4]/b[j-1,4]-1,v(l[i:i+11].min()),end-i,f)])
+    return R,bad
+if __name__=='__main__':
+    J=json.load(open(M+'panel.json'));S=J['syms'];q=np.nan_to_num(np.array(np.load(M+'p_fut.npy',mmap_mode='r')[4],float))
+    import os
+    used=set(os.listdir('/Users/yevhen/apps/terminal/data/archive'))|{x[:-4] for x in os.listdir('/private/tmp/claude-501/s/204461962640/scratchpad/study/m1')}|{'XAUTUSDT','PAXGUSDT','BTCDOMUSDT','DEFIUSDT','USDEXUSDT','USDBRLUSDT','USDCUSDT'}
+    cs=np.vstack([np.zeros(q.shape[1]),np.cumsum(q,0)]);T=(cs[24:]-cs[:-24])[:24*212]
+    pool=sorted(s for k,s in enumerate(S) if s not in used and (T[:,k]>=3e6).mean()>.1)
+    pick=sorted(np.random.default_rng(28).permutation(pool)[:120].tolist())
+    if sys.argv[1]=='list': print(len(pool),len(pick),' '.join(pick));sys.exit()
+    a,n=int(sys.argv[1]),int(sys.argv[2]);mine=pick[a::n][:int(sys.argv[4]) if len(sys.argv)>4 else None]
+    b=np.vstack([month('BTCUSDT',m) for m in MON]);t0=time.time()
+    with ThreadPoolExecutor(5) as ex: Z=list(ex.map(lambda s:coin(s,b),mine))
+    json.dump([r for x,_ in Z for r in x],open(sys.argv[3],'w'));print('shard',a,'coins',len(mine),'events',sum(len(x) for x,_ in Z),'failed months',sum(y for _,y in Z),round(time.time()-t0),'s')

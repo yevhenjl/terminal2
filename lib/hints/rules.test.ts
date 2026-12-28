@@ -23,6 +23,8 @@ test("every text fits 80 characters, with small and large numbers; a tiny price 
   }
   expect(hintText("H33", { symbol: "MEUSDT", side: "long", pct: 10.23 })).toBe("MEUSDT: +10.2% за час");
   expect(hintText("H33", { symbol: "CATIUSDT", side: "short", pct: -10.8 })).toBe("CATIUSDT: -10.8% за час");
+  expect(hintText("H34", { symbol: "SOLUSDT", side: "long", pct: -2.64, take: 68.9 })).toBe("SOLUSDT -2.6% за минуту с BTC: вход сейчас, тейк 68.9, 10 мин");
+  expect(hintText("H34", { symbol: "1000000MOGUSDT", side: "long", pct: -12.64, take: 0.0001234 }).length).toBeLessThanOrEqual(80);
   expect(hintText("H01", payloads[0])).toBe("Внимание! Возможен пробой вверх (0.00000123, 0.12%)");
   expect(hintText("H03", payloads[1])).toBe("Пробой подтверждён объёмом ×—");
   expect(hintText("H05", payloads[1])).toBe("Импульс +104% за 5 мин, риск отката");

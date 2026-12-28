@@ -323,6 +323,25 @@ export const DEFAULTS = {
     // for this long after a 4h period opens, this many coins at a time, again retrySec after a failure; a line that was
     // told is remembered for memoryHours (a broken line lives 48)
     slopingRetest: { reloadDelaySec: 60, concurrency: 4, retrySec: 300, memoryHours: 72 },
+    // §10.2.2 «Падение вместе с BTC» (H34). The rule is the one tested on history (`.scratch/btc-fall/RESULTS.md`): a change of any
+    // number down to `exitMin` makes `tested` wrong
+    btcFall: {
+      // The depth: so many average 1m candles of the `atrBars` before the minute, and no less than minDepthPct
+      atrBars: 60, atrTimes: 12, minDepthPct: 1.2,
+      // The low has to go through the level by throughPct, the close to stay at least closeShare of the depth down
+      throughPct: 0.02, closeShare: 0.8,
+      btcPct: 0.12, minQuoteVol24h: 3_000_000,
+      stopDepths: 4, exitMin: 10,
+      // The deepest of a minute; a coin again only after repeatMin
+      showTop: 5, repeatMin: 30,
+      // What the prices of the stream, one a second, have to show before the candles are asked for: a little less than the rule,
+      // they miss the extremes between two seconds. In a fall of the whole market the deepest maxRequests coins, weight 1 each
+      look: { movePct: 0.9, btcPct: 0.08, maxRequests: 40, concurrency: 10, timeoutMs: 5000 },
+      // The edge is gone a minute later: a message that waited longer is not sent
+      telegramStaleMin: 1,
+      // What the test gave after costs, with showTop coins a minute: the mean, how many of ten made money, the worst, how many there were
+      tested: { meanPct: 1, winsOfTen: 7, worstPct: -16, n: 277 },
+    },
     // H28 «Памп дошёл до 4ч уровня» (§10.9): coins that rise 5% in 5 minutes: an Impulse up in the table, its tail included, or a rise under the row of a larger fall
     pumpLevels: {
       htf: "4h" as HtfTF,

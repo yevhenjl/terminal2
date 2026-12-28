@@ -30,6 +30,7 @@ import type { BreakoutEvent } from "./breakout";
 import type { BreakoutScreener } from "./breakout-screener";
 import { impulseRow } from "./events";
 import type { BreakoutRow, DiffEvent, HourMoveRow, ImpulseRow, SignalEvent, SnapshotEvent, TickerRow, TickersEvent, WarmupStatus } from "./events";
+import { btcFallHint, BtcFallWatch, type FallMarket } from "./btc-fall";
 import { hourMoveHint, HourMoveTracker } from "./hour-move";
 import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseEvent, type ImpulseMode } from "./impulse";
 import { minutePath, MINUTE_SPAN } from "./minute-path";
@@ -60,6 +61,8 @@ export interface ScreenerEngineOptions {
   hintsSince?: (ruleId: string, sinceTs: number) => Pick<Hint, "symbol" | "ts" | "payload">[];
   /** 4h candles of a coin that pumps, for H28 (PRD §10.9), and of the Universe for the Sloping Line retest; without it there is neither. */
   loadKlines?: (symbol: string, tf: HtfTF, limit: number) => Promise<Candle[]>;
+  /** The last 62 candles of 1m of a coin, for H34 (PRD §10.2.2); without it there is none. */
+  loadMinutes?: (symbol: string) => Promise<Candle[]>;
   /** Lines of the Breakout Signals in the journal since a time, read once at start: the confirmed ones are watched for a retest. */
   loadBreakouts?: (sinceTs: number) => Pick<JournalRow, "state" | "payload">[];
   /** Turnover of `hours` whole hours of a coin from `from` (a UTC midnight), for «Просыпаются» (PRD §10.11); null when it is not stored. Without it there is no such list. */
@@ -204,6 +207,7 @@ export class ScreenerEngine {
   private wakingSampledAt = -Infinity;
   private readonly hintRules = new HintEngine(SERVER_RULES);
   private readonly pumpLevels: PumpLevelWatch | null;
+  private readonly btcFalls: BtcFallWatch | null;
   private readonly levelRetests = new LevelRetestWatch();
   private readonly slopingWatch: SlopingRetestWatch | null;
   private emittedWarmup = JSON.stringify({ ready: 0, total: 0 });
@@ -220,6 +224,14 @@ export class ScreenerEngine {
   constructor(private readonly opts: ScreenerEngineOptions) {
     this.log = opts.log ?? consoleLogger;
     this.pumpLevels = opts.loadKlines ? new PumpLevelWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
+    this.btcFalls = opts.loadMinutes ? new BtcFallWatch({
+      loadMinutes: opts.loadMinutes, log: this.log,
+      onFalls: (falls) => {
+        if (!this.started) return;
+        const ts = this.opts.now();
+        this.publishHints(ts, falls.map((fall) => btcFallHint(fall, ts, this.tickSizes.get(fall.symbol))), []);
+      },
+    }) : null;
     this.wakingCoins = opts.hourlyTurnover ? new WakingCoins({
       hourly: opts.hourlyTurnover, lastHour: opts.loadColdStart, minutes: opts.loadHourMinutes,
       now: (symbol) => { const { quoteVolume24h, asOf } = this.state(symbol); return { ts: opts.now(), quoteVolume24h, asOf }; },
@@ -446,6 +458,7 @@ export class ScreenerEngine {
     // before the rating: a Trigger of this second already turns its symbol's side
     derived.push(...this.reversalStep(ts, focus));
     derived.push(...this.pumpLevelStep(ts));
+    this.btcFallStep(ts, sec);
     this.retestStep(ts);
     this.ratingStep(ts);
     this.inPlayStep(ts);
@@ -573,6 +586,7 @@ export class ScreenerEngine {
           if (payload.side === "long" || payload.side === "short") this.hourMoves.toldOf(symbol, payload.side, ts);
         }
       }
+      for (const { symbol, ts } of this.opts.hintsSince?.("H34", this.opts.now() - BtcFallWatch.memoryMs) ?? []) this.btcFalls?.toldOf(symbol, ts);
       this.pumpLevels?.restore(this.opts.hintsSince?.("H28", this.opts.now() - PumpLevelWatch.memoryMs) ?? []);
     } catch (error) {
       this.log.warn("screener: hints unreadable, their cooldowns start over", { error: String(error) });
@@ -593,6 +607,27 @@ export class ScreenerEngine {
       this.log.warn("screener: pump levels step failed", { error: String(error) });
       return [];
     }
+  }
+
+  /** H34: the coins that fell with BTC in the minute that has just closed (PRD §10.2.2); their Hints come with their candles. */
+  private btcFallStep(ts: number, sec: number): void {
+    // a lagging stream is judged by its own second, as the prices were kept
+    this.btcFalls?.step(sec * 1000, this.pricesLive(ts, MIN_MS), () => {
+      const start = Math.floor(sec / 60) * 60 - 60;
+      const move = (state: SymbolState | undefined, price: number | null): number | null => {
+        const from = state?.ring.priceAt(start - 1) ?? null;
+        return from === null || from === 0 || price === null ? null : (price / from - 1) * 100;
+      };
+      const btc = this.states.get(DEFAULTS.rating.benchmark);
+      const lows = Array.from({ length: sec - start + 1 }, (_, i) => btc?.ring.priceAt(start + i) ?? Infinity);
+      const coins: FallMarket[] = [];
+      for (const [symbol, state] of this.states) {
+        const movePct = this.listed?.has(symbol) ? move(state, state.last) : null;
+        if (movePct !== null) coins.push({ symbol, quoteVolume24h: state.quoteVolume24h, movePct });
+      }
+      const low = Math.min(...lows);
+      return { btcLowPct: move(btc, Number.isFinite(low) ? low : null), coins };
+    });
   }
 
   /** The coins H28 watches: the Impulses up of the table, and the rises of coins that have the row of a fall there. */

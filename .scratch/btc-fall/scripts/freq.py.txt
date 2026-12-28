@@ -1,0 +1,5 @@
+import json,numpy as np,glob
+O='/private/tmp/claude-501/s/204461962640/scratchpad/';D=np.array([r[1:] for k in range(4) for r in json.load(open(f'{O}hv{k}.json'))],float);mv,t,d,low=D[:,2],D[:,3],D[:,4],D[:,6];k=(low<=-.0012)&(-mv/d>=.8);day=t[k]//864e5;u,c=np.unique(day,return_counts=True);m,cm=np.unique(t[k],return_counts=True)
+print('hints',k.sum(),'days with any',len(u),'of 212; per such day median',np.median(c),'max',c.max(),'| coins in one minute: median',np.median(cm),'max',cm.max(),'minutes',len(m))
+x=D[k,0]/d[k];g=day;W=np.nanmean(x);s=np.array([np.nansum(x[g==a]-W) for a in np.unique(g)]);print('0.8+',f'{W:+.3f}±{2*np.sqrt((s**2).sum())/len(x):.3f}',f'{np.nanmean(D[k,0])*1e4:+.0f}bp win {np.nanmean(D[k,0]>0):.2f}');mid=(day.min()+day.max())/2
+for n,h in(('half1',day<mid),('half2',day>=mid)): print(n,h.sum(),round(np.nanmean(x[h]),3),round(np.nanmean(D[k,0][h])*1e4))

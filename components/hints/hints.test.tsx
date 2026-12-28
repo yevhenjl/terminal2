@@ -33,6 +33,16 @@ test("a pump at a 4h level (H28) of another coin opens it; on its own chart the 
   expect(screen.getByTestId("hint-toast").textContent).toContain("Памп SOLUSDT");
 });
 
+test("a fall with BTC (H34) opens its coin and says its stop and what such entries gave, the worst one too", () => {
+  const h34 = makeHint({ ruleId: "H34", ts: 3000, symbol: "SOLUSDT", tf: "5m", eventId: "f", payload: { symbol: "SOLUSDT", side: "long", pct: -2.6, price: 67.1, take: 68.9, stop: 61.2, coins: 1 } });
+  const onOpen = vi.fn();
+  render(<HintToasts toasts={[h34]} onDismiss={vi.fn()} onOpen={onOpen} symbol="BTCUSDT" />);
+  const card = screen.getByRole("button", { name: /SOLUSDT -2.6% за минуту с BTC: вход сейчас, тейк 68.9, 10 мин/ });
+  expect(card.textContent).toContain("Стоп 61.2. На истории в среднем +1% после издержек, в плюсе 7 из 10, худший -16% (277 случаев)");
+  fireEvent.click(card);
+  expect(onOpen).toHaveBeenCalledWith("SOLUSDT");
+});
+
 test("the history filters by severity, a click picks a Hint, the switch and Esc work", () => {
   const props = { onToggleHidden: vi.fn(), onSelect: vi.fn(), onClose: vi.fn() };
   render(<HintHistory history={[h16, h01]} hidden={false} {...props} />);

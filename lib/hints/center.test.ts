@@ -157,11 +157,13 @@ test("a pump at a 4h level (H28) shows on any symbol's chart; with «тольк�
   expect(toasts()).toEqual([other, starred]);
 });
 
-test("10% within an hour (H33) shows on any symbol's chart, as a pump at a 4h level does", () => {
+test("10% within an hour (H33) and a fall with BTC (H34) show on any symbol's chart, as a pump at a 4h level does", () => {
   const { center, toasts } = setup();
   const move = hint({ ruleId: "H33", symbol: "MEUSDT", tf: "5m", payload: { symbol: "MEUSDT", side: "long", pct: 10.2 } });
+  const fall = hint({ ruleId: "H34", symbol: "SOLUSDT", tf: "5m", payload: { symbol: "SOLUSDT", side: "long", pct: -2.6, price: 67.1, take: 68.9, stop: 61.2, coins: 1 } });
   center.add(move);
-  expect(toasts()).toEqual([move]);
+  center.add(fall);
+  expect(toasts()).toEqual([fall, move]);
 });
 
 test("pumps of other coins leave a critical card of the chart where it is", () => {

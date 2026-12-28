@@ -7,6 +7,7 @@ import { useTelegram } from "@/lib/notify/telegram/use-telegram";
 import { DEFAULTS } from "@/config/defaults";
 import { HINT_CATALOG, HINT_RULE_IDS, hintRuleSettings } from "@/lib/hints/rules";
 import { SEVERITY_STYLE } from "@/lib/hints/style";
+import { btcFallHistory } from "@/lib/hints/texts";
 import { defaultSrThresholds, natrInOrder } from "@/lib/settings/schema";
 import type { Settings, Severity } from "@/lib/types";
 
@@ -273,6 +274,7 @@ function TelegramSettings({ telegram, onChange }: {
           <CheckboxField label="Высокая вероятность пробоя" checked={telegram.likelyBreakout} onChange={(likelyBreakout) => set({ likelyBreakout })} />
           <CheckboxField label="Ретест пробитого уровня" checked={telegram.levelRetest} onChange={(levelRetest) => set({ levelRetest })} />
           <CheckboxField label="Ретест пробитой 4ч наклонной" checked={telegram.slopingRetest} onChange={(slopingRetest) => set({ slopingRetest })} />
+          <CheckboxField label="Падение вместе с BTC" checked={telegram.btcFall} onChange={(btcFall) => set({ btcFall })} />
           <CheckboxField label="Просыпаются: склонные к пампам" checked={telegram.wakingStrong} onChange={(wakingStrong) => set({ wakingStrong })} />
           <CheckboxField label="Просыпаются: остальные монеты" checked={telegram.waking} onChange={(waking) => set({ waking })} />
           <CheckboxField label="Рекомендации входа" checked={telegram.entryAdvice} onChange={(entryAdvice) => set({ entryAdvice })} />
@@ -284,6 +286,11 @@ function TelegramSettings({ telegram, onChange }: {
             Высокая вероятность пробоя (сила от {DEFAULTS.notify.telegram.likelyBreakoutMinStrength}) и оба ретеста приходят при любых важности и SR;
             «только избранное» действует и на них. Без первой галочки H01 и H02 не приходят совсем. Ретест уровня ждут 4 часа после
             подтверждения пробоя, ретест наклонной ищут у монет вселенной.
+          </p>
+          <p className="text-muted-foreground">
+            Падение вместе с BTC (H34) — монета резко упала за минуту вместе с BTC и закрыла минуту у дна. Одно сообщение на минуту, до{" "}
+            {DEFAULTS.screener.btcFall.showTop} монет, при любых важности и SR; «только избранное» действует. {btcFallHistory()}.
+            Перевес живёт около минуты, поэтому не ушедшее за это время не отправляется.
           </p>
           <p className="text-muted-foreground">
             Просыпаются — монеты с необычно большим оборотом, вкладка «Просыпаются». Склонные к пампам (★) приходят от ×{DEFAULTS.waking.telegram.strongMinTimes} к
