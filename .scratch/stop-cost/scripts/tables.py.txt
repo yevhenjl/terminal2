@@ -1,0 +1,58 @@
+import json,random,sys
+ev=json.load(open('events.json')); r=[json.loads(l) for f in ('slip2.jsonl','slip4.jsonl') for l in open(f)]
+seen={}; 
+for e in r: seen[(e['s'],e['t'],e['dir'],e['S'])]=e
+r=list(seen.values()); cuts=[0,.005,.01,.02,.04,9]; G=len(cuts)-1
+grp=lambda b: next(i for i in range(G) if cuts[i]<=b<cuts[i+1])
+N=[sum(grp(e['bar'])==i for e in ev) for i in range(G)]; n=[sum(grp(e['bar'])==i for e in r) for i in range(G)]
+for e in r: e['w']=N[grp(e['bar'])]/n[grp(e['bar'])]
+print('sampled',len(r),'coins',len(set(e['s'] for e in r)),'N',N,'n',n)
+def wq(g,f,p):
+    g=sorted(g,key=f); W=sum(e['w'] for e in g); c=0
+    for e in g:
+        c+=e['w']
+        if c>=p*W-1e-9: return f(e)
+    return f(g[-1])
+mean=lambda g,f: sum(e['w']*f(e) for e in g)/sum(e['w'] for e in g)
+ms=('first','s50','s200','s1000')
+print('A. by size of the hitting minute, % of price')
+for i in range(G):
+    g=[e for e in r if grp(e['bar'])==i]
+    print(f" {cuts[i]*100}%+ n={len(g)}", {k:(round(mean(g,lambda e:e[k])*100,2),[round(wq(g,lambda e:e[k],p)*100,2) for p in (.5,.9,.95,1)]) for k in ms})
+def tab(key,cs,name,unit,g0=r):
+    print(name)
+    for lo,hi in zip(cs,cs[1:]):
+        g=[e for e in g0 if lo<=key(e)<hi]
+        if len(g)<8: continue
+        print(f"  {lo:.4g}-{hi:.4g} n={len(g)} coins={len(set(e['s'] for e in g))}", {k:(round(mean(g,lambda e:unit(e,k)),3),[round(wq(g,lambda e:unit(e,k),p),2) for p in (.5,.8,.9,.95,.98)]) for k in ('s50','s200')})
+pc=lambda e,k:e[k]*100
+A=[0,.001,.002,.003,.005,1]
+tab(lambda e:1,[0,2],'B. all, %',pc); tab(lambda e:e['atr1'],A,'C. by atr1, % of price',pc); tab(lambda e:e['worst'],[0,.01,.02,.03,.05,1],'D. by worst minute of the day, % of price',pc)
+u=lambda e,k:e[k]/e['atr1']; v=lambda e,k:e[k]/e['worst']; w=lambda e,k:e[k]/e['d']
+tab(lambda e:1,[0,2],'E. all, in atr1',u); tab(lambda e:e['atr1'],A,'E. in atr1 by atr1',u)
+tab(lambda e:1,[0,2],'F. all, in worst',v); tab(lambda e:e['worst'],[0,.01,.02,.03,.05,1],'F. in worst by worst',v)
+tab(lambda e:1,[0,2],'G. all, in stop',w); tab(lambda e:e['d'],[0,.008,.012,.02,.03,1],'G. in stop by stop',w)
+cs=sorted(set(e['s'] for e in ev))
+for h in (0,1):
+    k=set(cs[h::2]); g=[e for e in r if e['s'] in k]; tab(lambda e:1,[0,2],f'H. coins half {h}, in atr1',u,g); tab(lambda e:1,[0,2],f'H. coins half {h}, in worst',v,g)
+mid=sorted(e['t'] for e in r)[len(r)//2]
+for nm,g in (('early',[e for e in r if e['t']<mid]),('late',[e for e in r if e['t']>=mid])): tab(lambda e:1,[0,2],f'I. {nm}, in atr1',u,g)
+random.seed(1)
+def rank(v):
+    o=sorted(range(len(v)),key=lambda i:v[i]); R=[0]*len(v)
+    for a,i in enumerate(o): R[i]=a
+    return R
+def sp(a,b):
+    a,b=rank(a),rank(b); m=(len(a)-1)/2; return sum((x-m)*(y-m) for x,y in zip(a,b))/sum((x-m)**2 for x in a)
+rs=random.choices(r,[e['w'] for e in r],k=4000)
+for f in ('worst','atr1','d','turn','wait','bar'): print(f,'spearman s50',round(sp([e[f] for e in rs],[e['s50'] for e in rs]),3),'s200',round(sp([e[f] for e in rs],[e['s200'] for e in rs]),3))
+# bootstrap by coin of the 95th percentile in atr1 and mean
+for nm,f in (('atr1',u),('worst',v)):
+    q=[];m=[]
+    by={}
+    for e in r: by.setdefault(e['s'],[]).append(e)
+    for _ in range(400):
+        g=[e for s in random.choices(list(by),k=len(by)) for e in by[s]]; q.append(wq(g,lambda e:f(e,'s50'),.95)); m.append(mean(g,lambda e:f(e,'s50')))
+    q.sort();m.sort(); print('bootstrap',nm,'p95 90% CI',round(q[20],2),round(q[380],2),'mean',round(m[20],3),round(m[380],3))
+print('biggest')
+for e in sorted(r,key=lambda e:-e['s50'])[:12]: print(' ',e['s'],e['dir'],{k:round(e[k]*100,2) for k in ('bar','worst','atr1','d')+ms},'in atr1',round(u(e,'s50'),1))

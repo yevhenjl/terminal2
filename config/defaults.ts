@@ -643,10 +643,13 @@ export const DEFAULTS = {
     // a stop of 1 candle was hit within 15 minutes in 69%, of 1.5 in 56%, of 3 in 27%.
     // costs: their share of the way to the stop; with a take as far as the stop 20% ask for 60% of wins, a third for 67%.
     // margin: isolated liquidation has to lie this much further than the stop, the exchange counts it by the mark price
+    // jump: after a 1m candle of `minute` of the price against the trade within the last `candles` of them, 1 stop in `oneIn`
+    // was filled `past` or more beyond its price; without one, 1 in about 230 (214 stops of 34 coins, .scratch/stop-cost/RESULTS.md)
     check: {
       noise: { ok: 3, warn: 1.5, candles: 14 },
       costs: { ok: 0.2, warn: 1 / 3 },
       margin: { buffer: 1.2, cacheMin: 720, retrySec: 60, timeoutMs: 8000 },
+      jump: { candles: 1440, minute: 0.01, past: 0.01, oneIn: 40 },
     },
     // Percent of the position closed at TP1 / TP2 / TP3
     exitSplit: [50, 30, 20],

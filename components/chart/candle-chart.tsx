@@ -1479,7 +1479,8 @@ export function CandleChart({
   const [, volumeTop = 0, oiTop = 0] = tops.split(",").map(Number);
   return (
     <div className="relative h-full w-full">
-      <div ref={containerRef} className="h-full w-full" data-testid="candle-chart" />
+      {/* isolate: the pane separators have z-index 50 and would take the clicks of the cards and panels above the chart */}
+      <div ref={containerRef} className="isolate h-full w-full" data-testid="candle-chart" />
       {bookShow && (
         <BookHeader
           right={scaleWidth} chosen={bookSource} shown={shownSource?.symbol === symbol ? shownSource.source : null}

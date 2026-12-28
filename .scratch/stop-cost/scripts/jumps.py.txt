@@ -1,0 +1,25 @@
+import random
+src=open('an2.py').read(); exec(src[:src.index("print('sampled'")]); exec(src[src.index('def wq'):src.index("ms=(")])
+# a jump: 1% of the price or more past the stop. Known at the entry: worst adverse 1m of the 24h before.
+J=lambda e:max(e['s50'],e['s200'])>=.01
+T=lambda g:sum(e['w'] for e in g)
+rate=lambda g:sum(e['w'] for e in g if J(e))/T(g) if g else float('nan')
+print('jumps (rows):'); 
+for e in sorted((e for e in r if J(e)),key=lambda e:-e['s50']): print('  ',e['s'],e['dir'],e['t'],{k:round(e[k]*100,2) for k in('worst','atr1','d','bar','s50','s200')})
+print('distinct jumps',len({(e['s'],e['t']) for e in r if J(e)}),'coins',len({e['s'] for e in r if J(e)}))
+print('all',round(rate(r)*100,2),'%')
+for cut in (.0075,.01,.0125,.015,.02):
+    a=[e for e in r if e['worst']<cut]; b=[e for e in r if e['worst']>=cut]; A=[e for e in ev if e['worst']<cut]; B=[e for e in ev if e['worst']>=cut]
+    print(f"cut {cut*100}%: calm rows {len(a)} jump {rate(a)*100:.2f}% | jumpy rows {len(b)} jump {rate(b)*100:.2f}%  || all events: calm {len(A)} hit by a minute>=2% {sum(e['bar']>=.02 for e in A)}, jumpy {len(B)} {sum(e['bar']>=.02 for e in B)} ({sum(e['bar']>=.02 for e in B)/len(B)*100:.1f}%)")
+cs=sorted(set(e['s'] for e in ev)); h=set(cs[::2]); mid=sorted(e['t'] for e in ev)[len(ev)//2]
+for nm,f in (('coins A',lambda e:e['s'] in h),('coins B',lambda e:e['s'] not in h),('early',lambda e:e['t']<mid),('late',lambda e:e['t']>=mid),('hot',lambda e:e['hot']),('liquid',lambda e:not e['hot'])):
+    A=[e for e in ev if f(e) and e['worst']<.01]; B=[e for e in ev if f(e) and e['worst']>=.01]; b=[e for e in r if f(e) and e['worst']>=.01]
+    print(f"{nm:8s} calm n={len(A)} >=2% minute {sum(e['bar']>=.02 for e in A)} | jumpy n={len(B)} {sum(e['bar']>=.02 for e in B)/max(1,len(B))*100:.1f}% ; jump rate of jumpy {rate(b)*100:.2f}% (rows {len(b)})")
+random.seed(3); by={}
+for e in r: by.setdefault(e['s'],[]).append(e)
+res=[]
+for _ in range(2000):
+    g=[e for s in random.choices(list(by),k=len(by)) for e in by[s] if e['worst']>=.01]
+    if g: res.append(rate(g))
+res.sort(); print('jumpy coins, bootstrap by coin 90%:',round(res[100]*100,2),round(res[1900]*100,2))
+b=[e for e in r if e['worst']>=.01]; print('jumpy: depth of a jump, weighted median',round(wq([e for e in b if J(e)],lambda e:max(e['s50'],e['s200']),.5)*100,2)); print('calm: p95',round(wq([e for e in r if e['worst']<.01],lambda e:e['s200'],.95)*100,3),'jumpy: p95',round(wq(b,lambda e:e['s200'],.95)*100,3), 'median', round(wq(b,lambda e:e['s200'],.5)*100,3), 'mean',round(mean(r,lambda e:e['s200'])*100,3))

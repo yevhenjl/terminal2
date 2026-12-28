@@ -1,16 +1,17 @@
 import { expect, test } from "vitest";
 import type { Candle, ReversalPlan } from "@/lib/types";
 import { planNumbers } from "./plan";
-import { checkTrade, minuteAtr, type MarginTier } from "./trade-check";
+import { checkTrade, minuteAtr, worstMinute, type MarginTier } from "./trade-check";
 
 const TIERS: MarginTier[] = [{ maxNotional: 5_000, rate: 0.01, maxLeverage: 75 }, { maxNotional: 50_000, rate: 0.025, maxLeverage: 20 }];
 type In = Parameters<typeof checkTrade>[0];
 /** Stop `stopPct` % away; costs of 0.13% of the price unless said otherwise. */
 const plan = (side: ReversalPlan["side"], stopPct: number, over: Partial<In> = {}): In => ({
   side, entry: 100, sl: 100 + (side === "long" ? -1 : 1) * stopPct, tp: [100, 100, 100], sizeUsdt: 1000, atr1m: 0.5,
+  riskUsdt: 10, sizeQty: 10 / (stopPct + 0.13),
   costs: { feeBps: 10, spreadBps: 0, slippageBps: 3 }, ...over,
 });
-const check = (p: In, over: Partial<Parameters<typeof checkTrade>[1]> = {}) => checkTrade(p, { tiers: TIERS, depositUsdt: 200, ...over });
+const check = (p: In, over: Partial<Parameters<typeof checkTrade>[1]> = {}) => checkTrade(p, { tiers: TIERS, depositUsdt: 200, worst: 0.02, ...over });
 
 test.each(["long", "short"] as const)("noise of a %s: the stop in average 1m candles, 3 and 1.5 are the borders", (side) => {
   const noise = (stop: number) => check(plan(side, stop)).noise;
@@ -86,6 +87,24 @@ test("the share TP1 needs is the one its R:R after costs pays at", () => {
   expect(check(p).tp1.needed).toBeCloseTo(1 / (1 + rrNet[0]));
 });
 
+test.each(["long", "short"] as const)("jump of a %s: what a fill one percent past the stop loses, on a coin that had such a minute", (side) => {
+  const d = side === "long" ? 1 : -1;
+  const sl = 100 - d * 0.5;
+  // 98.505 and 101.505, with the one decimal of the plan's prices and away from the entry
+  const { jump } = check(plan(side, 0.5), { worst: 0.05 });
+  expect(jump).toEqual({ level: "bad", worst: 0.05, price: side === "long" ? 98.5 : 101.6, lossUsdt: expect.closeTo(10 + (10 / 0.63) * sl * 0.01) });
+  // the further the stop, the smaller the position and the less the same jump costs
+  expect(check(plan(side, 3)).jump).toMatchObject({ level: "warn", lossUsdt: expect.closeTo(10 + (10 / 3.13) * (100 - d * 3) * 0.01) });
+});
+
+test("jump: red from where it doubles the loss, calm below a minute of 1%, unknown is not fine", () => {
+  expect(check(plan("long", 0.86)).jump.level).toBe("bad"); // 99.14 · 1% = 0.991 against 0.99
+  expect(check(plan("long", 0.87)).jump.level).toBe("warn");
+  expect(check(plan("long", 0.5), { worst: 0.01 }).jump.level).toBe("bad");
+  expect(check(plan("long", 0.5), { worst: 0.0099 }).jump).toMatchObject({ level: "ok", worst: 0.0099 });
+  expect(check(plan("long", 5), { worst: null }).jump).toMatchObject({ level: "warn", worst: null });
+});
+
 const MIN = 60_000;
 const minutes = (n: number, range: (i: number) => number): Candle[] => Array.from({ length: n }, (_, i) => ({
   t: i * MIN, o: 100, h: 100 + range(i), l: 100, c: 100, v: 1, qv: 100, takerBuyQv: 50, trades: 1, closed: true,
@@ -103,4 +122,21 @@ test("too few 1m candles, old ones or none: unknown", () => {
   expect(minuteAtr(minutes(13, () => 1), 13 * MIN)).toBeNull();
   expect(minuteAtr(minutes(20, () => 1), 60 * MIN)).toBeNull();
   expect(minuteAtr(minutes(20, () => 0), 20 * MIN)).toBeNull();
+});
+
+const DAY = 1440;
+
+test("the sharpest minute of the 24 hours before the entry, against the side of the trade", () => {
+  // a rise of 9% too long ago, one of 4%, a fall of 2%, and a rise of 7% in the minute of the entry
+  const candles = minutes(DAY + 11, (i) => (i === 9 ? 9 : i === 10 ? 4 : i === DAY + 10 ? 7 : 0.1));
+  candles[500] = { ...candles[500], l: 98 };
+  expect(worstMinute(candles, (DAY + 10) * MIN, "short")).toBeCloseTo(0.04);
+  expect(worstMinute(candles, (DAY + 10) * MIN + 30_000, "long")).toBeCloseTo(0.02);
+  expect(worstMinute(candles, (DAY + 11) * MIN, "short")).toBeCloseTo(0.07);
+});
+
+test("less than 24 hours of minutes: unknown", () => {
+  expect(worstMinute([], DAY * MIN, "long")).toBeNull();
+  expect(worstMinute(minutes(DAY - 1, () => 1), (DAY - 1) * MIN, "long")).toBeNull();
+  expect(worstMinute(minutes(DAY, () => 1), DAY * MIN, "short")).toBeCloseTo(0.01);
 });
