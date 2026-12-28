@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { decimal } from "./zod";
 import { DEFAULTS } from "@/config/defaults";
+import { TIMEFRAMES } from "@/lib/chart/timeframes";
 import { symbolSchema } from "@/lib/exchange/symbol";
 import type { Candle, HtfTF, TF } from "@/lib/types";
 
@@ -41,14 +42,10 @@ export function klinesWeight(limit: number): number {
   return 10;
 }
 
-const TIMEFRAMES = ["1m", "5m", "15m", "1h"] as const satisfies readonly TF[];
-// the higher timeframes of the period levels (PRD §5 «Уровни старшего таймфрейма»)
-const HTF_TIMEFRAMES = ["4h", "1d", "1w"] as const satisfies readonly HtfTF[];
-const _allHtfListed: Exclude<HtfTF, (typeof HTF_TIMEFRAMES)[number]> extends never ? true : never = true;
+// the timeframes of the period levels (PRD §5 «Уровни старшего таймфрейма») that the chart itself does not have
+const HTF_TIMEFRAMES = ["1d", "1w"] as const satisfies readonly Exclude<HtfTF, TF>[];
+const _allHtfListed: Exclude<HtfTF, TF | (typeof HTF_TIMEFRAMES)[number]> extends never ? true : never = true;
 void _allHtfListed;
-// Compile error here when TF gains a member that TIMEFRAMES does not list
-const _allTimeframesListed: Exclude<TF, (typeof TIMEFRAMES)[number]> extends never ? true : never = true;
-void _allTimeframesListed;
 
 export const klinesQuery = z.object({
   symbol: symbolSchema,

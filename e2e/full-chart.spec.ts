@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { makeCandles, mockBackend, type Backend } from "./support/backend";
+import { currentTf, pickTf } from "./support/tf";
 
 // Dev mode mounts effects twice, so the first timeframe is requested twice: drop consecutive repeats
 const initialPages = (backend: Backend) =>
@@ -9,19 +10,21 @@ const chart = (page: import("@playwright/test").Page) => page.getByTestId("candl
 const loaded = (page: import("@playwright/test").Page, key: string) =>
   expect(chart(page)).toHaveAttribute("data-key", key);
 
-test("hotkeys 1-4 switch the timeframe on the existing socket (UNSUBSCRIBE / SUBSCRIBE), in under a second", async ({ page }) => {
+test("hotkeys 1-5 and the menu switch the timeframe on the existing socket (UNSUBSCRIBE / SUBSCRIBE), in under a second", async ({ page }) => {
   const backend = await mockBackend(page);
   await page.goto("/");
   await loaded(page, "BTCUSDT|5m");
-  await expect(page.getByTestId("tf-5m")).toHaveAttribute("aria-pressed", "true");
+  await expect(currentTf(page)).toHaveText("5m");
 
   const before = backend.messages.length;
   await page.keyboard.press("3");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|15m", { timeout: 1000 });
-  await expect(page.getByTestId("tf-15m")).toHaveAttribute("aria-pressed", "true");
+  await expect(currentTf(page)).toHaveText("15m");
 
-  await page.getByTestId("tf-1h").click();
+  await pickTf(page, "1h");
   await loaded(page, "BTCUSDT|1h");
+  await page.keyboard.press("5");
+  await loaded(page, "BTCUSDT|4h");
   await page.keyboard.press("1");
   await loaded(page, "BTCUSDT|1m");
 
@@ -30,7 +33,7 @@ test("hotkeys 1-4 switch the timeframe on the existing socket (UNSUBSCRIBE / SUB
   expect(sent).toContainEqual({ method: "SUBSCRIBE", params: ["btcusdt@kline_15m"] });
   expect(sent).toContainEqual({ method: "SUBSCRIBE", params: ["btcusdt@kline_1m"] });
   expect(backend.sockets()).toBe(1);
-  expect(initialPages(backend).map((r) => r.tf)).toEqual(["5m", "15m", "1h", "1m"]);
+  expect(initialPages(backend).map((r) => r.tf)).toEqual(["5m", "15m", "1h", "4h", "1m"]);
 });
 
 test("switching back within 60 s shows the cached candles in under 200 ms, before the network answers", async ({ page }) => {
@@ -108,4 +111,24 @@ test("scrolling left loads 500 older candles, without duplicates", async ({ page
   const newest = makeCandles("5m", 300);
   expect(older.limit).toBe(500);
   expect(older.endTime).toBe(newest[0].t - 1);
+});
+
+test("the timeframe menu lies over the chart, is whole at 1440 px, and its arrows do not switch the symbol", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockBackend(page, { assets: true });
+  await page.goto("/");
+  await loaded(page, "BTCUSDT|5m");
+  await currentTf(page).click();
+  await expect(page.getByTestId("tf-menu")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("tf-5m")).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("tf-4h")).toBeFocused();
+  await expect(page.getByTestId("symbol")).toHaveText("BTCUSDT");
+  await page.keyboard.press("Enter");
+  await loaded(page, "BTCUSDT|4h");
+  await expect(page.getByTestId("tf-menu")).toHaveCount(0);
+
+  await currentTf(page).click();
+  await chart(page).click({ position: { x: 500, y: 300 } });
+  await expect(page.getByTestId("tf-menu")).toHaveCount(0);
 });

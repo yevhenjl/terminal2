@@ -6,7 +6,7 @@ import type { ReversalState, TF } from "../../lib/types";
 import { mockBackend, type Backend, type BackendOptions } from "./backend";
 
 export const PUMP = "PUMPUSDT";
-const TF_MIN: Record<TF, number> = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+const TF_MIN: Record<TF, number> = { "1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240 };
 /** The chart shows the fixture as of this minute: half a minute after the Trigger. */
 const SHOWN_MIN = 24.5;
 

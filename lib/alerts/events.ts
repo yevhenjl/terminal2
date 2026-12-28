@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { TIMEFRAMES } from "@/lib/chart/timeframes";
 import { symbolSchema } from "@/lib/exchange/symbol";
 import type { PriceAlert, Side } from "@/lib/types";
 
 const kind = z.enum(["crossUp", "crossDown", "cross"]);
 const trigger = z.enum(["tick", "close"]);
-const tf = z.enum(["1m", "5m", "15m", "1h"]);
+const tf = z.enum(TIMEFRAMES);
 const side = z.enum(["long", "short"]);
 const price = z.number().positive();
 const note = z.string().max(200);

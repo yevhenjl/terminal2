@@ -92,7 +92,7 @@ export function retestMessage(retest: Retest, baseUrl: string): (lateMin: number
     level ? `Ретест пробитого уровня ${num(price)}` : `Ретест пробитой 4ч наклонной ${num(price)} (${touchesText(retest.touches)})`,
     `пробой был ${side === "long" ? "вверх" : "вниз"}`,
   ];
-  // the chart has no 4h: a line's link opens the trader's own timeframe
+  // a 4h line is the same on every timeframe: its link opens the trader's own
   return (lateMin) => compose("↩️", parts, symbol, level ? "15m" : undefined, baseUrl, lateMin);
 }
 

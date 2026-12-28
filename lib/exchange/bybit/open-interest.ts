@@ -5,7 +5,7 @@ import type { OIPoint, TF } from "@/lib/types";
 import { fetchBybit } from "./rest";
 import type { BybitMapping } from "./symbols";
 
-const INTERVAL: Record<TF, string> = { "1m": "5min", "5m": "5min", "15m": "15min", "1h": "1h" };
+const INTERVAL: Record<TF, string> = { "1m": "5min", "5m": "5min", "15m": "15min", "1h": "1h", "4h": "4h" };
 
 /** Bybit's `intervalTime` for a chart timeframe: the same period as Binance's series (5m on the 1m chart). */
 export const bybitInterval = (tf: TF): string => INTERVAL[oiPeriod(tf)];

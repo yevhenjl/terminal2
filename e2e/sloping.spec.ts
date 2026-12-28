@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { makeCandles, mockBackend } from "./support/backend";
+import { pickTf } from "./support/tf";
 
 // 4h Sloping Lines (PRD §5 «Наклонные»): off by default, the same on every timeframe, and H30 when the price is back at a broken one
 
@@ -50,7 +51,7 @@ test("«Наклонные»: off at first; the lines, H30 once, the tooltip; th
   }).toPass();
 
   // another timeframe has the same line and says nothing new
-  await page.getByTestId("tf-1h").click();
+  await pickTf(page, "1h");
   await expect(chart(page)).toHaveAttribute("data-key", "BTCUSDT|1h");
   await expect(chart(page)).toHaveAttribute("data-sloping", /high:3:left/);
   await page.waitForTimeout(2500); // two looks of the rules

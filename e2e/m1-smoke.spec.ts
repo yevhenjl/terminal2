@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { prepareDevServer, startDevServer, stopDevServer } from "./support/dev-server";
 import { installNotifyRecorders, notificationTitles, tonesPlayed } from "./support/notify-recorders";
 import { writePumpedRecording } from "./support/pumped-recording";
+import { currentTf, pickTf } from "./support/tf";
 
 // M1 acceptance smoke (ticket 15): the whole stack on fixtures, with no mocks of our own API. A dev server of its
 // own replays the committed recording with a synthetic SOLUSDT pump spliced in (see pumped-recording.ts), so
@@ -39,10 +40,10 @@ test("M1 smoke on fixtures: chart, asset list, «Рекомендуемые» an
     await expect(page.getByTestId("volume-value")).toHaveText(/\d/);
     await expect(page.getByTestId("oi-legend")).toBeVisible();
     await expect(page.getByTestId("rest-banner")).toHaveCount(0);
-    await page.getByTestId("tf-15m").click();
-    await expect(page.getByTestId("tf-15m")).toHaveAttribute("aria-pressed", "true");
-    await page.getByTestId("tf-5m").click();
-    await expect(page.getByTestId("tf-5m")).toHaveAttribute("aria-pressed", "true");
+    await pickTf(page, "15m");
+    await expect(currentTf(page)).toHaveText("15m");
+    await pickTf(page, "5m");
+    await expect(currentTf(page)).toHaveText("5m");
 
     // Asset list: the recorded whole-market feed; search with the keyboard layout fixed («ыщд» → «sol»)
     await expect(assetRow(page, "ETHUSDT")).toBeVisible();

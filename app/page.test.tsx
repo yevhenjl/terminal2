@@ -63,7 +63,7 @@ test("the chart opens on the last symbol and timeframe saved on the server, not 
   render(<Home />);
   await screen.findByTestId("candle-chart");
   expect(screen.getByTestId("symbol").textContent).toBe("ETHUSDT");
-  expect(screen.getByTestId("tf-15m").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("tf-current").textContent).toBe("15m");
   // the chart never mounted for the default BTCUSDT / 5m while the settings were loading
   expect(chartProps.mock.calls.every(([p]) => p.symbol === "ETHUSDT" && p.tf === "15m")).toBe(true);
 });
@@ -93,6 +93,7 @@ test("a link from Telegram opens its coin on its timeframe, without a moment to 
 test("switching the timeframe saves it as the last timeframe", async () => {
   render(<Home />);
   await screen.findByTestId("candle-chart");
+  fireEvent.click(screen.getByTestId("tf-current"));
   fireEvent.click(screen.getByTestId("tf-1h"));
   await waitFor(() => expect(puts).toContainEqual({ defaultTf: "1h" }));
 });

@@ -1,7 +1,7 @@
 // Canonical domain types: PRD Appendix A, copied verbatim. Do not edit shapes here
 // without changing the PRD. Times are UTC milliseconds.
 
-export type TF = '1m' | '5m' | '15m' | '1h';
+export type TF = '1m' | '5m' | '15m' | '1h' | '4h';
 export type HtfTF = '4h' | '1d' | '1w';            // уровни старшего ТФ (раздел 5)
 export type Side = 'long' | 'short';
 export type Severity = 'info' | 'warning' | 'critical';

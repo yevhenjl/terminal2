@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { prepareDevServer, startDevServer, stopDevServer } from "./support/dev-server";
 import { mockBackend } from "./support/backend";
+import { currentTf, pickTf } from "./support/tf";
 
 // Real restarts: a second dev server on its own port, build folder and database file, stopped and
 // started again between two page loads. Binance and the market data are still mocked.
@@ -16,9 +17,9 @@ test("symbol, timeframe, favorites and a gear setting survive a server restart",
     await mockBackend(page, { realSettings: true, assets: true });
     await page.goto(origin);
     await expect(symbol(page)).toHaveText("BTCUSDT");
-    await expect(page.getByTestId("tf-5m")).toHaveAttribute("aria-pressed", "true");
+    await expect(currentTf(page)).toHaveText("5m");
 
-    await page.getByTestId("tf-15m").click();
+    await pickTf(page, "15m");
     await page.locator('[data-testid="asset-row"][data-symbol="ETHUSDT"]').click();
     await expect(symbol(page)).toHaveText("ETHUSDT");
     // Favorites in an order that is not the list's: ETH (active, by `S`), then BTC (by its star)
@@ -48,8 +49,7 @@ test("symbol, timeframe, favorites and a gear setting survive a server restart",
     // A fresh load; the dev client may also reload the old page by itself when it sees the server come back
     await page.goto(origin);
     await expect(symbol(page)).toHaveText("ETHUSDT");
-    await expect(page.getByTestId("tf-15m")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("tf-5m")).toHaveAttribute("aria-pressed", "false");
+    await expect(currentTf(page)).toHaveText("15m");
     await page.getByRole("tab", { name: /Избранное/ }).click();
     await expect.poll(() =>
       page.getByTestId("asset-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.symbol)),

@@ -396,7 +396,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleHints, toggleHintsHidden]);
 
-  // Hotkeys 1–4 pick the timeframe (PRD §4)
+  // Hotkeys 1–5 pick the timeframe (PRD §4)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const next = tfForHotkey({

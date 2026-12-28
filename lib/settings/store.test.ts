@@ -117,3 +117,10 @@ test("`telegram` stored before the three later switches keeps the trader's choic
   expect(store.get().telegram).toEqual({ ...old, likelyBreakout: true, levelRetest: true, slopingRetest: true, entryAdvice: false, wakingStrong: false, waking: false, btcFall: true });
   expect(store.update({ telegram: { ...store.get().telegram, levelRetest: false } }).telegram).toMatchObject({ ...old, levelRetest: false, slopingRetest: true });
 });
+
+test("`heatmap` stored before the 4h timeframe keeps the trader's choices, with 4h off", () => {
+  const db = openDb(":memory:");
+  const old = { "1m": true, "5m": false, "15m": true, "1h": false };
+  db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('heatmap', ?, 0)").run(JSON.stringify(old));
+  expect(new SettingsStore(db).get().heatmap).toEqual({ ...old, "4h": false });
+});
