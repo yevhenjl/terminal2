@@ -79,16 +79,17 @@ async function stripFollowsFeed(page: Page, origin: string) {
   await page.goto(origin);
   const price = page.getByTestId("context-BTCUSDT").getByTestId("context-price");
   await expect(price).toHaveText(/^\d+(\.\d+)?$/);
-  // every change of the shown price over 6 s, with the time it came
-  const changes = await price.evaluate((el) => new Promise<number[]>((resolve) => {
-    const at: number[] = [];
-    new MutationObserver(() => at.push(performance.now())).observe(el, { childList: true, characterData: true, subtree: true });
-    setTimeout(() => resolve(at), 6_000);
+  // every change of the shown price over 6 s
+  const changes = await price.evaluate((el) => new Promise<number>((resolve) => {
+    let count = 0;
+    new MutationObserver(() => count++).observe(el, { childList: true, characterData: true, subtree: true });
+    setTimeout(() => resolve(count), 6_000);
   }));
-  expect(changes.length).toBeGreaterThanOrEqual(3);
-  // the server publishes once a second: no two updates come much closer than that
-  const gaps = changes.slice(1).map((t, i) => t - changes[i]);
-  expect(Math.min(...gaps)).toBeGreaterThan(700);
+  expect(changes).toBeGreaterThanOrEqual(3);
+  // The server publishes once a second, so 6 s have room for 7, and for one more: the snapshot of the stream that replaces the price of
+  // `/api/symbols`, or an update that was late. Their number is held and not the time between two: the snapshot comes at any moment of
+  // the second, and a busy page shows one update late and the next in time
+  expect(changes).toBeLessThanOrEqual(8);
 }
 
 test("the tape threshold follows the recorded turnover, and the tape holds every recorded print above it", async ({ page }) => {
