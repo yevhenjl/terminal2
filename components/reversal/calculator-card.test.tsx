@@ -68,10 +68,14 @@ test("takes in R, and what could not be loaded", () => {
 });
 
 const TIERS = [{ maxNotional: 50_000, rate: 0.01, maxLeverage: 75 }];
+/** A day of 1m candles before the entry, the sharpest one `worst` of the price against a short. */
+const day = (worst: number) => Array.from({ length: 1440 }, (_, i) => ({
+  t: plan.entryT - (1440 - i) * 60_000, o: 100, h: i === 700 ? 100 * (1 + worst) : 100.1, l: 99.9, c: 100, v: 1, qv: 1, takerBuyQv: 1, trades: 1, closed: true,
+}));
 const levels = () => ["check-noise", "check-margin", "check-costs", "check-tp1"].map((id) => screen.getByTestId(id).getAttribute("data-level"));
 const answer = (tiers: unknown, ok = true) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ tiers }), { status: ok ? 200 : 502 })));
 
-test("«Проверка»: four rows that follow a dragged stop", async () => {
+test("«Проверка»: rows that follow a dragged stop", async () => {
   answer(TIERS);
   const { edits } = setup(state(), { plan: { ...plan, atr1m: 0.5 }, takes: "leg" });
   expect(screen.getByTestId("check-margin").textContent).toBe("загружаю данные Binance…");
@@ -103,6 +107,38 @@ test("«Проверка»: what is not known is said, never green", async () =>
   expect(levels()).toEqual(["warn", "warn", "warn", "ok"]);
 });
 
+test("«Прыжок»: a coin that had a sharp minute within 24 hours, a calm one, and no candles", async () => {
+  let worst: number | null = 0.052;
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const params = new URL(url, "http://x").searchParams;
+    if (params.get("tf") !== "1m") return new Response("{}", { status: 502 });
+    asked.push(`${params.get("limit")}:${params.get("endTime")}`);
+    return worst === null ? new Response("{}", { status: 503 }) : new Response(JSON.stringify({ candles: day(worst) }));
+  }));
+  const jump = () => screen.getByTestId("check-jump");
+  const { edits } = setup(state(), { plan, takes: "leg" });
+  expect(jump().textContent).toBe("загружаю свечи…");
+  // 10 / 0.647 · 105.5 · 1% = 16.3 USDT more
+  await waitFor(() => expect(jump().textContent).toBe("была минута 5.2% против: 1 из 40 стопов хуже на 1% и больше (от 106.56), убыток от 26 USDT вместо 10"));
+  expect(jump().getAttribute("data-level")).toBe("bad");
+  // the minute of the entry may still be open
+  expect(asked).toEqual([`1441:${plan.entryT}`]);
+  act(() => edits.set("manual:1", { sl: 108, tp: plan.tp }));
+  expect(jump().getAttribute("data-level")).toBe("warn");
+  expect(asked).toHaveLength(1);
+  cleanup();
+  worst = 0.0096;
+  setup(state(), { plan, takes: "leg" });
+  await waitFor(() => expect(jump().textContent).toBe("за сутки не было минут резче 1% против сделки (до 0.96%)"));
+  expect(jump().getAttribute("data-level")).toBe("ok");
+  cleanup();
+  worst = null;
+  setup(state(), { plan, takes: "leg" });
+  await waitFor(() => expect(jump().textContent).toBe("нет данных: мало 1m-свечей за сутки до входа"));
+  expect(jump().getAttribute("data-level")).toBe("warn");
+});
+
 test("«Контекст»: the side of 1d and 4h and the place of the entry, without a judgement; without candles it says so", async () => {
   const HOUR = 3_600_000;
   const candles = (ms: number, up: boolean) => Array.from({ length: 100 }, (_, i) => ({
@@ -115,6 +151,7 @@ test("«Контекст»: the side of 1d and 4h and the place of the entry, wi
     const params = new URL(url, "http://x").searchParams;
     const tf = params.get("tf");
     if (!tf) return { ok: true, json: async () => ({ tiers: TIERS }) };
+    if (tf === "1m") return { ok: true, json: async () => ({ candles: day(0.004) }) };
     asked.push(`${tf}:${params.get("endTime")}`);
     return { ok, status: ok ? 200 : 503, json: async () => ({ candles: candles(tf === "1h" ? HOUR : tf === "4h" ? 4 * HOUR : 24 * HOUR, tf === "4h") }) };
   }));

@@ -1,10 +1,10 @@
 // «Проверка» of a Trade Plan: what is wrong with a trade whatever the price does next. The stop inside the noise of the 1m
-// candles, an isolated liquidation before the stop, costs that eat the risk, a TP1 that is reached often and pays little. Pure; it warns and forbids nothing, and what is
-// not known is never shown as fine.
+// candles, a coin whose price jumps over stops, an isolated liquidation before the stop, costs that eat the risk, a TP1 that is
+// reached often and pays little. Pure; it warns and forbids nothing, and what is not known is never shown as fine.
 
 import { DEFAULTS } from "@/config/defaults";
 import { plainPrice } from "@/lib/chart/price-format";
-import type { Candle, ReversalPlan } from "@/lib/types";
+import type { Candle, ReversalPlan, Side } from "@/lib/types";
 import { costShare } from "./plan";
 import { minLeverage } from "./plan-lines";
 
@@ -25,6 +25,8 @@ export interface MarginTier {
 export interface TradeChecks {
   /** The stop in average 1m candles, and the price from which on it stands outside the noise; null = unknown. */
   noise: { level: CheckLevel; ratio: number | null; quietFrom: number | null };
+  /** The sharpest minute of the day against the trade (null = unknown), and a fill past the stop as such coins have: from which price on, and what is lost then. */
+  jump: { level: CheckLevel; worst: number | null; price: number; lossUsdt: number };
   /** Isolated margin: the highest leverage that is not liquidated before the stop, and the one the deposit needs. */
   margin: { level: CheckLevel; safe: number | null; needed: number | null };
   /** Costs as a share of the way to the stop, and the share of wins that pays them with a take as far as the stop. */
@@ -33,28 +35,44 @@ export interface TradeChecks {
   tp1: { level: CheckLevel; needed: number; chance: number };
 }
 
+type CheckedPlan = Pick<ReversalPlan, "side" | "entry" | "sl" | "tp" | "sizeQty" | "sizeUsdt" | "riskUsdt" | "costs" | "atr1m">;
+
+/** `worst`: what `worstMinute` says of the coin. */
 export function checkTrade(
-  plan: Pick<ReversalPlan, "side" | "entry" | "sl" | "tp" | "sizeUsdt" | "costs" | "atr1m">,
-  { tiers, depositUsdt }: { tiers: readonly MarginTier[] | null; depositUsdt: number },
+  plan: CheckedPlan,
+  { tiers, depositUsdt, worst }: { tiers: readonly MarginTier[] | null; depositUsdt: number; worst: number | null },
 ): TradeChecks {
   const { side, entry, sl, tp } = plan;
   const stop = Math.abs(sl - entry);
   const costs = costShare(plan.costs) * entry / stop;
   return {
-    noise: noiseOf(plan, stop), margin: marginOf(plan, stop / entry, tiers, depositUsdt), costs: costsOf(costs),
+    noise: noiseOf(plan, stop), jump: jumpOf(plan, worst), margin: marginOf(plan, stop / entry, tiers, depositUsdt), costs: costsOf(costs),
     tp1: tp1Of((side === "long" ? 1 : -1) * (tp[0] - entry) / stop, costs),
   };
 }
 
-function noiseOf({ side, entry, sl, tp, atr1m }: Parameters<typeof checkTrade>[0], stop: number): TradeChecks["noise"] {
+function noiseOf(plan: CheckedPlan, stop: number): TradeChecks["noise"] {
+  const { side, entry, atr1m } = plan;
   if (!atr1m) return { level: "warn", ratio: null, quietFrom: null };
   const ratio = stop / atr1m;
-  const d = side === "long" ? -1 : 1;
-  // with as many decimals as the plan's own prices, away from the entry
+  return { level: atLeast(ratio, CFG.noise), ratio, quietFrom: awayFromEntry(plan, entry + (side === "long" ? -1 : 1) * CFG.noise.ok * atr1m) };
+}
+
+/** Red from where the jump doubles what is at risk: a near stop makes a large position, and the jump is as long for it. */
+function jumpOf(plan: CheckedPlan, worst: number | null): TradeChecks["jump"] {
+  const { side, sl, sizeQty, riskUsdt } = plan;
+  const past = CFG.jump.past * sl;
+  const more = sizeQty * past;
+  return {
+    level: worst !== null && worst < CFG.jump.minute - EPS ? "ok" : worst !== null && more >= riskUsdt - EPS ? "bad" : "warn",
+    worst, price: awayFromEntry(plan, sl + (side === "long" ? -1 : 1) * past), lossUsdt: riskUsdt + more,
+  };
+}
+
+/** With as many decimals as the plan's own prices, rounded away from the entry. */
+function awayFromEntry({ side, entry, sl, tp }: CheckedPlan, price: number): number {
   const scale = 10 ** Math.max(...[entry, sl, ...tp].map((p) => (plainPrice(p).split(".")[1] ?? "").length));
-  const quiet = (entry + d * CFG.noise.ok * atr1m) * scale;
-  const quietFrom = (d < 0 ? Math.floor(quiet + EPS * scale) : Math.ceil(quiet - EPS * scale)) / scale;
-  return { level: atLeast(ratio, CFG.noise), ratio, quietFrom };
+  return (side === "long" ? Math.floor(price * scale + EPS * scale) : Math.ceil(price * scale - EPS * scale)) / scale;
 }
 
 function marginOf(plan: Pick<ReversalPlan, "sizeUsdt">, stopShare: number, tiers: readonly MarginTier[] | null, depositUsdt: number): TradeChecks["margin"] {
@@ -89,4 +107,15 @@ export function minuteAtr(minutes: readonly Candle[], t: number): number | null 
   const last = minutes.filter((k) => k.t + MIN_MS <= t && k.t >= t - (n + 1) * MIN_MS).slice(-n);
   if (last.length < n) return null;
   return last.reduce((sum, k) => sum + k.h - k.l, 0) / n || null;
+}
+
+/**
+ * The longest way from the open against the trade among the 1m candles of the 24 hours before `t`, as a share of the price;
+ * null when some of them are missing. Coins that had one of 1% are those whose stops are jumped over.
+ */
+export function worstMinute(minutes: readonly Candle[], t: number, side: Side): number | null {
+  const n = CFG.jump.candles;
+  const last = minutes.filter((k) => k.t + MIN_MS <= t && k.t >= t - (n + 1) * MIN_MS).slice(-n);
+  if (last.length < n) return null;
+  return Math.max(...last.map((k) => (side === "long" ? k.o - k.l : k.h - k.o) / k.o));
 }
