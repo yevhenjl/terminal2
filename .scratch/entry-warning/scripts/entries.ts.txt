@@ -1,0 +1,35 @@
+// PLAN.md: does an entry that a plan can be recognised by lose more than its costs? Mean gross R of each entry minus that of all entries.
+// Run from the main checkout: cp entries.ts.txt /tmp/e.ts && bun /tmp/e.ts data/archive; a share of the price as the last argument takes the costs off (0.0013)
+import { readdirSync, readFileSync } from "node:fs";
+const root = process.argv[2], MIN = 6e4, DAY = 864e5, HOLD = 360;
+const names = ["все", "пробой 24ч", "пробой 4ч", "полка", "погоня", "сутки 10% по ходу", "против хода", "дальний край"];
+type Cell = Map<number, [number, number]>; // day -> sum of R, n
+const cells: Cell[][][] = names.map(() => [0, 1].map(() => [0, 1, 2].map(() => new Map()))); // entry, exit 1R/2R, side 0 both 1 long 2 short
+const coins = new Map<string, number[]>(); let total = 0; const COST = +(process.argv[3] ?? 0);
+for (const s of readdirSync(root).sort()) {
+  const T: number[] = [], O: number[] = [], H: number[] = [], L: number[] = [], C: number[] = [];
+  for (const f of readdirSync(`${root}/${s}/1m`).sort()) for (const line of readFileSync(`${root}/${s}/1m/${f}`, "utf8").split("\n")) { const p = line.split(",", 5); const t = +p[0]; if (!(t > 0)) continue; T.push(t); O.push(+p[1]); H.push(+p[2]); L.push(+p[3]); C.push(+p[4]); }
+  let used = 0;
+  for (let i = 1441; i < T.length - HOLD - 1; i++) {
+    if (T[i] % (30 * MIN) !== 0) continue; // the entry at the open of minute i, known: minutes before i
+    if (T[i + HOLD] - T[i - 1440] !== (HOLD + 1440) * MIN) continue;
+    const en = C[i - 1]; let atr = 0; for (let z = 1; z <= 14; z++) { let h = 0, l = Infinity; for (let q = i - 15 * z; q < i - 15 * (z - 1); q++) { if (H[q] > h) h = H[q]; if (L[q] < l) l = L[q]; } atr += (h - l) / 14; } if (!(atr > 0)) continue;
+    let h24 = 0, l24 = Infinity, h4 = 0, l4 = Infinity, h1 = 0, l1 = Infinity;
+    for (let q = i - 1440; q < i - 1; q++) { if (H[q] > h24) h24 = H[q]; if (L[q] < l24) l24 = L[q]; if (q >= i - 240) { if (H[q] > h4) h4 = H[q]; if (L[q] < l4) l4 = L[q]; } if (q >= i - 60) { if (H[q] > h1) h1 = H[q]; if (L[q] < l1) l1 = L[q]; } }
+    const range = h24 - l24, hour = en - C[i - 61], day = en / C[i - 1440] - 1, date = Math.floor(T[i] / DAY); used++;
+    for (const d of [1, -1]) {
+      const stop = 1.5 * atr, place = d > 0 ? (en - l24) / range : (h24 - en) / range, out = [NaN, NaN]; let b24 = d > 0 ? en > h24 : en < l24;
+      for (let q = i; q < i + HOLD; q++) { const worst = d > 0 ? en - L[q] : H[q] - en, best = d > 0 ? H[q] - en : en - L[q]; if (worst >= stop) { if (isNaN(out[0])) out[0] = -1; out[1] = -1; break; } if (isNaN(out[0]) && best >= stop) out[0] = 1; if (best >= 2 * stop) { out[1] = 2; break; } }
+      const end = (d * (C[i + HOLD - 1] - en)) / stop; for (const x of [0, 1]) { if (isNaN(out[x])) out[x] = end; out[x] -= (COST * en) / stop; }
+      const is = [true, b24, d > 0 ? en > h4 : en < l4, !b24 && place >= 0.9 && h1 - l1 <= range / 4, d * hour >= 3 * atr, d * day >= 0.1, d * hour <= -3 * atr, place <= 0.1];
+      for (let e = 0; e < is.length; e++) if (is[e]) { if (e) coins.set(e + s, [1]); for (const x of [0, 1]) for (const k of [0, d > 0 ? 1 : 2]) { const c = cells[e][x][k].get(date) ?? [0, 0]; c[0] += out[x]; c[1]++; cells[e][x][k].set(date, c); } }
+    }
+  }
+  total += used;
+}
+const days = [...cells[0][0][0].keys()].sort((a, b) => a - b), mid = days[days.length >> 1];
+// the difference to all entries, its error by days: linearised ratio estimate
+const diff = (e: number, x: number, k: number, keep: (d: number) => boolean) => { const D = days.filter(keep), g = (c: Cell, d: number) => c.get(d) ?? [0, 0]; let S = 0, N = 0, S0 = 0, N0 = 0; for (const d of D) { const a = g(cells[e][x][k], d), b = g(cells[0][x][k], d); S += a[0]; N += a[1]; S0 += b[0]; N0 += b[1]; } const m = S / N, m0 = S0 / N0; let v = 0; for (const d of D) { const a = g(cells[e][x][k], d), b = g(cells[0][x][k], d); v += ((a[0] - m * a[1]) / N - (b[0] - m0 * b[1]) / N0) ** 2; } return { m, n: N, diff: m - m0, err: 1.96 * Math.sqrt(v) }; };
+const f = (v: number) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(3);
+console.log("входов", total * 2, "дней", days.length);
+for (const x of [0, 1]) { console.log(`\nТейк ${x + 1}R: среднее R, разница со всеми ± 95%, первая половина, вторая, лонг, шорт`); names.forEach((n, e) => { const a = diff(e, x, 0, () => true), h1 = diff(e, x, 0, (d) => d < mid), h2 = diff(e, x, 0, (d) => d >= mid), lo = diff(e, x, 1, () => true), sh = diff(e, x, 2, () => true); console.log(`${n.padEnd(18)} n ${String(a.n).padStart(6)}  ${f(a.m)}  ${f(a.diff)} ± ${a.err.toFixed(3)} | ${f(h1.diff)} ± ${h1.err.toFixed(3)} | ${f(h2.diff)} ± ${h2.err.toFixed(3)} | ${f(lo.diff)} ± ${lo.err.toFixed(3)} | ${f(sh.diff)} ± ${sh.err.toFixed(3)}`); }); }

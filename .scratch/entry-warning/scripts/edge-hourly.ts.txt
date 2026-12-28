@@ -1,0 +1,25 @@
+// PLAN.md, step 2: one entry against the edge of the day (a long in the lowest 10% of the 24h range, a short in the highest) on hourly candles.
+// Run: cp edge-hourly.ts.txt /tmp/h.ts && bun /tmp/h.ts data/terminal.db data/archive
+import { Database } from "bun:sqlite"; import { readdirSync } from "node:fs";
+const db = new Database(process.argv[2], { readonly: true }), used = new Set(readdirSync(process.argv[3])), HOLD = 6, SPLIT = Date.UTC(2026, 7, 20) / 864e5;
+type Cell = Map<number, [number, number]>; const mk = (): Cell[][] => [0, 1, 2].map(() => [0, 1].map(() => new Map())); // all, far edge, near edge; 1R, 2R
+const any = mk(), big = mk(); let entries = 0, unclear = 0, coins = 0;
+const add = (c: Cell, d: number, r: number) => { const v = c.get(d) ?? [0, 0]; v[0] += r; v[1]++; c.set(d, v); };
+for (const { symbol } of db.query("SELECT DISTINCT symbol FROM pump_candles").all() as { symbol: string }[]) {
+  if (used.has(symbol)) continue; coins++;
+  const rows = db.query("SELECT day, data FROM pump_candles WHERE symbol = ? ORDER BY day").all(symbol) as { day: number; data: Uint8Array }[]; if (!rows.length) continue;
+  const first = rows[0].day, n = (rows.at(-1)!.day - first + 1) * 24, a = new Float32Array(n * 5).fill(NaN); for (const { day, data } of rows) { const v = new DataView(data.buffer, data.byteOffset, data.byteLength); for (let i = 0; i < 120; i++) a[(day - first) * 120 + i] = v.getFloat32(i * 4, true); }
+  const O = (i: number) => a[i * 5], H = (i: number) => a[i * 5 + 1], L = (i: number) => a[i * 5 + 2], C = (i: number) => a[i * 5 + 3], Q = (i: number) => a[i * 5 + 4]; void O;
+  for (let i = 24; i < n - HOLD; i += 3) {
+    let h = 0, l = Infinity, atr = 0, q = 0, ok = true; for (let k = i - 24; k < i + HOLD; k++) if (!(C(k) > 0)) { ok = false; break; } if (!ok) continue;
+    for (let k = i - 24; k < i; k++) { h = Math.max(h, H(k)); l = Math.min(l, L(k)); q += Q(k); if (k >= i - 14) atr += (H(k) - L(k)) / 14; } const en = C(i - 1), stop = 0.75 * atr, date = first + Math.floor(i / 24); if (!(stop > 0) || !(h > l)) continue; entries++;
+    const res: number[][] = []; let bad = false;
+    for (const d of [1, -1]) { const r = [NaN, NaN]; for (const x of [0, 1]) { for (let k = i; k < i + HOLD; k++) { const lose = d > 0 ? en - L(k) >= stop : H(k) - en >= stop, win = d > 0 ? H(k) - en >= (x + 1) * stop : en - L(k) >= (x + 1) * stop; if (lose && win) { bad = true; break; } if (lose) { r[x] = -1; break; } if (win) { r[x] = x + 1; break; } } if (isNaN(r[x])) r[x] = (d * (C(i + HOLD - 1) - en)) / stop; } res.push(r); }
+    if (bad) { unclear++; continue; }
+    [1, -1].forEach((d, s) => { const place = d > 0 ? (en - l) / (h - l) : (h - en) / (h - l); for (const set of q >= 1e7 ? [any, big] : [any]) for (const x of [0, 1]) { add(set[0][x], date, res[s][x]); if (place <= 0.1) add(set[1][x], date, res[s][x]); if (place >= 0.9) add(set[2][x], date, res[s][x]); } });
+  }
+}
+const f = (v: number) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(3);
+const show = (set: Cell[][], e: number, x: number, keep: (d: number) => boolean) => { const D = [...set[0][x].keys()].filter(keep), g = (c: Cell, d: number) => c.get(d) ?? [0, 0]; let S = 0, N = 0, S0 = 0, N0 = 0; for (const d of D) { const a = g(set[e][x], d), b = g(set[0][x], d); S += a[0]; N += a[1]; S0 += b[0]; N0 += b[1]; } let v = 0; for (const d of D) { const a = g(set[e][x], d), b = g(set[0][x], d); v += ((a[0] - (S / N) * a[1]) / N - (b[0] - (S0 / N0) * b[1]) / N0) ** 2; } return `n ${String(N).padStart(6)} ${f(S / N - S0 / N0)} ± ${(1.96 * Math.sqrt(v)).toFixed(3)}`; };
+console.log("монет", coins, "входов", entries, "неясных", ((100 * unclear) / entries).toFixed(1) + "%");
+for (const [name, set] of [["все монеты", any], ["оборот за сутки от 10M", big]] as const) for (const [label, e] of [["против края суток", 1], ["по ходу у края", 2]] as const) for (const x of [0, 1]) console.log(`${name.padEnd(23)} ${label.padEnd(18)} тейк ${x + 1}R | до 20 августа ${show(set, e, x, (d) => d < SPLIT)} | после ${show(set, e, x, (d) => d >= SPLIT)}`);

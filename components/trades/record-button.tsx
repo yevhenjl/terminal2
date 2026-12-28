@@ -8,17 +8,17 @@ import type { ReversalPlan } from "@/lib/types";
 
 export type OnRecord = (plan: ReversalPlan) => Promise<JournalTrade>;
 
-/** «Записать» of the calculator's card: the plan goes to «Журнал», which follows it to the end. One record per plan; give it a new `key` for the next one. */
-export function RecordButton({ plan, onRecord }: { plan: ReversalPlan; onRecord: OnRecord }) {
-  const [state, setState] = useState<"idle" | "busy" | { trade: JournalTrade } | { error: string }>("idle");
+/** «Записать» of the calculator's card: the plan goes to «Журнал», which follows it to the end. One record per plan, `trade` once there is one; give it a new `key` for the next plan. */
+export function RecordButton({ plan, trade, onRecord }: { plan: ReversalPlan; trade?: JournalTrade; onRecord: OnRecord }) {
+  const [state, setState] = useState<"idle" | "busy" | { error: string }>("idle");
   const record = () => {
     setState("busy");
-    onRecord(plan).then((trade) => setState({ trade }), (error: unknown) => setState({ error: error instanceof Error ? error.message : String(error) }));
+    onRecord(plan).then(() => setState("idle"), (error: unknown) => setState({ error: error instanceof Error ? error.message : String(error) }));
   };
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground" data-testid="calculator-record">
-      {typeof state === "object" && "trade" in state
-        ? <span className="text-foreground">{state.trade.kind === "limit" ? "Ждёт лимит" : "Записано, вход по рынку"} {plainPrice(state.trade.entry)}</span>
+      {trade
+        ? <span className="text-foreground">{trade.kind === "limit" ? "Ждёт лимит" : "Записано, вход по рынку"} {plainPrice(trade.entry)}</span>
         : (
           <button
             type="button" disabled={state === "busy"} onClick={record} onWheel={passWheel}
@@ -30,7 +30,7 @@ export function RecordButton({ plan, onRecord }: { plan: ReversalPlan; onRecord:
         )}
       {/* a page load, like the way to the backtest */}
       <a href="/journal" className="pointer-events-auto underline-offset-2 hover:text-foreground hover:underline">Журнал</a>
-      {typeof state === "object" && "error" in state && <span role="alert" className="w-full text-yellow-400">Не записано: {state.error}</span>}
+      {typeof state === "object" && <span role="alert" className="w-full text-yellow-400">Не записано: {state.error}</span>}
     </div>
   );
 }

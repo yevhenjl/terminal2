@@ -275,6 +275,11 @@ export class ScreenerEngine {
     return this.inPlay?.rows.map((r) => r.symbol) ?? [];
   }
 
+  /** β to BTC by coin, of the last rating. */
+  betas(): Readonly<Record<string, number>> {
+    return this.opts.rating?.latest()?.betas ?? {};
+  }
+
   /** Every row of the list and every Signal row as of now (the SSE `snapshot`). */
   snapshot(): SnapshotEvent {
     const ts = this.opts.now();
@@ -594,7 +599,7 @@ export class ScreenerEngine {
     const out: HintStep = { raised: [], ended: [] };
     const btc = this.states.get(DEFAULTS.rating.benchmark);
     const btcChg5mPct = this.pricesLive(ts, CFG.change5mSec * 1000) ? (btc?.ring.changePct(sec, CFG.change5mSec) ?? null) : null;
-    const betas = this.opts.rating?.latest()?.betas ?? {};
+    const betas = this.betas();
     let failure: { symbol: string; error: string } | null = null;
     for (const [symbol, state] of this.states) {
       if (state.last === null || !this.listed?.has(symbol)) continue;

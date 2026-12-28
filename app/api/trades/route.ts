@@ -1,6 +1,8 @@
 import { connection } from "next/server";
-import { tradeJournal } from "@/lib/server/runtime";
+import { screenerEngine, tradeJournal } from "@/lib/server/runtime";
+import { settingsStore } from "@/lib/server/settings-store";
 import { TradeError } from "@/lib/trades/journal";
+import { openPlans, type OpenPlansResponse } from "@/lib/trades/open-risk";
 import { newTrade, summaryOf, type TradesResponse } from "@/lib/trades/trade";
 
 // «Журнал»: plans of the manual calculator that the trader recorded. Nothing is sent to an exchange
@@ -14,10 +16,18 @@ function answer(run: () => Response): Response {
   }
 }
 
-export async function GET() {
+/** The whole journal; `?open=1&symbol=`: only what the plans that go on can still lose, for the plan card. */
+export async function GET(request: Request) {
   await connection();
-  const trades = tradeJournal().all();
-  return Response.json({ trades, summary: summaryOf(trades) } satisfies TradesResponse, { headers: { "Cache-Control": "no-store" } });
+  const params = new URL(request.url).searchParams;
+  const journal = tradeJournal();
+  const betas = screenerEngine().betas();
+  const { riskUsdt, depositUsdt } = settingsStore().get();
+  const open = openPlans(journal.open(), betas, riskUsdt);
+  const headers = { "Cache-Control": "no-store" };
+  if (params.has("open")) return Response.json({ open, beta: betas[params.get("symbol") ?? ""] ?? null } satisfies OpenPlansResponse, { headers });
+  const trades = journal.all();
+  return Response.json({ trades, summary: summaryOf(trades), open, depositUsdt } satisfies TradesResponse, { headers });
 }
 
 export async function POST(request: Request) {

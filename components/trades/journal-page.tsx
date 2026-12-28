@@ -5,6 +5,7 @@ import { DEFAULTS } from "@/config/defaults";
 import { formatUsdt } from "@/lib/book/bins";
 import { plainPrice } from "@/lib/chart/price-format";
 import { signedR } from "@/lib/reversal/labels";
+import { riskText, totalRisk } from "@/lib/trades/open-risk";
 import { fetchTrades, removeTrade } from "@/lib/trades/client";
 import { resultOf, type ExitReason, type JournalTrade, type Mean, type TradesResponse, type TradeSummary } from "@/lib/trades/trade";
 
@@ -15,6 +16,7 @@ const CELL = "px-2 py-1 whitespace-nowrap tabular-nums";
 
 const when = (t: number) => new Date(t).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const withError = ({ mean, error }: Mean) => `${signedR(mean)}${error === null ? "" : ` ± ${error.toFixed(2).replace(".", ",")}`} R`;
+const RISK_TONE = { ok: "", warn: "text-yellow-400", bad: "font-semibold text-red-400" };
 const toneOf = (x: number) => (x > 0 ? "text-emerald-400" : x < 0 ? "text-red-400" : "");
 
 /** `/journal`: the recorded plans of the calculator, and whether they did better than the same trade on other coins. */
@@ -49,6 +51,7 @@ export function JournalPage() {
       </header>
       <main className="min-h-0 flex-1 overflow-auto p-4 text-xs">
         {error && <p role="alert" className="mb-3 text-yellow-500">Журнал не загружен: {error}. Пробую ещё раз…</p>}
+        {data && data.open.length > 0 && <OpenRisk {...data} />}
         {data && <Summary summary={data.summary} />}
         {data?.trades.length === 0 && (
           <p className="text-muted-foreground" data-testid="journal-empty">
@@ -67,6 +70,16 @@ export function JournalPage() {
         )}
       </main>
     </div>
+  );
+}
+
+/** What is lost if every stop is hit at once: they often are, coins go together. */
+function OpenRisk({ open, depositUsdt }: Pick<TradesResponse, "open" | "depositUsdt">) {
+  const risk = totalRisk(open, depositUsdt);
+  return (
+    <p className={`mb-2 ${RISK_TONE[risk.level]}`} data-testid="journal-risk" data-level={risk.level} title="Планы, которые идут или ждут лимит. После TP1 план не считается: стоп в безубытке">
+      Все стопы сразу: {riskText(risk)}
+    </p>
   );
 }
 

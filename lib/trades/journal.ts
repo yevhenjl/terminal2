@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DEFAULTS } from "@/config/defaults";
 import type { MiniTicker } from "@/lib/exchange/binance/tickers";
 import { consoleLogger, type Logger } from "@/lib/log";
+import { costShare } from "@/lib/reversal/plan";
 import type { Candle } from "@/lib/types";
 import type { TradeStore } from "./store";
 import { advance, candleBar, isOver, maxHoldMs, PEER_LEAD_MIN, peerGross, type JournalTrade, type NewTrade, type ServerContext } from "./trade";
@@ -72,6 +73,12 @@ export class TradeJournal {
     return this.opts.store().all().map((t) => this.live.get(t.id) ?? t);
   }
 
+  /** Those that go on or wait for their limit, from memory: the plan cards ask for them every 10 seconds. */
+  open(): JournalTrade[] {
+    this.load();
+    return [...this.live.values()].filter((t) => !isOver(t));
+  }
+
   create({ book, ...plan }: NewTrade): JournalTrade {
     this.load();
     const now = Math.round(this.opts.now());
@@ -82,8 +89,12 @@ export class TradeJournal {
     if (d * (price - plan.sl) <= 0) throw new TradeError(409, "цена уже за стопом");
     const limit = d * (price - plan.entry) > CFG.limitFromShare * price;
     if (!limit && d * (plan.tp[0] - price) <= 0) throw new TradeError(409, "цена уже за тейком");
+    const entry = limit ? plan.entry : price;
+    // the size is the one of the card, counted from the entry of the plan
+    const lossFrom = (at: number) => Math.abs(at - plan.sl) + costShare(plan.costs) * at;
     const trade: JournalTrade = {
-      ...plan, id: randomUUID(), kind: limit ? "limit" : "market", state: limit ? "waiting" : "open", entry: limit ? plan.entry : price,
+      ...plan, id: randomUUID(), kind: limit ? "limit" : "market", state: limit ? "waiting" : "open", entry,
+      ...(plan.riskUsdt !== undefined && { riskUsdt: plan.riskUsdt * (lossFrom(entry) / lossFrom(plan.entry)) }),
       createdTs: now, filledTs: limit ? null : now, closedTs: null, exits: [], seenTo: now, context: { book, server: this.opts.context(plan.symbol) },
       peers: pick(this.opts.peers().filter((s) => s !== plan.symbol), CFG.peers), control: null,
     };

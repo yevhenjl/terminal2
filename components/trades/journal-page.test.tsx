@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { openPlans } from "@/lib/trades/open-risk";
 import { summaryOf, type JournalTrade } from "@/lib/trades/trade";
 import { JournalPage } from "./journal-page";
 
@@ -21,7 +22,7 @@ const serve = (list: JournalTrade[]) => {
       trades = trades.filter((t) => !url.endsWith(`id=${t.id}`));
       return new Response(null, { status: 204 });
     }
-    return Response.json({ trades, summary: summaryOf(trades) });
+    return Response.json({ trades, summary: summaryOf(trades), open: openPlans(trades, { XUSDT: 1 }, 10), depositUsdt: 100 });
   });
   vi.stubGlobal("fetch", fetcher);
   return fetcher;
@@ -43,6 +44,19 @@ test("the summary says how few trades there are, the rows how each of them went"
   expect(rows[2]).toContain("стоп");
   expect(rows[2]).toContain("≈");
   expect(rows[3]).toContain("лимит не исполнен");
+});
+
+test("what is lost if every stop is hit; nothing when no plan goes on", async () => {
+  const open = { state: "open" as const, exits: [], closedTs: null, control: null };
+  serve([trade({ ...open, riskUsdt: 20 }), trade({ ...open, id: "b", riskUsdt: 5 }), trade({ id: "c" })]);
+  render(<JournalPage />);
+  await waitFor(() => expect(screen.getByTestId("journal-risk").textContent).toBe("Все стопы сразу: −25 USDT, 25% депозита (2 плана, 2 за рост BTC)"));
+  expect(screen.getByTestId("journal-risk").getAttribute("data-level")).toBe("bad");
+  cleanup();
+  serve([trade()]);
+  render(<JournalPage />);
+  await screen.findByTestId("journal-summary");
+  expect(screen.queryByTestId("journal-risk")).toBeNull();
 });
 
 test("with 200 trades it gives a verdict, and only beyond the error", async () => {

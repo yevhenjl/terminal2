@@ -681,6 +681,10 @@ export const DEFAULTS = {
     maxOpen: 20,
     // Coins of «Монеты в игре» that the same trade is counted on
     peers: 5,
+    // All stops at once (.scratch/total-risk/RESULTS.md). ok / warn: the borders of green and yellow as a share of the deposit, a common
+    // rule and not tested. btcBeta: from this β on a plan is a bet on BTC. Of 341 678 trades the stop was hit in 58%, in 74% when it was
+    // hit for another one of the same side and both had such a β, in 60% when neither had
+    openRisk: { ok: 0.06, warn: 0.2, btcBeta: 0.5 },
   },
 
   risk: {

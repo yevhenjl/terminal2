@@ -119,8 +119,8 @@ function PlanCard({ row, edits, depositUsdt, weights, clockOffsetMs }: Pick<Reve
 }
 
 /** The numbers of a plan as it is drawn: of a Trigger, or of the manual calculator. `plan`: with the trader's own levels; the server judges the one in `row`. */
-export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, depositUsdt, clockOffsetMs, onReset }: {
-  plan: ReversalPlan; row: ChartPlan; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null;
+export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, depositUsdt, clockOffsetMs, onReset, recorded }: {
+  plan: ReversalPlan; row: ChartPlan; depositUsdt: number; clockOffsetMs: number; onReset: (() => void) | null; recorded?: boolean;
 }) {
   const now = useNow() + clockOffsetMs;
   const limit = tp1At === null ? limitEntry(plan, level) : null;
@@ -165,7 +165,7 @@ export function PlanNumbers({ plan, row: { symbol, level, tp1At, plan: own }, de
         </Line>
       </dl>
       {/* once TP1 is taken the entry is past: nothing to check */}
-      {tp1At === null && <TradeCheck plan={plan} symbol={symbol} depositUsdt={depositUsdt} />}
+      {tp1At === null && <TradeCheck plan={plan} symbol={symbol} depositUsdt={depositUsdt} recorded={recorded} />}
       {onReset && (
         <button
           type="button" onClick={onReset} onWheel={passWheel} data-testid="plan-reset"
