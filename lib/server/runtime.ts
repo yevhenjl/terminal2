@@ -6,6 +6,7 @@ import { parseBookTicker } from "@/lib/exchange/binance/all-market";
 import { eventTimeOf } from "@/lib/exchange/binance/event-time";
 import { fetchBinance } from "@/lib/exchange/binance/rest";
 import { BINANCE_WS } from "@/lib/exchange/binance/ws-endpoint";
+import { FALL_CANDLES } from "@/lib/screener/btc-fall";
 import { klinesWeight, parseKlineRows } from "@/lib/exchange/binance/klines";
 import { parseOiHistRows } from "@/lib/exchange/binance/open-interest";
 import { parseLongShortRatio } from "@/lib/exchange/binance/long-short";
@@ -256,6 +257,13 @@ export function screenerEngine(): ScreenerEngine {
           return { t0, q };
         };
       })() }),
+      loadMinutes: async (symbol) => {
+        const result = await fetchBinance(
+          "/fapi/v1/klines", { symbol, interval: "1m", limit: String(FALL_CANDLES) }, { weight: klinesWeight(FALL_CANDLES) },
+        );
+        if (!result.ok) throw new Error(`klines ${symbol} answered ${result.error.status}`);
+        return parseKlineRows(await result.response.json(), result.fetchedAt);
+      },
       loadHourMinutes: async (symbol, from) => {
         const limit = 60;
         const result = await fetchBinance(

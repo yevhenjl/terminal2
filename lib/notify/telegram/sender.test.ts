@@ -222,6 +222,23 @@ test("switched off, what is still waiting is dropped, but a test goes", async ()
   expect(texts()).toEqual(["a", "test"]);
 });
 
+test("an urgent message with a lifetime of its own goes ahead of the others and is dropped by it all the same", async () => {
+  const fall = { severity: "critical", urgent: true, staleMin: 1 } as const;
+  const quick = setup();
+  quick.send("hint");
+  quick.sender.send({ ...fall, text: () => "fall" });
+  await advance(2 * CFG.rate.minIntervalMs);
+  expect(quick.names()).toEqual(["fall", "hint"]);
+  // the chat is closed for 70 s: an alert waits it out, the fall does not
+  const { sender, send, names } = setup([{ status: 429, body: { ok: false, parameters: { retry_after: 70 } } }]);
+  send("first");
+  await advance(100);
+  sender.send({ ...fall, text: () => "fall" });
+  send("alert", "critical", true);
+  await advance(90_000);
+  expect(names()).toEqual(["first", "alert", "first"]);
+});
+
 test("a message with a lifetime of its own is dropped by it; the others keep `staleMin`", async () => {
   const { sender, send, names } = setup([{ status: 429, body: { ok: false, parameters: { retry_after: 4 * 60 } } }]);
   sender.send({ severity: "warning", staleMin: CFG.adviceStaleMin, text: () => "advice" });

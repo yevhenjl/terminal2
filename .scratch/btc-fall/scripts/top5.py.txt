@@ -1,0 +1,9 @@
+import json,numpy as np
+O='/private/tmp/claude-501/s/204461962640/scratchpad/';G={'119':[f'hv{k}' for k in range(4)],'other 90':['hold','hnew']};G['all']=G['119']+G['other 90']
+def st(n,D):
+    x=D[:,0]/D[:,4];g=np.isfinite(x);x=x[g];day=(D[g,3]//864e5);W=x.mean();s=np.array([(x[day==a]-W).sum() for a in np.unique(day)]);print(f'{n:34s} n={len(x):3d} days={len(s):3d} {W:+.3f}±{2*np.sqrt((s**2).sum())/len(x):.3f} | {D[g,0].mean()*1e4:+4.0f}bp median {np.median(D[g,0])*1e4:+4.0f} win {np.mean(x>0):.2f} | 5% worst {np.percentile(D[g,0],5)*100:.1f}% min {D[g,0].min()*100:.1f}%')
+for n,fs in G.items():
+    D=np.array([r[1:] for f in fs for r in json.load(open(f'{O}{f}.json'))],float);k=(D[:,6]<=-.0012)&(-D[:,2]/D[:,4]>=.8);D=D[k];st(n+' every coin',D)
+    for lab,key in(('deepest in %',D[:,2]),('deepest in own depths',D[:,2]/D[:,4])):
+        keep=np.concatenate([np.where(D[:,3]==m)[0][np.argsort(key[D[:,3]==m])[:5]] for m in np.unique(D[:,3])]);st(f'{n} top 5 {lab}',D[keep])
+        if n=='all': d=D[keep,3]//864e5;print('   hints a day with any: median',np.median(np.unique(d,return_counts=True)[1]),'max',np.unique(d,return_counts=True)[1].max())

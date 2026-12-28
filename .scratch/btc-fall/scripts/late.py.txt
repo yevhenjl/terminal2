@@ -1,0 +1,8 @@
+import json,numpy as np
+Z=json.load(open('/private/tmp/claude-501/s/204461962640/scratchpad/order.json'));A=np.array([z[1:] for z in Z],float);x=A[:,2]/A[:,1];late=A[:,7]>0;slip=A[:,8]
+def st(n,k):
+    v=x[k];print(f'{n:52s} n={k.sum():2d}',f'{v.mean():+.2f} ± {2*v.std(ddof=1)/len(v)**.5:.2f} d' if k.sum()>2 else '')
+seen=A[:,4]<=-.0012
+st('all sampled, one a day',np.ones(len(x),bool));st('order in time',~late);st('late, market still below: bought cheaper',late&(slip<0));st('late, price already back above: entry missed',late&(slip>=0))
+print('median gain of the late cheaper entry, % of price',round(-np.median(slip[late&(slip<0)])*100,2))
+got=~(late&(slip>=0));st('BTC seen at the fill',seen);st('BTC not seen yet',~seen);st('what the engine would have taken: seen and not missed',seen&got)

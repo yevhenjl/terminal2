@@ -211,11 +211,11 @@ test("Telegram: its filters are its own, and «Тест» shows what Telegram an
   expect(await screen.findByText(/Отправлено/)).toBeDefined();
 });
 
-test("Telegram: the likely breakout and the two retests are on by default and switched one by one", async () => {
+test("Telegram: the likely breakout, the two retests and the fall with BTC are on by default and switched one by one", async () => {
   telegram.mockImplementation(async () => Response.json({ configured: true, queued: 0, lastError: null }));
   const { onChange } = setup();
   const base = defaultSettings().telegram;
-  for (const [label, key] of [["Высокая вероятность пробоя", "likelyBreakout"], ["Ретест пробитого уровня", "levelRetest"], ["Ретест пробитой 4ч наклонной", "slopingRetest"]] as const) {
+  for (const [label, key] of [["Высокая вероятность пробоя", "likelyBreakout"], ["Ретест пробитого уровня", "levelRetest"], ["Ретест пробитой 4ч наклонной", "slopingRetest"], ["Падение вместе с BTC", "btcFall"]] as const) {
     const box = await screen.findByLabelText<HTMLInputElement>(label);
     expect(box.checked).toBe(true);
     fireEvent.click(box);

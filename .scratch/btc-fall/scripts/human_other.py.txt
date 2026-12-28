@@ -1,0 +1,20 @@
+# the manual entry on the coins of the first studies; the split «the minute closed at 0.8 of the depth or more» was found on the 119 coins and is checked here
+import numpy as np,glob,os,json,sys
+from concurrent.futures import ProcessPoolExecutor
+import collect2 as C
+A='/Users/yevhen/apps/terminal/data/archive/';M='/private/tmp/claude-501/s/204461962640/scratchpad/study/m1/';O='/private/tmp/claude-501/s/204461962640/scratchpad/'
+rd=lambda fs:np.vstack([x for x in (np.loadtxt(f,delimiter=',',skiprows=1,usecols=(0,1,2,3,4,7)) for f in fs) if x.ndim==2])
+def one(a):
+    kind,s=a
+    if kind=='old': P=rd(sorted(glob.glob(f'{A}{s}/1m/*.csv')));b=rd(sorted(glob.glob(f'{A}BTCUSDT/1m/*.csv')))
+    else: P=np.loadtxt(M+s+'.csv',delimiter=',',skiprows=1);b=np.array(json.load(open(O+'btc7.json')))
+    C.MON=[0];C.month=lambda s_,m_:P
+    return C.coin(s,b)[0]
+if __name__=='__main__':
+    import urllib.request as u,time
+    end=int(time.time()*1000);b=[]
+    for k in range(8,0,-1): b+=[[float(x) for x in (r[0],r[1],r[2],r[3],r[4],r[7])] for r in json.load(u.urlopen(f'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&startTime={end-k*86400000}&limit=1440'))]
+    json.dump(b,open(O+'btc7.json','w'))
+    jobs=[('old',s) for s in sorted(os.listdir(A)) if s!='BTCUSDT']+[('new',f[:-4]) for f in sorted(os.listdir(M))]
+    with ProcessPoolExecutor(3) as ex: R=list(ex.map(one,jobs))
+    json.dump([r for j,x in zip(jobs,R) if j[0]=='old' for r in x],open(O+'hold.json','w'));json.dump([r for j,x in zip(jobs,R) if j[0]=='new' for r in x],open(O+'hnew.json','w'))

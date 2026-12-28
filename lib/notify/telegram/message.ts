@@ -1,7 +1,8 @@
+import { DEFAULTS } from "@/config/defaults";
 import type { AlertFiring } from "@/lib/alerts/events";
 import { chartHref } from "@/lib/chart/chart-link";
 import { alertHint } from "@/lib/hints/derived";
-import { num } from "@/lib/hints/texts";
+import { btcFallHistory, num } from "@/lib/hints/texts";
 import { touchesText } from "@/lib/levels/sloping";
 import { formatPct, formatTurnover } from "@/lib/assets/view";
 import { pumpsText } from "@/lib/waking/texts";
@@ -106,6 +107,24 @@ export function wokeUpMessage(row: WakingRow, baseUrl: string): (lateMin: number
     ...(strong && pumps !== null ? [`склонна к пампам: ${pumpsText(pumps)} за год`] : []),
   ];
   return (lateMin) => compose("🌅", parts, symbol, "5m", baseUrl, lateMin);
+}
+
+const coinForms = new Intl.PluralRules("ru-RU");
+const COINS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "монета", few: "монеты" };
+
+/** «Падение вместе с BTC»: the coins of one minute, the deepest first. Every line has the whole trade: there is no time to look it up. */
+export function btcFallMessage(hints: readonly Hint[], baseUrl: string): string {
+  const coins = Number(hints[0].payload.coins);
+  const { exitMin } = DEFAULTS.screener.btcFall;
+  return [
+    coins === 1 ? "📉 Упала за минуту вместе с BTC" : `📉 Упали за минуту вместе с BTC: ${coins} ${COINS[coinForms.select(coins)] ?? "монет"}${coins > hints.length ? ", самые глубокие" : ""}`,
+    ...hints.map(({ symbol, tf, payload: p }) => {
+      const link = `<a href="${escapeHtml(baseUrl + chartHref({ symbol, tf }))}"><b>${escapeHtml(symbol)}</b></a>`;
+      return `${link} ${Number(p.pct).toFixed(1)}% · вход ${num(p.price)} · тейк ${num(p.take)} · стоп ${num(p.stop)}`;
+    }),
+    `Лонг по рынку сейчас, выход на тейке или через ${exitMin} мин. Через минуту входить поздно`,
+    btcFallHistory(),
+  ].join("\n");
 }
 
 /** A fired Price Alert: the words of its Hint, and the trader's note. */

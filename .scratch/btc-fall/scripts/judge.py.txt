@@ -1,0 +1,25 @@
+import json,numpy as np
+O='/private/tmp/claude-501/s/204461962640/scratchpad/';L=[r for k in range(4) for r in json.load(open(f'{O}ev{k}.json'))]
+N=np.array([r[0] for r in L]);D=np.array([r[1:] for r in L]);t,d,res,low,cl,mae,hold,f=D.T;x=res/d;day=(t//864e5).astype(int);rng=np.random.default_rng(0)
+def st(k):
+    v=x[k];g=day[k];u=np.unique(g)
+    if len(v)<8: return f'n={len(v)}',np.nan,np.nan
+    w=v.mean();s=np.array([(v[g==a]-w).sum() for a in u]);e=2*np.sqrt((s**2).sum())/len(v)
+    return f'n={len(v):4d} days={len(u):3d} {w:+.3f}±{e:.3f} d | {res[k].mean()*1e4:+4.0f}bp median {np.median(res[k])*1e4:+4.0f} win {np.mean(res[k]>0):.2f} stop {np.mean(mae[k]<-4*d[k])*100:.1f}%',w,e
+B=low<=-.0012;print('coins',len(set(N)),'events',len(L),'depth median',round(np.median(d)*100,2),'%')
+print('PRIMARY with BTC   ',st(B)[0]);print('without BTC        ',st(~B)[0])
+mid=np.median(np.arange(int(day.min()),int(day.max())+1));print(' half 1            ',st(B&(day<mid))[0]);print(' half 2            ',st(B&(day>=mid))[0])
+names=sorted(set(N));A=set(np.random.default_rng(1).permutation(names)[:len(names)//2]);h=np.array([n in A for n in N]);print(' coins half A      ',st(B&h)[0]);print(' coins half B      ',st(B&~h)[0])
+for m in range(7): k=np.array([np.datetime64(int(a),'ms').astype('datetime64[M]').astype(int)%12==m for a in t]);print(' month',m+1,st(B&k)[0])
+for a,c in((-1,-.02),(-.02,-.01),(-.01,-.006),(-.006,-.003),(-.003,-.0012)): print(f' BTC low {a*100:.1f}..{c*100:.2f}%',st((low>a)&(low<=c))[0])
+g,ct=np.unique(day[B],return_counts=True);o=np.argsort(-ct)[:6];print('busiest days',[(str(np.datetime64(int(g[k]),'D')),int(ct[k]),round(float(x[B&(day==g[k])].mean()),2)) for k in o]);top=set(g[o[:5]]);print(' without 5 busiest ',st(B&~np.isin(day,list(top)))[0])
+# the account: at most 4 positions at once, K/depth of the equity each, cap 5
+for K in(.03,.05,.1):
+    i=np.where(B)[0];i=i[np.lexsort((rng.random(len(i)),t[i]))];eq=1.;pk=1.;dd=0;op=[];n=0;half=None;path=[]
+    for k in i:
+        for z in [z for z in op if z[0]<=t[k]]: eq+=z[1];op.remove(z)
+        pk=max(pk,eq);dd=max(dd,1-eq/pk)
+        if eq<=.05: break
+        if len(op)<4: N_=min(5,K/d[k])*eq;op.append((t[k]+(hold[k]+1)*6e4,N_*res[k]));n+=1;path.append((t[k],eq))
+    for z in op: eq+=z[1]
+    print(f'account K={K}: trades {n}, x{eq:.2f}, max drawdown {max(dd,1-eq/pk)*100:.0f}%')

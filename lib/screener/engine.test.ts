@@ -785,6 +785,74 @@ describe("ScreenerEngine: Impulse", () => {
     engine.stop();
   });
 
+  describe("a coin that falls together with BTC (H34)", () => {
+    const minute = 1_800_000_000_000;
+    /** 1m candles at `base`, 0.1% wide, and the minute of the fall. */
+    const candles = (base: number, low: number, close: number): Candle[] => Array.from({ length: 61 }, (_, i) => {
+      const t = minute - (60 - i) * 60_000;
+      const own = i < 60 ? { h: base * 1.0005, l: base * 0.9995, c: base } : { h: base, l: low, c: close };
+      return { t, o: base, ...own, v: 1, qv: 1, takerBuyQv: 0.5, trades: 1, closed: true };
+    });
+    const loadMinutes = () => vi.fn(async (symbol: string) => (symbol === "BTCUSDT" ? candles(50_000, 49_880, 49_900) : candles(100, 98.4, 98.5)));
+    const fall = async (over: Parameters<typeof setupImpulse>[0]) => {
+      vi.setSystemTime(minute - 90_000);
+      const run = setupImpulse(over);
+      run.engine.start();
+      await advance(100);
+      for (let i = 0; i < 90; i++) {
+        frame(mini("SOLUSDT", 100), mini("BTCUSDT", 50_000));
+        await advance(1000);
+      }
+      for (let i = 0; i < 58; i++) {
+        frame(mini("SOLUSDT", 98.5), mini("BTCUSDT", 49_900));
+        await advance(1000);
+      }
+      return { ...run, hints: () => of(run.events, "hint").flatMap((e) => e.hints).filter((h) => h.ruleId === "H34") };
+    };
+
+    test("is told of within two seconds after the minute closes, once, with its take and stop", async () => {
+      const load = loadMinutes();
+      const { engine, hints } = await fall({ loadMinutes: load });
+      expect(load).not.toHaveBeenCalled();
+      for (let i = 0; i < 3; i++) {
+        frame(mini("SOLUSDT", 98.5), mini("BTCUSDT", 49_900));
+        await advance(1000);
+      }
+      expect(load.mock.calls.map((c) => c[0])).toEqual(["BTCUSDT", "SOLUSDT"]);
+      expect(hints()).toMatchObject([{
+        symbol: "SOLUSDT", tf: "5m", severity: "warning", text: "SOLUSDT -1.5% за минуту с BTC: вход сейчас, тейк 100, 10 мин",
+        payload: { symbol: "SOLUSDT", side: "long", pct: -1.5, price: 98.5, take: 100, stop: 94.06, coins: 1 },
+      }]);
+      expect(hints()[0].ts - (minute + 60_000)).toBeLessThanOrEqual(2000);
+      await advance(5 * 60_000);
+      expect(hints()).toHaveLength(1);
+      engine.stop();
+    });
+
+    test("is not told of again after a restart", async () => {
+      const hintsSince = vi.fn((ruleId: string) => (ruleId === "H34" ? [{ symbol: "SOLUSDT", ts: minute - 20 * 60_000, payload: {} }] : []));
+      const load = loadMinutes();
+      const { engine } = await fall({ loadMinutes: load, hintsSince });
+      await advance(3000);
+      expect(load).not.toHaveBeenCalled();
+      engine.stop();
+    });
+
+    test("is not judged after a gap in the stream within the minute", async () => {
+      const load = loadMinutes();
+      vi.setSystemTime(minute - 30_000);
+      const { engine } = setupImpulse({ loadMinutes: load });
+      engine.start();
+      await advance(100);
+      frame(mini("SOLUSDT", 100), mini("BTCUSDT", 50_000));
+      await advance(50_000);
+      frame(mini("SOLUSDT", 98.5), mini("BTCUSDT", 49_900));
+      await advance(41_000);
+      expect(load).not.toHaveBeenCalled();
+      engine.stop();
+    });
+  });
+
   test("an Impulse that is 10% as well is told of once, as an Impulse; a restart remembers it, and an H33, for a day", async () => {
     const jump = async (engine: ScreenerEngine, price: number) => {
       engine.start();

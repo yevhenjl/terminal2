@@ -17,6 +17,12 @@ const htf = (value: number | string | undefined): string => HTF_LABEL[value as H
 
 const sideOf = (p: HintPayload): string => (p.side === "long" ? "лонга" : "шорта");
 
+/** What such entries gave on history, for H34 (`.scratch/btc-fall/RESULTS.md`): with the worst one, the stop is far. */
+export function btcFallHistory(): string {
+  const { meanPct, winsOfTen, worstPct, n } = DEFAULTS.screener.btcFall.tested;
+  return `На истории в среднем ${signed(meanPct, 1)}% после издержек, в плюсе ${winsOfTen} из 10, худший ${worstPct}% (${n} случаев)`;
+}
+
 /** Russian texts of the hints (PRD §11.3), at most 80 characters each; the numbers come from the rule's payload. */
 const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
   H01: (p) => `Внимание! Возможен пробой вверх (${num(p.level)}, ${num(p.dist, 2)}%)`,
@@ -58,6 +64,7 @@ const TEXTS: Record<HintRuleId, (p: HintPayload) => string> = {
     : `Алерт ${p.symbol}: закрытие ${p.tf} ${p.side === "long" ? "выше" : "ниже"} ${num(p.price)}`,
   // no word of what comes next: such a move went on and turned back equally often
   H33: (p) => `${p.symbol}: ${signed(p.pct, 1)}% за час`,
+  H34: (p) => `${p.symbol} ${signed(p.pct, 1)}% за минуту с BTC: вход сейчас, тейк ${num(p.take)}, ${DEFAULTS.screener.btcFall.exitMin} мин`,
   // most of a pump's first levels are behind it when it is recognised: «дошёл» would be wrong of a price far above one
   H30: (p) => `Цена вернулась к пробитой 4ч наклонной ${num(p.price)} (${touchesText(Number(p.touches))})`,
   H31: (p) => `Сняты равные ${p.edge === "low" ? "минимумы" : "максимумы"} ${num(p.price)}, закрытие обратно`,

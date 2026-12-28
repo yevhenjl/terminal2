@@ -1,0 +1,38 @@
+# was BTC already down when the coin reached the limit? coin: futures aggTrades, BTC: spot 1s candles; one event a day
+import json,numpy as np,io,zipfile,urllib.request as u,urllib.parse as up,time
+from concurrent.futures import ThreadPoolExecutor
+O='/private/tmp/claude-501/s/204461962640/scratchpad/';L=[r for k in range(4) for r in json.load(open(f'{O}ev{k}.json')) if r[4]<=-.0012]
+rng=np.random.default_rng(3);by={}
+for r in L: by.setdefault(int(r[1]//864e5),[]).append(r)
+days=sorted(by);days=[days[k] for k in sorted(rng.permutation(len(days))[:60])];E=[by[g][rng.integers(len(by[g]))] for g in days]
+def get(url,cols,lo,hi,tc):
+    for k in range(3):
+        try: z=zipfile.ZipFile(io.BytesIO(u.urlopen(url,timeout=60).read()));break
+        except u.HTTPError: return None
+        except Exception: time.sleep(1)
+    else: return None
+    out=[]
+    for ln in io.TextIOWrapper(z.open(z.namelist()[0])):
+        p=ln.split(',')
+        try: T=int(p[tc])
+        except ValueError: continue
+        T=T//1000 if T>1e14 else T
+        if T<lo: continue
+        if T>=hi: break
+        out.append([T]+[float(p[c]) for c in cols])
+    return np.array(out)
+def one(r):
+    s,t,d,res,low,cl,mae,hold,f=r;t=int(t);D=str(np.datetime64(t,'ms').astype('datetime64[D]'));q=up.quote(s);B='https://data.binance.vision/data/'
+    a=get(f'{B}futures/um/daily/aggTrades/{q}/{q}-aggTrades-{D}.zip',(1,),t-60000,t+60000,5);b=get(f'{B}spot/daily/klines/BTCUSDT/1s/BTCUSDT-1s-{D}.zip',(3,4),t-60000,t+60000,0)
+    if a is None or b is None or len(a)<3 or len(b)<30: return None
+    pre=a[a[:,0]<t]; cur=a[a[:,0]>=t]
+    if not len(pre) or not len(cur): return None
+    ref=pre[-1,1];px=ref*(1-d);h=np.where(cur[:,1]<px*.9999)[0];arm=np.where(cur[:,1]<=ref*(1-.5*d))[0]
+    if not len(h): return None
+    T=cur[h[0],0];ta=cur[arm[0],0];b0=b[b[:,0]<t][-1,2];sofar=b[(b[:,0]>=t)&(b[:,0]+1000<=T)];bl=sofar[:,1].min()/b0-1 if len(sofar) else 0.
+    late=T<ta+250;at=cur[cur[:,0]>=ta+250];p1=at[0,1] if late and len(at) else px  # what a 250 ms late order would have met
+    return [s,t,d,res,low,bl,(T-t)/1000,(T-ta)/1000,late,min(px,p1)/px-1 if late else 0.]
+with ThreadPoolExecutor(6) as ex: Z=[z for z in ex.map(one,E) if z]
+json.dump([[z[0]]+[float(y) for y in z[1:]] for z in Z],open(O+'order.json','w'));A=np.array([[float(y) for y in z[1:]] for z in Z]);x=A[:,2]/A[:,1];k=A[:,4]<=-.0012
+print('events',len(A),'of',len(E));print('BTC already -0.12% at the fill:',k.sum(),'result d',round(x[k].mean(),2),'| not yet:',(~k).sum(),'result d',round(x[~k].mean(),2) if (~k).any() else None)
+print('BTC so far at the fill, median %',round(np.median(A[:,4])*100,2),'whole minute',round(np.median(A[:,3])*100,2));print('second of the minute at the fill, quartiles',np.percentile(A[:,5],[25,50,75]).round(1));print('half way -> fill, s, quartiles',np.percentile(A[:,6],[25,50,75]).round(2),'faster than 250 ms:',int(A[:,7].sum()))

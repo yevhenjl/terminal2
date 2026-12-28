@@ -1,0 +1,12 @@
+import json,numpy as np,sys
+L=[r for f in sys.argv[1:] for r in json.load(open(f))];D=np.array([r[1:] for r in L],float);h1,h2,mv,t,d,res,low=D[:,:7].T;B=low<=-.0012;day=(t//864e5).astype(int);mid=(day.min()+day.max())/2
+def st(n,x,k):
+    k=k&np.isfinite(x);v=x[k]
+    if len(v)<10: print(f'{n:50s} n={len(v)}');return
+    y=v/d[k];g=day[k];W=y.mean();s=np.array([(y[g==a]-W).sum() for a in np.unique(g)]);e=2*np.sqrt((s**2).sum())/len(v);print(f'{n:50s} n={len(v):4d} days={len(s):3d} {W:+.3f}±{e:.3f} d | {v.mean()*1e4:+4.0f}bp median {np.median(v)*1e4:+4.0f} win {np.mean(v>0):.2f}')
+a=np.ones(len(t),bool);st('limit, for comparison',res,B)
+for n,x in(('market at the close of the minute',h1),('market one minute later',h2)):
+    st(n,x,B);st('   first half',x,B&(day<mid));st('   second half',x,B&(day>=mid));st('   without BTC',x,~B)
+print('left out, already back at the close:',int((B&~np.isfinite(h1)).sum()),'of',int(B.sum()))
+left=-mv/d
+for lo,hi in((0,.5),(.5,.8),(.8,1.1),(1.1,9)): st(f'   close at {lo}-{hi} of the depth',h1,B&(left>=lo)&(left<hi))
