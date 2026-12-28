@@ -330,6 +330,87 @@ describe("ScreenerEngine", () => {
       engine.stop();
     });
 
+    describe("with 1.5M traded yesterday in the minute from 08:05", () => {
+      // the clock of these tests starts at 08:00:00 UTC
+      const start = 1_800_000_000_000;
+      const burst = start - 24 * 3_600_000 + 5 * 60_000;
+      const hourOf = (t: number) => Math.floor(t / 3_600_000) * 3_600_000;
+      const over = {
+        pumpHabit: () => ({ pumps: 26, strong: true }),
+        hourlyTurnover: (_symbol: string, from: number, hours: number) => ({
+          t0: from, q: Array.from({ length: hours }, (_, i) => usual + (from + i * 3_600_000 === hourOf(burst) ? 1.5e6 : 0)),
+        }),
+        loadHourMinutes: async (_symbol: string, from: number) => Array.from({ length: 60 }, (_, i): Candle => ({
+          t: from + i * 60_000, o: 100, h: 100, l: 100, c: 100, v: 0, takerBuyQv: 0, trades: 1, closed: true, qv: 500 + (from + i * 60_000 === burst ? 1.5e6 : 0),
+        })),
+      };
+
+      test("a coin is dated by the event of its last tick, not by its arrival or by the clock: the burst does not come back", async () => {
+        const { engine, woke, shown } = wakingSetup({ AUSDT: 500, BUSDT: 500 }, over);
+        engine.start();
+        await advance(100);
+        for (let i = 0; i < 44; i++) {
+          frame(tick("AUSDT", 100, 3.5e6), tick("BUSDT", 100, 3.5e6));
+          await advance(8000);
+        }
+        await advance(start + 6 * 60_000 + 300 - Date.now());
+        frame({ ...tick("AUSDT", 100, 3.5e6), E: Date.now() - 500 }, tick("BUSDT", 100, 2e6)); // AUSDT's is of 08:05:59.8
+        for (let i = 0; i < 4; i++) {
+          await advance(5000);
+          expect(shown()).toEqual([]);
+          frame(tick("BUSDT", 100, 2e6));
+        }
+        expect(engine.snapshot().waking).toMatchObject({ known: 2, total: 2 });
+        expect(woke()).toEqual([]);
+        engine.stop();
+      });
+
+      test("after a gap in the stream nobody is told of a coin before it trades again", async () => {
+        const { engine, woke, shown } = wakingSetup({ AUSDT: 500, BUSDT: 500 }, over);
+        engine.start();
+        await advance(100);
+        frame(tick("AUSDT", 100, 3.5e6), tick("BUSDT", 100, 3.5e6));
+        await advance(10_000);
+        expect(engine.snapshot().waking).toMatchObject({ known: 2 });
+        await advance(30 * 60_000); // nothing comes, and the burst leaves the 24 h
+        for (let i = 0; i < 3; i++) {
+          frame(tick("BUSDT", 100, 2e6));
+          await advance(5000);
+          expect(shown()).toEqual([]);
+        }
+        expect(woke()).toEqual([]);
+        engine.stop();
+      });
+    });
+
+    test("an outage of the database is logged once, however long it takes, and the next one again", async () => {
+      let broken = true;
+      const { engine } = wakingSetup({ AUSDT: 500, BUSDT: 500 }, {
+        hourlyTurnover: (symbol, from, hours) => {
+          if (broken && symbol === "AUSDT") throw new Error("unreadable");
+          return { t0: from, q: Array.from({ length: hours }, () => usual) };
+        },
+      });
+      const warned = () => quietLog.warn.mock.calls.filter(([m]) => m === "screener: waking coins incomplete").length;
+      const run = async (minutes: number) => {
+        for (let i = 0; i < minutes * 6; i++) {
+          frame(tick("AUSDT", 100, 2e6), tick("BUSDT", 100, 2e6));
+          await advance(10_000);
+        }
+      };
+      engine.start();
+      await advance(100);
+      await run(12);
+      expect(warned()).toBe(1);
+      broken = false;
+      await run(20);
+      expect(warned()).toBe(1);
+      broken = true;
+      await run(12);
+      expect(warned()).toBe(2);
+      engine.stop();
+    });
+
     test("a database that cannot be read costs this list only: the Impulse of the cold start is there", async () => {
       const rise = async () => lastHour(0).map((c, i) => ({ ...c, c: i < 57 ? 100 : 108, h: i < 57 ? 100 : 108 }));
       const { engine } = wakingSetup({ AUSDT: 0 }, {

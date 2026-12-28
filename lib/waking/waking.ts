@@ -36,15 +36,19 @@ export function turnoverBetween({ t0, q }: HourlyTurnover, from: number, to: num
   return sum;
 }
 
-export interface WakingMarket {
+/** A turnover of the rolling 24 h and the moment it is of, by the exchange: the stream renews it only when the coin trades. */
+export interface DayTurnover {
+  quoteVolume24h: number;
+  asOf: number;
+}
+
+export interface WakingMarket extends DayTurnover {
   symbol: string;
   /** Extremes of the rolling 24 h; 0 until known. */
   high24h: number;
   low24h: number;
   change24hPct: number;
-  /** Turnover of the rolling 24 h. */
-  quoteVolume24h: number;
-  /** Its numbers are of now: it has traded since the stream began or came back. */
+  /** It has traded since the stream began or came back: before that nobody knows what it did meanwhile. */
   live: boolean;
 }
 
@@ -70,7 +74,7 @@ export interface WakingSources {
   /** 1m candles of the last hour, the forming one too; without it the list waits an hour for its own samples. */
   lastHour?: (symbol: string) => Promise<Candle[]>;
   /** The 24h turnover of a coin now, to join those candles with. */
-  now: (symbol: string) => { ts: number; quoteVolume24h: number };
+  now: (symbol: string) => { ts: number } & DayTurnover;
   /** The 60 1m candles from `from`, the start of an hour of yesterday; without it such an hour counts as an even one. */
   minutes?: (symbol: string, from: number) => Promise<Candle[]>;
   onError?: (error: unknown) => void;
@@ -83,20 +87,22 @@ interface Known {
   due: number;
 }
 
-/** What was traded in the hour before `at`, by minutes from `t0`, and the 24h turnover of that moment. */
-interface Anchor extends HourlyTurnover { at: number; quoteVolume24h: number }
+/** What was traded in the hour before `at`, by minutes from `t0`, and the 24h turnover known at that moment. */
+interface Anchor extends HourlyTurnover { at: number; day: DayTurnover }
 
-/** `value` is null when yesterday's part is not known to the minute; the turnover is then `upTo` at the most. */
-interface Estimate { value: number | null; upTo: number }
+/** `value` is null when yesterday's part, [from, to), is not known to the minute; the turnover is then `upTo` at the most. */
+interface Estimate { value: number | null; upTo: number; from: number; to: number }
 
 /**
  * The turnover of the last hour comes from the 24h turnover of the stream: what the 24 h grew by within the hour, plus what left
  * them meanwhile, the same hour of yesterday. The hourly candles of «Пампы» know that hour. One that was busier than usual is
- * asked for by the minute, or a burst of yesterday would look like one of today. Everything not known yet is unknown, not asleep.
+ * asked for by the minute, or a burst of yesterday would look like one of today. What has left is told by the time of the coin's
+ * last trade and not by the clock: until it trades again, its 24 h still hold the minutes that have left since. Everything not
+ * known yet is unknown, not asleep.
  */
 export class WakingCoins {
   /** 24h turnover at the start of each of the last minutes, by minute. */
-  private readonly samples = new Map<string, Map<number, number>>();
+  private readonly samples = new Map<string, Map<number, DayTurnover>>();
   private readonly anchors = new Map<string, Anchor>();
   private readonly known = new Map<string, Known>();
   /** Minutes of yesterday's busy hours, by the start of the hour. */
@@ -111,18 +117,18 @@ export class WakingCoins {
   /** When the chat was last told of a coin; a coin already awake at the first look counts as told. */
   private readonly told = new Map<string, number>();
   private readonly looked = new Set<string>();
-  /** Awake at the first look, when «Пампы» could not say yet whether a lower threshold holds for them. */
-  private readonly early = new Set<string>();
+  /** Awake at the first look, when «Пампы» could not say yet whether a lower threshold holds for them, and when that was. */
+  private readonly early = new Map<string, number>();
 
   constructor(private readonly from: WakingSources) {}
 
   /** Once a minute, with a live 24h turnover. */
-  sample(symbol: string, ts: number, quoteVolume24h: number): void {
+  sample(symbol: string, ts: number, { quoteVolume24h, asOf }: DayTurnover): void {
     let samples = this.samples.get(symbol);
     if (!samples) this.samples.set(symbol, (samples = new Map()));
     const minute = Math.floor(ts / MIN_MS);
     if (samples.has(minute)) return; // the first value of the minute stands for its start
-    samples.set(minute, quoteVolume24h);
+    samples.set(minute, { quoteVolume24h, asOf });
     for (const m of samples.keys()) if (m < minute - 60 - CFG.gapMin) samples.delete(m);
   }
 
@@ -131,8 +137,8 @@ export class WakingCoins {
     if (this.from.lastHour) for (const symbol of symbols) this.missing.add(symbol);
   }
 
-  /** The 1m candles of the last hour stand in for samples that were not taken. `quoteVolume24h`: of the same moment `ts`. */
-  backfill(symbol: string, candles: readonly Candle[], ts: number, quoteVolume24h: number): void {
+  /** The 1m candles of the last hour stand in for samples that were not taken. `ts`: when they came. */
+  backfill(symbol: string, candles: readonly Candle[], ts: number, { quoteVolume24h, asOf }: DayTurnover): void {
     this.missing.delete(symbol);
     const t0 = candles[0]?.t;
     if (t0 === undefined || quoteVolume24h <= 0) return;
@@ -141,11 +147,11 @@ export class WakingCoins {
       const i = Math.round((c.t - t0) / MIN_MS);
       if (i >= 0 && i < q.length) q[i] = c.qv;
     }
-    this.anchors.set(symbol, { t0, q, at: ts, quoteVolume24h });
+    this.anchors.set(symbol, { t0, q, at: ts, day: { quoteVolume24h, asOf } });
   }
 
   /** Turnover of the last 60 minutes; null while it is not known at all. */
-  hourTurnover(symbol: string, ts: number, quoteVolume24h: number): Estimate | null {
+  hourTurnover(symbol: string, ts: number, day: DayTurnover): Estimate | null {
     const start = ts - HOUR_MS;
     const anchor = this.anchors.get(symbol);
     if (anchor && start < anchor.at) {
@@ -153,22 +159,23 @@ export class WakingCoins {
       // its last minute is not over: what was traded in it counts as a whole
       const lastMin = anchor.t0 + (anchor.q.length - 1) * MIN_MS;
       const before = turnoverBetween(anchor, start, lastMin, MIN_MS) + (start <= lastMin ? anchor.q[anchor.q.length - 1] : 0);
-      return this.withYesterday(symbol, before + quoteVolume24h - anchor.quoteVolume24h, anchor.at, ts);
+      return this.withYesterday(symbol, before, anchor.day, day);
     }
     const samples = this.samples.get(symbol);
     const minute = Math.floor(start / MIN_MS);
     for (let m = minute; m >= minute - CFG.gapMin; m--) {
       const then = samples?.get(m);
-      if (then !== undefined) return this.withYesterday(symbol, quoteVolume24h - then, m * MIN_MS, ts);
+      if (then) return this.withYesterday(symbol, 0, then, day);
     }
     return null;
   }
 
-  /** Adds what left the 24 h between the two moments: they move on by whole minutes. */
-  private withYesterday(symbol: string, grown: number, from: number, to: number): Estimate | null {
+  /** `before` and what was traded between two 24h turnovers: what they grew by and what left them, which goes by whole minutes. */
+  private withYesterday(symbol: string, before: number, then: DayTurnover, now: DayTurnover): Estimate | null {
     const { hourly, usual } = this.known.get(symbol) ?? {};
     if (!hourly || usual == null) return null;
-    const [a, b] = [from, to].map((t) => Math.floor(t / MIN_MS) * MIN_MS - DAY_MS);
+    const grown = before + now.quoteVolume24h - then.quoteVolume24h;
+    const [a, b] = [then, now].map(({ asOf }) => Math.floor(asOf / MIN_MS) * MIN_MS - DAY_MS);
     let value = grown;
     let upTo = grown;
     let exact = true;
@@ -182,7 +189,7 @@ export class WakingCoins {
       upTo += even ? part : q;
       exact &&= even;
     }
-    return { value: exact ? Math.max(0, value) : null, upTo: Math.max(0, upTo) };
+    return { value: exact ? Math.max(0, value) : null, upTo: Math.max(0, upTo), from: a, to: b };
   }
 
   /** The list of now. */
@@ -192,17 +199,17 @@ export class WakingCoins {
     const rows: WakingRow[] = [];
     const kept = new Set<string>();
     const fresh = new Set<string>();
-    const asked: string[] = [];
+    const asked: { symbol: string; from: number; to: number }[] = [];
     let known = 0;
     for (const market of markets) {
-      const { symbol, high24h, low24h, change24hPct, quoteVolume24h } = market;
+      const { symbol, high24h, low24h, change24hPct, live } = market;
       const usual = this.known.get(symbol)?.usual ?? null;
-      const estimate = usual === null || low24h <= 0 ? null : this.hourTurnover(symbol, ts, quoteVolume24h);
+      const estimate = usual === null || !live || low24h <= 0 ? null : this.hourTurnover(symbol, ts, market);
       const rangePct = (high24h / low24h - 1) * 100;
       const least = Math.max((this.since.has(symbol) ? CFG.leaveTimes : CFG.minTimes) * (usual ?? 0), CFG.minHourTurnover);
       const hourTurnover = estimate && (estimate.value ?? (estimate.upTo < least || rangePct >= CFG.maxRangePct ? estimate.upTo : null));
       if (usual === null || hourTurnover === null) {
-        if (estimate) asked.push(symbol);
+        if (estimate) asked.push({ symbol, from: estimate.from, to: estimate.to });
         // not known is not asleep: it keeps its place, and for a short while its row
         const last = this.shown.get(symbol);
         if (this.since.has(symbol)) kept.add(symbol);
@@ -233,15 +240,20 @@ export class WakingCoins {
   private wake(rows: readonly WakingRow[], fresh: ReadonlySet<string>, ts: number, pumps: WakingLookups["pumps"]): WakingRow[] {
     const { strongMinTimes, minTimes, repeatHours } = CFG.telegram;
     const woke: WakingRow[] = [];
+    for (const [symbol, at] of this.early) {
+      const habit = pumps(symbol);
+      if (habit === undefined) continue;
+      this.early.delete(symbol);
+      // above its threshold already then, only nobody knew that it was the lower one
+      if (habit?.strong && !this.told.has(symbol)) this.told.set(symbol, at);
+    }
     for (const row of rows) {
       const { symbol, times, strong } = row;
-      const undecided = pumps(symbol) === undefined;
-      if (undecided && fresh.has(symbol)) this.early.add(symbol);
+      if (fresh.has(symbol) && pumps(symbol) === undefined) this.early.set(symbol, ts);
       if (times < (strong ? strongMinTimes : minTimes) || ts - (this.told.get(symbol) ?? -Infinity) < repeatHours * HOUR_MS) continue;
       this.told.set(symbol, ts);
-      if (!fresh.has(symbol) && !(strong && times < minTimes && this.early.has(symbol))) woke.push(row);
+      if (!fresh.has(symbol)) woke.push(row);
     }
-    for (const symbol of this.early) if (pumps(symbol) !== undefined) this.early.delete(symbol);
     return woke;
   }
 
@@ -272,31 +284,33 @@ export class WakingCoins {
     const { lastHour } = this.from;
     if (!lastHour || this.missing.size === 0) return;
     const live = new Set(markets.filter((m) => m.live).map((m) => m.symbol));
-    for (const symbol of [...this.missing].filter((s) => live.has(s)).slice(0, CFG.loadPerStep)) {
-      this.run(`hour ${symbol}`, ts, async () => {
+    const key = (symbol: string) => `hour ${symbol}`;
+    for (const symbol of [...this.missing].filter((s) => live.has(s) && !this.failed(key(s), ts)).slice(0, CFG.loadPerStep)) {
+      this.run(key(symbol), ts, async () => {
         const candles = await lastHour(symbol);
         const now = this.from.now(symbol);
-        this.backfill(symbol, candles, now.ts, now.quoteVolume24h);
+        this.backfill(symbol, candles, now.ts, now);
       });
     }
   }
 
   /** Yesterday's busy hours that the last hour of these coins needs. */
-  private loadMinutes(symbols: readonly string[], ts: number): void {
+  private loadMinutes(asked: readonly { symbol: string; from: number; to: number }[], ts: number): void {
     const { minutes } = this.from;
     if (!minutes) return;
     let left = CFG.loadPerStep;
-    const first = Math.floor((ts - DAY_MS - HOUR_MS - CFG.gapMin * MIN_MS) / HOUR_MS) * HOUR_MS;
-    for (const symbol of symbols) {
+    for (const { symbol, from, to } of asked) {
+      const first = Math.floor(from / HOUR_MS) * HOUR_MS;
       const { hourly, usual } = this.known.get(symbol)!;
       const details = this.details.get(symbol) ?? new Map<number, HourlyTurnover>();
       this.details.set(symbol, details);
       for (const hour of details.keys()) if (hour < first) details.delete(hour);
-      for (let hour = first; hour <= ts - DAY_MS; hour += HOUR_MS) {
+      for (let hour = first; hour < to; hour += HOUR_MS) {
         const q = hourly!.q[(hour - hourly!.t0) / HOUR_MS] ?? 0;
-        if (q < CFG.unevenTimes * usual! || details.has(hour) || left <= 0) continue;
+        const key = `minutes ${symbol} ${hour}`;
+        if (q < CFG.unevenTimes * usual! || details.has(hour) || left <= 0 || this.failed(key, ts)) continue;
         left--;
-        this.run(`minutes ${symbol} ${hour}`, ts, async () => {
+        this.run(key, ts, async () => {
           const candles = await minutes(symbol, hour);
           const byMinute = new Float64Array(60);
           for (const c of candles) if (c.t >= hour && c.t < hour + HOUR_MS) byMinute[(c.t - hour) / MIN_MS] = c.qv;
@@ -306,9 +320,14 @@ export class WakingCoins {
     }
   }
 
-  /** One request at a time for each thing asked for; a failed one is tried again after a minute. */
+  /** It failed less than a minute ago: it is not tried yet, and takes no other's turn. */
+  private failed(key: string, ts: number): boolean {
+    return ts < (this.retryAt.get(key) ?? -Infinity);
+  }
+
+  /** One request at a time for each thing asked for; one that fails is tried again after a minute. */
   private run(key: string, ts: number, load: () => Promise<void>): void {
-    if (this.loading.has(key) || ts < (this.retryAt.get(key) ?? -Infinity)) return;
+    if (this.loading.has(key)) return;
     this.loading.add(key);
     void load().then(() => this.retryAt.delete(key), (error) => {
       this.retryAt.set(key, ts + MIN_MS);

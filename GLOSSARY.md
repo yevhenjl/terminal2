@@ -19,7 +19,7 @@ The ten symbols with the widest 24h range (high / low − 1) among those with at
 _Avoid_: hot, pump list, signal
 
 **Waking coin**:
-A coin whose turnover of the last 60 minutes is at least 10 times its own usual hour (the median of a week) and at least 300K, while its 24h range is still below 25%. The ones from the first group of «Пампы» stand first. It is likelier to make a big move soon; the list never says to which side. UI «Просыпаются».
+A coin whose turnover of the last 60 minutes is at least 10 times its own usual hour (the median of a week) and at least 300K, while its 24h range is still below 25%. The ones from the first group of «Пампы» stand first. It shows early where trading has begun and promises no move: big ones come hardly more often than to other coins of the same range. The list never says to which side. UI «Просыпаются».
 _Avoid_: signal, pump, volume spike
 
 **Pump**:

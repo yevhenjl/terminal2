@@ -124,6 +124,8 @@ interface SymbolState {
   last: number | null;
   /** When the price last came from the stream (exchange ms), for the rating's freshness filter; null = never. */
   tickAt: number | null;
+  /** Event time of that tick: its 24h numbers are of this moment, and a frame can come in a later minute. */
+  asOf: number;
   change24hPct: number;
   /** Extremes of the rolling 24 h; 0 until known. */
   high24h: number;
@@ -148,6 +150,8 @@ const DAY_MIN = 1440;
 // The usual second or so on the way is not worth moving the windows for
 const PRICE_LAG_MS = 2000;
 const PRICE_GAP_MS = DEFAULTS.hints.priceGapSec * 1000;
+/** Errors of «Просыпаются» further apart than this belong to two outages, and are logged twice. */
+const OUTAGE_OVER_MS = 5 * MIN_MS;
 // Cold-start requests in flight at once; the REST limiter paces them anyway
 const COLD_START_CONCURRENCY = 4;
 
@@ -194,7 +198,8 @@ export class ScreenerEngine {
   private inPlay: InPlayEvent | null = null;
   private readonly wakingCoins: WakingCoins | null;
   private waking: WakingEvent | null = null;
-  private wakingFailing = false;
+  /** When the last error of this list came. */
+  private wakingErrorAt = -Infinity;
   /** When the 24h turnovers were last sampled, to see that some minutes were missed. */
   private wakingSampledAt = -Infinity;
   private readonly hintRules = new HintEngine(SERVER_RULES);
@@ -217,7 +222,7 @@ export class ScreenerEngine {
     this.pumpLevels = opts.loadKlines ? new PumpLevelWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
     this.wakingCoins = opts.hourlyTurnover ? new WakingCoins({
       hourly: opts.hourlyTurnover, lastHour: opts.loadColdStart, minutes: opts.loadHourMinutes,
-      now: (symbol) => ({ ts: opts.now(), quoteVolume24h: this.states.get(symbol)?.quoteVolume24h ?? 0 }),
+      now: (symbol) => { const { quoteVolume24h, asOf } = this.state(symbol); return { ts: opts.now(), quoteVolume24h, asOf }; },
       onError: (error) => this.wakingFailed(error),
     }) : null;
     this.slopingWatch = opts.loadKlines && opts.slopingRetests ? new SlopingRetestWatch({ loadKlines: opts.loadKlines, now: opts.now, log: this.log }) : null;
@@ -365,7 +370,7 @@ export class ScreenerEngine {
   private state(symbol: string): SymbolState {
     let state = this.states.get(symbol);
     if (!state) {
-      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), hour: new ImpulseWindow(CFG.hourMove.windowSec), rise: new PumpRise(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
+      state = { ring: new PriceRing(CFG.priceBufferSec), window: new ImpulseWindow(), hour: new ImpulseWindow(CFG.hourMove.windowSec), rise: new PumpRise(), minutes: new PriceRing(Math.max(OI_MIN, BTC_MIN) + 2), last: null, tickAt: null, asOf: 0, change24hPct: 0, high24h: 0, low24h: 0, quoteVolume24h: 0, emitted: null };
       this.states.set(symbol, state);
     }
     return state;
@@ -381,6 +386,7 @@ export class ScreenerEngine {
       const state = this.state(t.symbol);
       state.last = t.last;
       state.tickAt = now;
+      state.asOf = t.ts;
       state.change24hPct = t.open24h === 0 ? 0 : (t.last / t.open24h - 1) * 100;
       state.high24h = t.high24h;
       state.low24h = t.low24h;
@@ -712,11 +718,11 @@ export class ScreenerEngine {
       if (!state || DEFAULTS.inPlay.exclude.includes(symbol)) continue;
       // before its first tick, and after a gap until the next one, a coin has only an old number: later samples would not follow from it
       const live = state.tickAt !== null && state.tickAt >= this.gapEndedAt;
-      if (live) coins.sample(symbol, ts, state.quoteVolume24h);
+      if (live) coins.sample(symbol, ts, state);
       // a coin that stopped trading keeps the turnover of its last day: the same hour of yesterday would pass for this one
       if (recalc && !this.isSilent(state)) {
-        const { high24h, low24h, quoteVolume24h } = state;
-        markets.push({ symbol, high24h, low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h, live });
+        const { high24h, low24h, quoteVolume24h, asOf } = state;
+        markets.push({ symbol, high24h, low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h, asOf, live });
       }
     }
     if (!recalc) return;
@@ -725,16 +731,16 @@ export class ScreenerEngine {
       this.waking = event;
       this.publish({ type: "waking", data: event });
       if (woke.length > 0) this.publish({ type: "wokeUp", data: { ts, rows: woke } });
-      this.wakingFailing = false;
     } catch (error) {
       this.wakingFailed(error);
     }
   }
 
-  /** Once per outage: the list is worked out every few seconds. */
+  /** Once per outage: what failed is tried again every minute, so an outage is over when nothing has failed for some. */
   private wakingFailed(error: unknown): void {
-    if (!this.wakingFailing) this.log.warn("screener: waking coins incomplete", { error: String(error) });
-    this.wakingFailing = true;
+    const now = this.opts.now();
+    if (now - this.wakingErrorAt > OUTAGE_OVER_MS) this.log.warn("screener: waking coins incomplete", { error: String(error) });
+    this.wakingErrorAt = now;
   }
 
   /**
@@ -1073,7 +1079,7 @@ export class ScreenerEngine {
     state.hour.rebuild(nowSec, (sec) => state.ring.priceAt(sec) ?? older.get(sec) ?? null);
     this.impulses.release(symbol);
     // «Просыпаются» needs the same candles; it asks for those of the other coins itself
-    if (state.tickAt !== null) this.wakingCoins?.backfill(symbol, candles, this.opts.now(), state.quoteVolume24h);
+    if (state.tickAt !== null) this.wakingCoins?.backfill(symbol, candles, this.opts.now(), state);
   }
 }
 
