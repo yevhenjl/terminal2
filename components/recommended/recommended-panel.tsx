@@ -247,7 +247,7 @@ function ImpulseTable({ rows, reversals, scores, now, activeSymbol, onOpen }: {
               className={`${IMPULSE_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${tail ? "opacity-60" : ""}`}
             >
               <span className="truncate font-medium">
-                {hour ? <span className="font-normal text-sky-400" title="Ход от 10% за час. Дальше такие монеты идут и разворачиваются одинаково часто">1ч</span> : "⚡"} {tickerOf(row.symbol)}
+                {hour ? <span className="font-normal text-sky-400" title="Ход от 10% за час. За следующий час в ту же сторону прошли дальше BTC 45 из 100 таких монет (октябрь и ноябрь 2026). В среднем около нуля, поэтому и против хода это не вход">1ч</span> : "⚡"} {tickerOf(row.symbol)}
               </span>
               <span className={color}>{row.side === "long" ? "▲ вверх" : "▼ вниз"}</span>
               <span className={`text-right font-mono tabular-nums ${color}`}>{formatPct(movePct(row))}</span>

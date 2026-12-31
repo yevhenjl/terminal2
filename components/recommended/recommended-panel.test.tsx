@@ -396,6 +396,7 @@ test("a move of 10% within an hour stands among the Impulses under «1ч», with
   const hour = screen.getByTestId("hour-move-row");
   expect(hour.compareDocumentPosition(screen.getByTestId("impulse-row")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // newer first
   expect(hour.textContent).toContain("1ч ME");
+  expect(screen.getByText("1ч").title).toContain("45 из 100"); // the side is where it went, no advice: `.scratch/arena-hour-move/RESULTS.md`
   expect(hour.textContent).toContain("+10.40%");
   expect(hour.textContent).toContain("+3.20%");
   fireEvent.click(hour);
