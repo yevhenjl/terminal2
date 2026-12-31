@@ -184,7 +184,7 @@ test("a coin that fell with BTC (H34): card with the take, the stop and the hist
   send();
   const card = page.locator('[data-testid="hint-toast"][data-rule="H34"]');
   await expect(card).toContainText("SOLUSDT -2.6% за минуту с BTC: вход сейчас, тейк 190.12, 10 мин");
-  await expect(card).toContainText("Стоп 170.05. На истории в среднем +1%");
+  await expect(card).toContainText("Стоп 170.05. На истории в среднем +0.5%");
   await expect.poll(() => notifications(page)).toEqual(["SOLUSDT"]);
   await expect.poll(async () => (await tones(page)).length).toBeGreaterThan(0);
   await card.click();

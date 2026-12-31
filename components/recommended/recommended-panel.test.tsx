@@ -9,7 +9,7 @@ import type { BreakoutRow, ImpulseRow } from "@/lib/screener/events";
 import { RecommendedButton } from "./recommended-button";
 import { RecommendedPanel } from "./recommended-panel";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 const row = (symbol: string, over: Partial<ImpulseRow> = {}): ImpulseRow => ({
   id: `id-${symbol}`, symbol, side: "long", state: "active", m5Pct: 5.53, r5Pct: 4.1, since: Date.now() - 1000, tailSince: null, oiChg15mPct: null, rvol5m: null, ...over,
@@ -135,7 +135,7 @@ const features: ScalpRatingRow["features"] = {
   quoteVol24h: 300_000_000, oiChg15m: 1, oiChg1h: 3, cvd1h: 1000, funding8h: 0.01, hourReturnPct: 1.5,
 };
 const ratingRow = (symbol: string, rank: number, over: Partial<ScalpRatingRow> = {}): ScalpRatingRow => ({
-  rank, symbol, sr: 80 - rank, srRaw: 80 - rank, side: "long", dSource: "hourReturn", signal: null,
+  rank, symbol, sr: 80 - rank, srRaw: 80 - rank, side: "long", sideSince: null, sideFlips: 0, dSource: "hourReturn", signal: null,
   components: { eff: 1, cost: 0.75, liq: 0.8 }, points: { eff: 30, cost: 22.5, liq: 16 },
   penalties: [], features, reasons: ["ER 0.62", "спред 1.2 bps", "оборот 300M"], expectancyR: null, hitRate: null, calibrated: false, ...over,
 });
@@ -172,6 +172,7 @@ test("the Impulse tab shows the SR column, the order stays by signal time", () =
 });
 
 test("«Топ для скальпа» opens by default: rank, symbol, SR with bar, direction, signal badge, reasons, NATR, spread, «—» expectancy", () => {
+  localStorage.setItem("scalp.view.topOrder", "sr");
   const onSelect = vi.fn();
   render(
     <RecommendedPanel
@@ -198,6 +199,46 @@ test("«Топ для скальпа» opens by default: rank, symbol, SR with b
   expect(screen.getAllByTestId("top-expectancy")[0].textContent).toBe("—");
   fireEvent.click(rows[1]);
   expect(onSelect).toHaveBeenCalledWith("ETHUSDT");
+});
+
+const withCost = (symbol: string, rank: number, costRatio: number | null, over: Partial<ScalpRatingRow> = {}) =>
+  ratingRow(symbol, rank, { ...over, features: { ...features, costRatio } });
+const topPanel = (rows: ScalpRatingRow[], ts = 1) => (
+  <RecommendedPanel impulses={[]} rating={{ ...rating(rows), ts }} activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />
+);
+const shownTop = () => screen.getAllByTestId("top-row").map((r) => r.dataset.symbol);
+
+test("«Топ для скальпа» puts the coins that go furthest for the costs first; by SR on a click, and it remembers that", () => {
+  const rows = [withCost("QUIETUSDT", 1, 0.8), withCost("WIDEUSDT", 2, 0.2), withCost("BLINDUSDT", 3, null)];
+  const { unmount } = render(topPanel(rows));
+  expect(shownTop()).toEqual(["WIDEUSDT", "QUIETUSDT", "BLINDUSDT"]);
+  expect(screen.getAllByTestId("top-move").map((c) => c.textContent)).toEqual(["5.0×", "1.3×", "—"]);
+  fireEvent.click(screen.getByTestId("top-order-sr"));
+  expect(shownTop()).toEqual(["QUIETUSDT", "WIDEUSDT", "BLINDUSDT"]);
+  unmount();
+  render(topPanel(rows));
+  expect(shownTop()[0]).toBe("QUIETUSDT");
+});
+
+test("a side younger than half an hour is pale and says how long it has held and how often it changed", () => {
+  const ts = 1_800_000_000_000;
+  render(topPanel([withCost("NEWUSDT", 1, 0.2, { sideSince: ts - 12 * 60_000, sideFlips: 5 }), withCost("OLDUSDT", 2, 0.3, { sideSince: ts - 90 * 60_000, sideFlips: 1 })], ts));
+  const [fresh, old] = screen.getAllByTestId("top-side");
+  expect([fresh.dataset.fresh, old.dataset.fresh]).toEqual(["true", "false"]);
+  expect(fresh.title).toContain("держится 12 мин, смен за 4 ч: 5");
+  expect(old.className).toContain("emerald");
+});
+
+test("Breakouts confirmed by one candle are one closed line under the others; a click opens it", () => {
+  const t = 2_000_000 * 15 * 60_000;
+  const pack = ["AUSDT", "BUSDT", "CUSDT", "DUSDT"].map((s) => breakout(s, { state: "confirmed", stateSince: t + 500 }));
+  render(<RecommendedPanel impulses={[]} breakouts={[...pack, breakout("OWNUSDT", { state: "breaking" })]} initialTab="breakoutLong" activeSymbol="BTCUSDT" onSelect={() => {}} onClose={() => {}} />);
+  const shown = () => screen.getAllByTestId("breakout-row").map((r) => r.dataset.symbol);
+  expect(shown()).toEqual(["OWNUSDT"]);
+  expect(screen.getByTestId("breakout-pack").textContent).toMatch(/Ход рынка в \d\d:\d\d: 4 монеты вместе/);
+  expect(screen.getByTestId("recommended-tab-breakoutLong").textContent).toContain("5");
+  fireEvent.click(screen.getByTestId("breakout-pack"));
+  expect(shown()).toHaveLength(5);
 });
 
 test("a calibrated rating has no mark, and every row the R and the share of takes of its decile", () => {
@@ -298,14 +339,14 @@ test("«Монеты в игре»: range, low and high, turnover and funding, n
 test("«Просыпаются»: turnover to the usual, pumps a year and the mark of pump-prone coins, no side in text or colour; a row click opens the symbol", () => {
   const onSelect = vi.fn();
   const row = (over: Partial<WakingRow>): WakingRow => ({
-    symbol: "PIPPINUSDT", times: 27.4, hourTurnover: 1_415_000, rangePct: 11.64, change24hPct: 9.8, oiChg15mPct: 7.01, pumps: 26, strong: true, since: new Date(2026, 11, 27, 12, 32).getTime(), ...over,
+    symbol: "PIPPINUSDT", times: 27.4, hourTurnover: 1_415_000, rangePct: 11.64, change24hPct: 9.8, oiChg15mPct: 7.01, pumps: 26, strong: true, since: new Date(2026, 11, 27, 12, 32).getTime(), sincePct: 2.4, ...over,
   });
   const panel = (waking: { ts: number; rows: WakingRow[]; known?: number } | null) => (
     <RecommendedPanel impulses={[]} waking={waking && { known: 510, total: 511, ...waking }} initialTab="waking" activeSymbol="INITUSDT" onSelect={onSelect} onClose={() => {}} />
   );
   const { rerender } = render(panel({ ts: 1, rows: [row({}), row({ symbol: "INITUSDT", times: 40, change24hPct: -3, oiChg15mPct: null, pumps: null, strong: false })] }));
   const shown = screen.getAllByTestId("waking-row");
-  expect(shown.map((r) => r.textContent)).toEqual(["PIPPIN★×271.42M+9.80%11.6%+7.01%2612:32", "INIT×401.42M-3.00%11.6%——12:32"]);
+  expect(shown.map((r) => r.textContent)).toEqual(["PIPPIN★×271.42M+9.80%11.6%+7.01%2612:32 +2.40%", "INIT×401.42M-3.00%11.6%——12:32 +2.40%"]);
   expect(screen.getByLabelText("склонна к пампам").title).toBe("Склонна к пампам: 26 пампов за год");
   expect(screen.getByTestId("recommended-tab-waking").textContent).toBe("Просыпаются 2");
   expect(screen.getByTestId("waking-note").textContent).toContain("вверх или вниз в 23% случаев, монеты с обычным оборотом и таким же размахом в 21%. Склонные к пампам (★) ходят сильнее всегда: 31% и 32%");

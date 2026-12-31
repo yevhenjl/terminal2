@@ -125,6 +125,34 @@ describe("RatingEngine", () => {
     expect(engine.tick(ctx({ ts: T0 + 5000 }))).not.toBeNull();
   });
 
+  test("the first by move to costs go with the first by SR, however low their SR, and keep their place in it", () => {
+    const { showTop, showMoves } = DEFAULTS.rating;
+    // the calm coins have the setups; the last one has none and moves the most
+    const calm = Array.from({ length: showTop + showMoves + 5 }, (_, i) => `C${i}USDT`);
+    const wild = series.SOLUSDT.map((c, i) => ({ ...c, h: c.c * 1.01, l: c.c * 0.99, qv: 1000, c: c.c * (i % 2 ? 1.004 : 1) }));
+    const universe = new Set(["BTCUSDT", ...calm, "WILDUSDT"]);
+    const { engine, book } = setup();
+    engine.tick(ctx({ ts: T0 - 60_000, universe: new Set() })); // the time the spreads are of
+    for (const symbol of universe) book(symbol, 100, 100.01);
+    const { rows, scores } = engine.tick(ctx({ universe, candles5m: (s) => (s === "WILDUSDT" ? wild : s === "BTCUSDT" ? series.BTCUSDT : series.ETHUSDT) }))!;
+    const last = rows.at(-1)!;
+    expect(last.symbol).toBe("WILDUSDT");
+    expect(last.rank).toBe(Object.keys(scores).length);
+    expect(last.rank).toBeGreaterThan(showTop);
+    expect(rows.length).toBeLessThanOrEqual(showTop + showMoves);
+    expect(rows.map((r) => r.rank)).toEqual([...rows.map((r) => r.rank)].sort((a, b) => a - b));
+  });
+
+  test("a row tells since when it has its side and how often that changed", () => {
+    let side: Side | null = null;
+    const { engine } = setup({}, () => side);
+    const eth = (ts: number) => engine.tick(ctx({ ts, lastTickAt: () => ts }))!.rows.find((r) => r.symbol === "ETHUSDT")!;
+    expect(eth(T0)).toMatchObject({ side: "long", sideSince: T0, sideFlips: 0 });
+    side = "short";
+    expect(eth(T0 + 60_000)).toMatchObject({ side: "short", sideSince: T0 + 60_000, sideFlips: 1 });
+    expect(eth(T0 + 120_000)).toMatchObject({ sideSince: T0 + 60_000, sideFlips: 1 });
+  });
+
   test("filters: wide spread, stale tick, NATR outside 0.15–3 %, warming symbols have no row", () => {
     const { engine, book } = setup();
     book("ETHUSDT", 100, 100.2); // 20 bps > 10

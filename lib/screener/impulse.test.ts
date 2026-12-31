@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseMetrics } from "./impulse";
+import { heldCondition, ImpulseTracker, ImpulseWindow, impulseCondition, type ImpulseMetrics } from "./impulse";
 
 const MIN = 60_000;
 const T0 = 1_800_000_000_000;
@@ -45,7 +45,29 @@ describe("impulseCondition", () => {
   });
 });
 
+describe("heldCondition", () => {
+  test("an active row holds down to 4% of its own side, so a price around 5% does not blink", () => {
+    expect(heldCondition(metrics({ upPct: 4.2 }), "move", "long")).toEqual(up(4.2));
+    expect(heldCondition(metrics({ upPct: 3.99 }), "move", "long")).toBeNull();
+    expect(heldCondition(metrics({ upPct: 1, downPct: -4.8 }), "move", "long")).toBeNull();
+    // the other side moved further, but this row is not of it
+    expect(heldCondition(metrics({ upPct: 4.2, downPct: -4.8 }), "move", "long")).toEqual(up(4.2));
+    expect(heldCondition(metrics({ rangePct: 4.5, minSec: 1, maxSec: 2 }), "volatility", "long")).toEqual(up(4.5));
+    expect(heldCondition(metrics({ rangePct: 4.5, minSec: 2, maxSec: 1 }), "volatility", "long")).toBeNull();
+  });
+});
+
 describe("ImpulseTracker", () => {
+  test("4.5% hold an active row, and neither begin one nor wake a grey one", () => {
+    const t = new ImpulseTracker();
+    const at = (pct: number) => t.condition("X", metrics({ upPct: pct }), "move");
+    expect(at(4.5)).toBeNull();
+    t.step("X", at(5.5), null, T0);
+    expect(at(4.5)).toEqual(up(4.5));
+    t.step("X", at(3.9), null, T0 + 1000);
+    expect(at(4.5)).toBeNull();
+  });
+
   test("raises a Signal, keeps it active while the condition holds, then a 10 min tail, then removes it", () => {
     const t = new ImpulseTracker();
     const raised = t.step("SOLUSDT", up(5.2), 4.8, T0);

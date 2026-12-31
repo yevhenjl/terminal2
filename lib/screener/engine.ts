@@ -193,6 +193,8 @@ export class ScreenerEngine {
   /** When the last `!miniTicker@arr` frame came (exchange ms), and when the last gap between two of them ended. */
   private frameAt = -Infinity;
   private gapEndedAt = -Infinity;
+  /** The times without prices since the start, oldest first. */
+  private gaps: { from: number; to: number }[] = [];
   /** The newest second of the price windows (`priceSec`). */
   private pricesUpTo = -Infinity;
   /** The page is told that the prices are late. */
@@ -353,8 +355,8 @@ export class ScreenerEngine {
     });
   }
 
-  stats(): { started: boolean; symbols: number } {
-    return { started: this.started, symbols: this.listed?.size ?? 0 };
+  stats(): { started: boolean; symbols: number; gaps: { from: number; to: number }[] } {
+    return { started: this.started, symbols: this.listed?.size ?? 0, gaps: this.gaps };
   }
 
   /** Whether the symbol is in the list (a TRADING USDT-M crypto perpetual), e.g. to check a reported Focus. */
@@ -392,7 +394,10 @@ export class ScreenerEngine {
     const items = parseMiniTickerFrame(message);
     if (!items) return;
     const now = this.opts.now();
-    if (this.frameAt !== -Infinity && now - this.frameAt > PRICE_GAP_MS) this.gapEndedAt = now;
+    if (this.frameAt !== -Infinity && now - this.frameAt > PRICE_GAP_MS) {
+      this.gapEndedAt = now;
+      this.gaps = [...this.gaps, { from: this.frameAt, to: now }].slice(-CFG.gapsKept);
+    }
     this.frameAt = now;
     for (const t of items) {
       const state = this.state(t.symbol);
@@ -755,8 +760,8 @@ export class ScreenerEngine {
       if (live) coins.sample(symbol, ts, state);
       // a halted coin leaves the list as it leaves «Монеты в игре»: its last extremes and price stay in the stream's numbers
       if (recalc && !this.isSilent(state)) {
-        const { high24h, low24h, quoteVolume24h, asOf } = state;
-        markets.push({ symbol, high24h, low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h, asOf, live });
+        const { last, high24h, low24h, quoteVolume24h, asOf } = state;
+        markets.push({ symbol, last, high24h, low24h, change24hPct: round(state.change24hPct, 3), quoteVolume24h, asOf, live });
       }
     }
     if (!recalc) return;
@@ -832,7 +837,7 @@ export class ScreenerEngine {
     const scanned = state.quoteVolume24h >= DEFAULTS.impulse.minQuoteVol24h;
     const metrics = scanned && state.last !== null ? state.window.metrics(state.last) : null;
     state.rise.step(metrics?.upPct ?? null, ts);
-    const condition = metrics ? impulseCondition(metrics, mode) : null;
+    const condition = metrics && this.impulses.condition(symbol, metrics, mode);
     const r5 = state.ring.changePct(sec, IMPULSE.windowSec);
     return this.impulses.step(symbol, condition, r5, ts);
   }

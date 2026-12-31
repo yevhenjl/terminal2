@@ -180,7 +180,7 @@ test("the retests go past the severity and SR, each by its own switch and «то
 });
 
 const awake = (symbol: string, over: Partial<WakingRow> = {}): WakingRow => ({
-  symbol, times: 27.4, hourTurnover: 1_415_000, rangePct: 11.6, change24hPct: 9.8, oiChg15mPct: 7, pumps: 26, strong: true, since: ts, ...over,
+  symbol, times: 27.4, hourTurnover: 1_415_000, rangePct: 11.6, change24hPct: 9.8, oiChg15mPct: 7, pumps: 26, strong: true, since: ts, sincePct: null, ...over,
 });
 
 test("waking coins go past the severity and SR, the pump-prone and the others each by its own switch, off at first", () => {
@@ -208,7 +208,7 @@ const fallen = (symbol: string, pct: number, coins = 1) => makeHint({
 });
 
 test("coins that fell with BTC go as one message, at any severity and SR, ahead of the others and for a minute only", () => {
-  const { hint, sent, texts } = setup();
+  const { hint, sent, texts } = setup({ telegram: { ...defaultSettings().telegram, btcFall: true } });
   hint(fallen("SOLUSDT", -2.6, 7), fallen("HYPEUSDT", -1.83, 7));
   expect(sent).toMatchObject([{ severity: "critical", urgent: true, staleMin: 1 }]);
   expect(texts()[0].split("\n")).toEqual([
@@ -216,21 +216,22 @@ test("coins that fell with BTC go as one message, at any severity and SR, ahead 
     `<a href="${URL_BASE}/?symbol=SOLUSDT&amp;tf=5m"><b>SOLUSDT</b></a> -2.6% · вход 67.1 · тейк 68.9 · стоп 61.2`,
     `<a href="${URL_BASE}/?symbol=HYPEUSDT&amp;tf=5m"><b>HYPEUSDT</b></a> -1.8% · вход 67.1 · тейк 68.9 · стоп 61.2`,
     "Лонг по рынку сейчас, выход на тейке или через 10 мин. Через минуту входить поздно",
-    "На истории в среднем +1% после издержек, в плюсе 7 из 10, худший -16% (277 случаев)",
+    "На истории в среднем +0.5% после издержек, в плюсе 7 из 10, худший -54% (558 случаев)",
   ]);
-  const one = setup();
+  const one = setup({ telegram: { ...defaultSettings().telegram, btcFall: true } });
   one.hint(fallen("SOLUSDT", -2.6));
   expect(one.texts()[0].split("\n")[0]).toBe("📉 Упала за минуту вместе с BTC");
 });
 
 test("a fall with BTC follows its own switch, the rule's one and «только избранное», and leaves the other hints of the second alone", () => {
-  const telegram = defaultSettings().telegram;
+  const telegram = { ...defaultSettings().telegram, btcFall: true };
   const lines = (over: Partial<Settings>) => {
     const { hint, texts } = setup(over);
     hint(fallen("SOLUSDT", -2.6, 2), cascade("BTCUSDT"), fallen("HYPEUSDT", -1.8, 2));
     return texts().map((t) => t.split("\n").filter((l) => l.includes("вход 67.1")).map((l) => /<b>(\w+)</.exec(l)![1]));
   };
-  expect(lines({})).toEqual([["SOLUSDT", "HYPEUSDT"]]); // BTC has no SR here
+  expect(lines({})).toEqual([]); // off until the trader turns it on
+  expect(lines({ telegram })).toEqual([["SOLUSDT", "HYPEUSDT"]]); // BTC has no SR here
   expect(lines({ telegram: { ...telegram, btcFall: false } })).toEqual([]);
   expect(lines({ telegram: { ...telegram, enabled: false } })).toEqual([]);
   expect(lines({ hints: { H34: { enabled: false, sound: true, minSeverity: "info" } } })).toEqual([]);

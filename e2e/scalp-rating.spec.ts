@@ -59,3 +59,45 @@ test("«Топ для скальпа» opens by default, follows `rating` events
   await expect(page.getByTestId("context-beta")).toHaveText("β 1.37");
   await expect(panel).toBeVisible();
 });
+
+test("the furthest-moving coins for the costs come first, a pack of Breakouts is one line, a time without prices is told of", async ({ page }) => {
+  await mockBackend(page, { assets: true });
+  const now = Date.now();
+  const cost = (costRatio: number) => ({ features: { ...features, costRatio, natr5: 0.12 / costRatio } });
+  const candle = Math.floor(now / 900_000) * 900_000;
+  const breakout = (symbol: string, state: string, stateSince: number) => ({
+    id: symbol, symbol, side: "long", state, level: 100, price: 101, distPct: 1, distAtr: 0.5, rvol: 3, oiChg3Pct: 1, strength: 60, overheated: false, since: stateSince, stateSince,
+  });
+  await page.route("**/api/health", (route) => route.fulfill({ json: {
+    time: now, rest: { status: "ok", retryAfterSec: 0, resumeAt: null }, clock: { offsetMs: 0, warning: false }, warnings: [],
+    screener: { gaps: [{ from: now - 40 * 60_000, to: now - 10 * 60_000 }] },
+  } }));
+  await page.route("**/api/stream", (route) => route.fulfill({
+    status: 200, contentType: "text/event-stream",
+    body: "retry: 60000\n" + sse("snapshot", {
+      ts: now, tickers: [{ symbol: "BTCUSDT", last: 1000, change5mPct: null, change24hPct: 1, quoteVolume24h: 1e9 }], impulses: [], warmup: { ready: 2, total: 2 },
+      breakouts: [...["AAVEUSDT", "LINKUSDT", "INJUSDT", "UNIUSDT", "OPUSDT"].map((s) => breakout(s, "confirmed", candle + 400)), breakout("YBUSDT", "breaking", now - 60_000)],
+      rating: rating([
+        row("BTCUSDT", 1, 70, { ...cost(1.1), sideSince: now - 100 * 60_000, sideFlips: 1 }),
+        row("ETHUSDT", 2, 60, { ...cost(0.2), side: "short", sideSince: now - 5 * 60_000, sideFlips: 6 }),
+      ]),
+    }),
+  }));
+  await page.goto("/");
+  await expect(page.getByTestId("gap-banner")).toContainText("30 мин");
+  await page.locator("body").press("r");
+  const panel = page.getByTestId("recommended-panel");
+  const symbols = () => panel.getByTestId("top-row").evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.symbol));
+  await expect(panel.getByTestId("top-move").first()).toHaveText("5.0×");
+  expect(await symbols()).toEqual(["ETHUSDT", "BTCUSDT"]);
+  await expect(panel.getByTestId("top-side").first()).toHaveAttribute("title", /держится 5 мин, смен за 4 ч: 6/);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/top.png` });
+  await panel.getByTestId("top-order-sr").click();
+  expect(await symbols()).toEqual(["BTCUSDT", "ETHUSDT"]);
+  await panel.getByTestId("recommended-tab-breakoutLong").click();
+  await expect(panel.getByTestId("breakout-row")).toHaveCount(1);
+  await expect(panel.getByTestId("breakout-pack")).toContainText("5 монет вместе");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pack.png` });
+  await panel.getByTestId("breakout-pack").click();
+  await expect(panel.getByTestId("breakout-row")).toHaveCount(6);
+});

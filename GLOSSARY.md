@@ -72,7 +72,7 @@ _Avoid_: score, signal score
 ## Scalp Rating
 
 **Scalp Rating (SR)**:
-A 0–100 estimate of how suitable a symbol is for a 5m scalp right now; the order of the «Рекомендуемые» list. UI «скальп-рейтинг».
+A 0–100 estimate of how suitable a symbol is for a 5m scalp right now; one of the two orders of «Топ для скальпа», the other is move to costs (NATR₅ over the round trip, UI «ход к издержкам»). UI «скальп-рейтинг».
 _Avoid_: score, rank
 
 **Direction (d)**:

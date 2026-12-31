@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SignalHistoryLine } from "@/components/signals/signal-history-line";
 import { tickerOf } from "@/lib/assets/search";
 import { formatPct } from "@/lib/assets/view";
@@ -12,6 +12,7 @@ import type { ReversalRow } from "@/lib/reversal/events";
 import { REVERSAL_LABEL, reversalTone, tradeWord } from "@/lib/reversal/labels";
 import type { BreakoutRow, HourMoveRow, ImpulseRow, WarmupStatus } from "@/lib/screener/events";
 import type { SignalHistories } from "@/lib/signals/history";
+import { splitPacks } from "@/lib/signals/breakout-packs";
 import { minutesAgo, movePct, rowSr, sortBreakouts, sortImpulses } from "@/lib/signals/signal-store";
 import type { Side, TF } from "@/lib/types";
 import { InPlayTable } from "./in-play-table";
@@ -59,6 +60,10 @@ const BREAKOUT_COLUMNS = "grid grid-cols-[minmax(0,1fr)_88px_72px_92px_40px_56px
 const SR_TITLE = "Скальп-рейтинг монеты 0–100 (сглаженный); «—» — без рейтинга в эту сторону (прогрев, отсеяна фильтрами или оценена в другую сторону)";
 
 type Scores = RatingEvent["scores"];
+
+const rules = new Intl.PluralRules("ru-RU");
+const COINS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "монета", few: "монеты" };
+const coinsText = (n: number) => `${n} ${COINS[rules.select(n)] ?? "монет"}`;
 
 /** SR cell of a signal row: the symbol's smoothed SR, or «—». */
 function SrCell({ sr }: { sr: number | undefined }) {
@@ -273,6 +278,42 @@ function BreakoutTable({ side, rows, warmup, scores, activeSymbol, onOpen }: {
   side: Side; rows: BreakoutRow[]; warmup?: WarmupStatus; scores: Scores; activeSymbol: string;
   onOpen: (row: BreakoutRow, tf: TF) => void;
 }) {
+  const { own, packs } = useMemo(() => splitPacks(rows), [rows]);
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  const toggle = (t: number) => setOpened((was) => (was.has(t) ? new Set([...was].filter((x) => x !== t)) : new Set([...was, t])));
+  const rowOf = (row: BreakoutRow) => (
+    <div
+      key={row.symbol}
+      role="row"
+      tabIndex={-1}
+      data-testid="breakout-row"
+      data-symbol={row.symbol}
+      data-state={row.state}
+      aria-current={row.symbol === activeSymbol ? "true" : undefined}
+      // the second click of a double click is not a new 5m open: the double click itself opens 15m
+      onClick={(e) => { if (e.detail <= 1) onOpen(row, "5m"); }}
+      onDoubleClick={() => onOpen(row, "15m")}
+      title="Клик — 5m с уровнем пробоя, двойной клик — 15m"
+      className={`${BREAKOUT_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${row.state === "failed" ? "opacity-60" : ""}`}
+    >
+      <span className="truncate font-medium">{side === "long" ? "▲" : "▼"} {tickerOf(row.symbol)}</span>
+      <span className={`truncate ${stateTone(row)}`} data-testid="breakout-state">
+        {BREAKOUT_STATE_LABEL[row.state]}
+        {row.overheated && <span className="ml-1 text-orange-400" title="Тело пробойной свечи больше 3 ATR: вход вдогонку обычно хуже">перегрет</span>}
+      </span>
+      <span className="text-right font-mono tabular-nums" data-testid="breakout-level">{formatLevel(row.level)}</span>
+      <span className="text-right font-mono tabular-nums text-muted-foreground">
+        {signed(row.distPct, 2)}% · {signed(row.distAtr, 2)}
+      </span>
+      <span className="text-right font-mono tabular-nums">{formatRvol(row.rvol)}</span>
+      <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg3Pct)}`}>
+        {row.oiChg3Pct === null ? "—" : formatPct(row.oiChg3Pct)}
+      </span>
+      <span className="text-right font-mono tabular-nums" data-testid="breakout-strength">{row.strength}</span>
+      <SrCell sr={rowSr(scores, row.symbol, row.side)} />
+      <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>{shortTime(row.stateSince)}</span>
+    </div>
+  );
   const warming = warmup !== undefined && warmup.ready < warmup.total;
   return (
     <>
@@ -293,39 +334,24 @@ function BreakoutTable({ side, rows, warmup, scores, activeSymbol, onOpen }: {
         <span className="text-right">Время</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" role="table" aria-label={side === "long" ? "Пробой ЛОНГ" : "Пробой ШОРТ"}>
-        {rows.map((row) => (
-          <div
-            key={row.symbol}
-            role="row"
-            tabIndex={-1}
-            data-testid="breakout-row"
-            data-symbol={row.symbol}
-            data-state={row.state}
-            aria-current={row.symbol === activeSymbol ? "true" : undefined}
-            // the second click of a double click is not a new 5m open: the double click itself opens 15m
-            onClick={(e) => { if (e.detail <= 1) onOpen(row, "5m"); }}
-            onDoubleClick={() => onOpen(row, "15m")}
-            title="Клик — 5m с уровнем пробоя, двойной клик — 15m"
-            className={`${BREAKOUT_COLUMNS} h-8 cursor-pointer text-xs hover:bg-muted/60 ${row.symbol === activeSymbol ? "bg-accent" : ""} ${row.state === "failed" ? "opacity-60" : ""}`}
-          >
-            <span className="truncate font-medium">{side === "long" ? "▲" : "▼"} {tickerOf(row.symbol)}</span>
-            <span className={`truncate ${stateTone(row)}`} data-testid="breakout-state">
-              {BREAKOUT_STATE_LABEL[row.state]}
-              {row.overheated && <span className="ml-1 text-orange-400" title="Тело пробойной свечи больше 3 ATR: вход вдогонку обычно хуже">перегрет</span>}
-            </span>
-            <span className="text-right font-mono tabular-nums" data-testid="breakout-level">{formatLevel(row.level)}</span>
-            <span className="text-right font-mono tabular-nums text-muted-foreground">
-              {signed(row.distPct, 2)}% · {signed(row.distAtr, 2)}
-            </span>
-            <span className="text-right font-mono tabular-nums">{formatRvol(row.rvol)}</span>
-            <span className={`text-right font-mono tabular-nums ${oiTone(row.oiChg3Pct)}`}>
-              {row.oiChg3Pct === null ? "—" : formatPct(row.oiChg3Pct)}
-            </span>
-            <span className="text-right font-mono tabular-nums" data-testid="breakout-strength">{row.strength}</span>
-            <SrCell sr={rowSr(scores, row.symbol, row.side)} />
-            <span className="text-right font-mono text-muted-foreground tabular-nums" title={timeOf(row.since)}>{shortTime(row.stateSince)}</span>
-          </div>
-        ))}
+        {own.map(rowOf)}
+        {packs.map(({ t, rows: pack }) => {
+          const open = opened.has(t);
+          return (
+            <Fragment key={t}>
+              <button
+                type="button" aria-expanded={open} data-testid="breakout-pack" onClick={() => toggle(t)}
+                className="flex h-8 w-full items-center gap-2 border-y border-border px-4 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                title="Монеты вышли из диапазона вместе, одной 15m-свечой: это один ход рынка, а не столько сигналов. На истории 24–31 декабря 2026 такие пробои за 4 часа не дали ничего сверх рынка: +0,03 ± 0,35%"
+              >
+                <span>{open ? "▾" : "▸"}</span>
+                <span>Ход рынка в {shortTime(t)}: {coinsText(pack.length)} вместе</span>
+                {!open && <span className="truncate">{pack.map((row) => tickerOf(row.symbol)).join(", ")}</span>}
+              </button>
+              {open && pack.map(rowOf)}
+            </Fragment>
+          );
+        })}
         {rows.length === 0 && (
           <p className="p-4 text-xs text-muted-foreground" data-testid="breakout-empty">
             Сейчас нет монет у уровня или в пробое {side === "long" ? "вверх" : "вниз"}

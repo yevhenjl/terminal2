@@ -82,6 +82,16 @@ export function impulseCondition(m: ImpulseMetrics, mode: ImpulseMode, threshold
   return null;
 }
 
+/** The condition of a row that is active already: its own side, down to `releasePct`, so that a price around 5% does not blink. */
+export function heldCondition(m: ImpulseMetrics, mode: ImpulseMode, side: Side): { side: Side; movePct: number } | null {
+  if (mode === "volatility") {
+    const held = impulseCondition(m, mode, CFG.releasePct);
+    return held?.side === side ? held : null;
+  }
+  const movePct = side === "long" ? m.upPct : m.downPct;
+  return Math.abs(movePct) >= CFG.releasePct ? { side, movePct } : null;
+}
+
 /** What the tracker reports for the journal and the stream. */
 export type ImpulseEvent =
   /** A new Signal: journal it, send `signal` (notification). */
@@ -115,7 +125,7 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
  * Signal lifecycle of the Impulse (PRD §10.2), one row per symbol:
- * - active while the condition holds, then a grey tail for 10 minutes, then gone;
+ * - active while the condition holds (`heldCondition` once it is), then a grey tail for 10 minutes, then gone;
  * - a new Signal for the same symbol and side no sooner than 15 minutes after the last one, unless the
  *   move is 2.5 points beyond the last Signal's; otherwise the row comes back as the old Signal, silently;
  * - the other side is a new event and replaces the row at once (its own repeat rule still applies).
@@ -163,6 +173,12 @@ export class ImpulseTracker {
   /** Every symbol the tracker remembers (a row, or repeat-rule memory). */
   symbols(): string[] {
     return [...this.entries.keys()];
+  }
+
+  /** The condition of the symbol at this second: a new Impulse from `pct5m`, its active row down to `releasePct`. */
+  condition(symbol: string, m: ImpulseMetrics, mode: ImpulseMode): { side: Side; movePct: number } | null {
+    const row = this.entries.get(symbol)?.current;
+    return impulseCondition(m, mode) ?? (row?.state === "active" ? heldCondition(m, mode, row.side) : null);
   }
 
   /** The rows of the «Импульс» tab as of now. */

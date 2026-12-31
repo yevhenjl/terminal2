@@ -609,10 +609,42 @@ describe("ScreenerEngine", () => {
 
   test("reports how many symbols it screens", async () => {
     const { engine } = setup();
-    expect(engine.stats()).toEqual({ started: false, symbols: 0 });
+    expect(engine.stats()).toEqual({ started: false, symbols: 0, gaps: [] });
     engine.start();
     await advance(100);
-    expect(engine.stats()).toEqual({ started: true, symbols: 2 });
+    expect(engine.stats()).toEqual({ started: true, symbols: 2, gaps: [] });
+    engine.stop();
+  });
+
+  test("keeps from when to when the stream gave no prices", async () => {
+    const { engine } = setup();
+    engine.start();
+    await advance(100);
+    frame(mini("BTCUSDT", 100));
+    const from = Date.now();
+    await advance(20_000);
+    frame(mini("BTCUSDT", 100)); // a short pause is none
+    expect(engine.stats().gaps).toEqual([]);
+    await advance(300_000);
+    frame(mini("BTCUSDT", 100));
+    expect(engine.stats().gaps).toHaveLength(1);
+    const [gap] = engine.stats().gaps;
+    expect(gap.to - gap.from).toBe(300_000);
+    expect(gap.from).toBeGreaterThanOrEqual(from + 20_000);
+    engine.stop();
+  });
+
+  test("an Impulse row stays active down to 4%, and is grey below", async () => {
+    const { engine } = setup();
+    engine.start();
+    await advance(100);
+    const price = async (x: number) => { frame(mini("BTCUSDT", x)); await advance(1000); return engine.snapshot().impulses.map((r) => r.state); };
+    await price(100);
+    expect(await price(105.2)).toEqual(["active"]);
+    expect(await price(104.5)).toEqual(["active"]);
+    expect(await price(105.1)).toEqual(["active"]);
+    expect(await price(103.9)).toEqual(["tail"]);
+    expect(await price(104.5)).toEqual(["tail"]); // back over 4% is not back over 5%
     engine.stop();
   });
 });

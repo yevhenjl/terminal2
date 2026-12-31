@@ -38,7 +38,7 @@ test("a fall with BTC (H34) opens its coin and says its stop and what such entri
   const onOpen = vi.fn();
   render(<HintToasts toasts={[h34]} onDismiss={vi.fn()} onOpen={onOpen} symbol="BTCUSDT" />);
   const card = screen.getByRole("button", { name: /SOLUSDT -2.6% за минуту с BTC: вход сейчас, тейк 68.9, 10 мин/ });
-  expect(card.textContent).toContain("Стоп 61.2. На истории в среднем +1% после издержек, в плюсе 7 из 10, худший -16% (277 случаев)");
+  expect(card.textContent).toContain("Стоп 61.2. На истории в среднем +0.5% после издержек, в плюсе 7 из 10, худший -54% (558 случаев)");
   fireEvent.click(card);
   expect(onOpen).toHaveBeenCalledWith("SOLUSDT");
 });

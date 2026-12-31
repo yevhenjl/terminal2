@@ -244,6 +244,10 @@ export const DEFAULTS = {
   },
 
   screener: {
+    // The last times without prices that `/api/health` tells of
+    gapsKept: 20,
+    // The page tells of a time without prices from minMin on, for showMin after it: the longest window of the lists is an hour
+    gapNotice: { minMin: 2, showMin: 60 },
     // Per-second price ring per symbol (PRD §3): 360 points hold the 5m window plus a minute of slack
     priceBufferSec: 360,
     // Window of the «изменение за 5m» column of the asset list (PRD §9)
@@ -301,6 +305,9 @@ export const DEFAULTS = {
     klines: { subscribeChunk: 200, subscribeGapMs: 150 },
     impulse: {
       pct5m: 5,
+      // An active row goes grey only below this: with one threshold a row went active and grey 4.4 times a Signal, two thirds of the times for
+      // less than 10 s (24–31 December 2026)
+      releasePct: 4,
       repeat: { minIntervalMin: 15, stepPct: 2.5 },
       // §10.2: M₅ and R₅ look back this far; the extremes come from sliding-window min/max deques
       windowSec: 300,
@@ -323,6 +330,8 @@ export const DEFAULTS = {
     // for this long after a 4h period opens, this many coins at a time, again retrySec after a failure; a line that was
     // told is remembered for memoryHours (a broken line lives 48)
     slopingRetest: { reloadDelaySec: 60, concurrency: 4, retrySec: 300, memoryHours: 72 },
+    // So many Breakouts of one side confirmed by the same 15m candle are one move of the market: the tab folds them (§10.4)
+    breakoutPack: { minCoins: 4 },
     // §10.2.2 «Падение вместе с BTC» (H34). The rule is the one tested on history (`.scratch/btc-fall/RESULTS.md`): a change of any
     // number down to `exitMin` makes `tested` wrong
     btcFall: {
@@ -339,8 +348,9 @@ export const DEFAULTS = {
       look: { movePct: 0.9, btcPct: 0.08, maxRequests: 40, concurrency: 10, timeoutMs: 5000 },
       // The edge is gone a minute later: a message that waited longer is not sent
       telegramStaleMin: 1,
-      // What the test gave after costs, with showTop coins a minute: the mean, how many of ten made money, the worst, how many there were
-      tested: { meanPct: 1, winsOfTen: 7, worstPct: -16, n: 277 },
+      // What the test gave after costs over 2025 and 2026, with showTop coins a minute: the mean, how many of ten made money, the worst, how
+      // many there were (`.scratch/btc-fall/RESULTS.md`, «2025 год»)
+      tested: { meanPct: 0.5, winsOfTen: 7, worstPct: -54, n: 558 },
     },
     // H28 «Памп дошёл до 4ч уровня» (§10.9): coins that rise 5% in 5 minutes: an Impulse up in the table, its tail included, or a rise under the row of a larger fall
     pumpLevels: {
@@ -547,6 +557,10 @@ export const DEFAULTS = {
     // the window shows the first showTop rows
     rankHysteresis: 2,
     showTop: 50,
+    // The first of the other order, move to costs, go with them, whatever their SR
+    showMoves: 20,
+    // The age of the side: a younger one than freshMin is shown pale, its changes are counted over windowH
+    side: { freshMin: 30, windowH: 4 },
     // `rating_snapshots` (50 rows a minute, ~70 MB a day) keeps this many days; older rows are deleted once an hour
     snapshotRetentionDays: 30,
     // A symbol missing from a recalculation (a stale tick, a spread blip) keeps its EMA this long
