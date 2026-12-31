@@ -1,0 +1,64 @@
+# Independent check of «which order of the Scalp Rating rows gives coins that move»: rating_snapshots x 5m candles.
+import time,urllib.parse,sqlite3,json,urllib.request,os,math,random,statistics as st
+from concurrent.futures import ThreadPoolExecutor
+db=sqlite3.connect('file:data/terminal.db?mode=ro',uri=True)
+ts=[r[0] for r in db.execute('select distinct ts from rating_snapshots order by ts')]
+pick=[];last=0
+for t in ts:
+    if t-last>=15*60000: pick.append(t); last=t
+rows={}
+for t in pick:
+    rows[t]=[(s,rk,sr,side,json.loads(p)['features']) for s,rk,sr,side,p in db.execute('select symbol,rank,sr,side,payload from rating_snapshots where ts=? order by rank',(t,))]
+syms=sorted({x[0] for v in rows.values() for x in v}|{'BTCUSDT'})
+C='k5.json'
+K=json.load(open(C)) if os.path.exists(C) else {}
+def page(s,end):
+    u=f'http://localhost:3000/api/klines?symbol={urllib.parse.quote(s)}&tf=5m&limit=499'+(f'&endTime={end}' if end else '')
+    return json.load(urllib.request.urlopen(u,timeout=100))['candles']
+def get(s):
+    out={};end=None
+    for _ in range(5): # weight 2 a page
+        k=page(s,end)
+        for x in k: out[x['t']]=[x['o'],x['h'],x['l'],x['c']]
+        if len(k)<499: break
+        end=k[0]['t']-1; time.sleep(.35)
+    return s,out
+need=[s for s in syms if s not in K]
+if need:
+    print('монет',len(syms),'загрузить',len(need),flush=True)
+    try:
+        with ThreadPoolExecutor(2) as ex:
+            for s,o in ex.map(get,need): K[s]={str(t):v for t,v in o.items()}
+    finally: json.dump(K,open(C,'w'))
+syms=[s for s in syms if K.get(s)]
+P={s:{int(t):v for t,v in K[s].items()} for s in syms}
+M5=300000
+def fwd(s,t,n):
+    a=(t//M5+1)*M5; k=P.get(s,{}); x=k.get(a); y=k.get(a+(n-1)*M5)
+    return None if not x or not y else (y[3]/x[0]-1)*100
+def rng(s,t,n):
+    a=(t//M5+1)*M5; k=[P.get(s,{}).get(a+i*M5) for i in range(n)]
+    return None if any(x is None for x in k) else (max(x[1] for x in k)/min(x[2] for x in k)-1)*100
+def cost(f): return 0.1+(f['spreadBps'] or 0)/100
+def ok(f): return f['natr5'] is not None and f['spreadBps'] is not None
+R=random.Random(1)
+orders={'SR now':lambda v:v,'ATR/cost':lambda v:sorted(v,key=lambda x:-x[4]['natr5']/cost(x[4])),'NATR':lambda v:sorted(v,key=lambda x:-x[4]['natr5']),'random':lambda v:R.sample(v,len(v))}
+half=[('24-27',pick[0],1798412400000),('28-30',1798412400000,1798671600000),('31.12',1798671600000,9e15)]
+for name,a,b in half:
+    print('==',name,'снимков',sum(a<=t<b for t in pick))
+    for o,fn in orders.items():
+        for lo,hi in ((0,5),(5,15)):
+            m5=[];r15=[];big=[];stay=[];side=[];spr=[]
+            for i,t in enumerate(pick):
+                if not a<=t<b: continue
+                v=[x for x in rows[t] if ok(x[4])]
+                if len(v)<20: continue
+                w=fn(v)[lo:hi]
+                for s,_,_,sd,f in w:
+                    x=fwd(s,t,1); y=rng(s,t,3); z=fwd(s,t,3)
+                    if x is None or y is None or z is None: continue
+                    c=cost(f); m5.append(abs(x)/c); r15.append(y/c); big.append(abs(z)/c>3); side.append(z*(1 if sd=='long' else -1)); spr.append(f['spreadBps'])
+                if i+2<len(pick) and pick[i+2]-t<40*60000:
+                    v2=[x for x in rows[pick[i+2]] if ok(x[4])]
+                    stay.append(len({x[0] for x in w}&{x[0] for x in fn(v2)[lo:hi]})/(hi-lo))
+            if m5: print(f'{o:9s} места {lo+1}-{hi}: |5м|/изд медиана {st.median(m5):.2f}  размах15/изд {st.median(r15):.1f}  |15м|>3 изд {100*sum(big)/len(big):.0f}%  остались через 30м {100*st.mean(stay):.0f}%  сторона 15м {st.mean(side):+.3f}±{2*st.pstdev(side)/math.sqrt(len(side)):.3f}%  спред {st.median(spr):.1f}  n {len(m5)}')

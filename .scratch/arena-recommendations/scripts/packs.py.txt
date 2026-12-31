@@ -1,0 +1,27 @@
+# Independent check: Breakouts confirmed by one 15m candle in packs of 4+ against single ones; move in the direction of the break less the median coin.
+import sqlite3,json,collections,math,statistics as st
+db=sqlite3.connect('file:data/terminal.db?mode=ro',uri=True)
+K={s:{int(t):v for t,v in d.items()} for s,d in json.load(open('k5.json')).items()}
+M5=300000;M15=900000
+ev=db.execute("select ts,symbol,side from signals where kind='breakout15m' and state='confirmed' order by ts").fetchall()
+g=collections.defaultdict(list)
+for ts,s,sd in ev: g[(ts//M15,sd)].append((ts,s))
+def f(s,a,n):
+    k=K.get(s,{});x=k.get(a);y=k.get(a+(n-1)*M5); return None if not x or not y else (y[3]/x[0]-1)*100
+med={}
+def market(a,n):
+    if (a,n) not in med:
+        v=[x for x in (f(s,a,n) for s in K) if x is not None]; med[a,n]=st.median(v) if v else None
+    return med[a,n]
+for n,name in ((12,'1 ч'),(48,'4 ч')):
+    for lab,cond in (('одиночные и до 3',lambda c:c<4),('пачки от 4',lambda c:c>=4)):
+        by=[]
+        for (c,sd),v in g.items():
+            if not cond(len(v)): continue
+            r=[]
+            for ts,s in v:
+                a=(ts//M5+1)*M5; x=f(s,a,n); m=market(a,n)
+                if x is not None and m is not None: r.append((x-m)*(1 if sd=='long' else -1))
+            if r: by.append(r)
+        flat=[x for r in by for x in r]; means=[st.mean(r) for r in by]
+        print(name,lab,'случаев',len(flat),'свечей',len(by),'к рынку %+.2f%%'%st.mean(flat),'медиана %+.2f'%st.median(flat),'± %.2f (по свечам, 2 ошибки)'%(2*st.pstdev(means)/math.sqrt(len(means))))

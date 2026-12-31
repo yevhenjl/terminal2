@@ -12,8 +12,10 @@ import type { Candle, Settings, Side } from "@/lib/types";
 import type { WsManager } from "@/lib/ws/ws-manager";
 import { activeCalibration, decileOf } from "./calibration";
 import type { RatingEvent, RatingFeaturesWire, ScalpRatingRow } from "./events";
+import { byMoveToCost } from "./order";
 import { RatingRanker } from "./ranking";
 import { direction, score, setupScore, type ComponentKey, type RatingInputs, type RatingSignal, type RatingThresholds, type RatingWeights, type Score } from "./score";
+import { SideAges, type SideAge } from "./side-age";
 import { SpreadMedian } from "./spread-median";
 
 const CFG = DEFAULTS.rating;
@@ -96,6 +98,7 @@ export class RatingEngine {
   /** β of each Universe symbol, recomputed only when its newest 5m close or the benchmark's moves on. */
   private readonly betas = new Map<string, { t: number; benchT: number; beta: number | null }>();
   private readonly ranker = new RatingRanker(CFG.emaAlpha, CFG.rankHysteresis, Math.round(CFG.smoothingGraceSec / CFG.recalcSec));
+  private readonly sides = new SideAges(CFG.side.windowH);
   private lastAt = -Infinity;
   private latestEvent: RatingEvent | null = null;
   private unsubscribers: (() => void)[] = [];
@@ -259,14 +262,17 @@ export class RatingEngine {
       if (row) scored.push(row);
     }
     const byRaw = new Map(scored.map((s) => [s.row.symbol, s.row]));
+    const ages = new Map(scored.map(({ row }) => [row.symbol, this.sides.step(row.symbol, row.side, ctx.ts)]));
+    this.sides.prune(ctx.ts);
     const ranked = this.ranker.update(scored.map((s) => ({
       symbol: s.row.symbol, srRaw: s.row.srRaw, eff: s.eff, turnover: s.row.features.quoteVol24h,
     })));
     const scores: RatingEvent["scores"] = {};
     for (const r of ranked) scores[r.symbol] = { sr: round(r.sr, 1)!, side: byRaw.get(r.symbol)!.side };
     const calibration = activeCalibration(settings);
-    const rows = ranked.slice(0, CFG.showTop).map((r, i): ScalpRatingRow => {
-      const row = { ...byRaw.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)! };
+    const all = ranked.map((r, i): ScalpRatingRow => ({ ...byRaw.get(r.symbol)!, ...ages.get(r.symbol)!, rank: i + 1, sr: round(r.sr, 1)! }));
+    const movers = new Set(byMoveToCost(all).slice(0, CFG.showMoves));
+    const rows = all.filter((row, i) => i < CFG.showTop || movers.has(row)).map((row): ScalpRatingRow => {
       if (!calibration) return row;
       const { expectancyR, hitRate } = decileOf(calibration, row.sr);
       return { ...row, expectancyR, hitRate, calibrated: true };
@@ -338,7 +344,7 @@ export interface RatingSource {
 }
 
 export interface RatedSymbol {
-  row: Omit<ScalpRatingRow, "rank" | "sr">;
+  row: Omit<ScalpRatingRow, "rank" | "sr" | keyof SideAge>;
   /** s_eff, the first tie-breaker. */
   eff: number;
   /** What the components were made of, for the calibration: it needs those of the other side too. */

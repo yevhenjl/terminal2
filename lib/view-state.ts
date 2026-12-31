@@ -2,6 +2,7 @@
 // Settings that the server needs live in the server `settings` table instead.
 
 import type { RaisedAt } from "@/lib/hints/engine";
+import { TOP_ORDERS, type TopOrder } from "@/lib/rating/order";
 
 export type PanelId = "settings" | "recommended" | "hints";
 const PANELS: readonly PanelId[] = ["settings", "recommended", "hints"];
@@ -41,6 +42,26 @@ export function readAssetTab(): AssetTab {
 export function writeAssetTab(tab: AssetTab): void {
   try {
     localStorage.setItem(ASSET_TAB, tab);
+  } catch {
+    // view state is best effort
+  }
+}
+
+const TOP_ORDER = "scalp.view.topOrder";
+
+/** The order of «Топ для скальпа» the trader last chose; move to costs until then. */
+export function readTopOrder(): TopOrder {
+  try {
+    const stored = localStorage.getItem(TOP_ORDER);
+    return TOP_ORDERS.find((o) => o === stored) ?? "move";
+  } catch {
+    return "move";
+  }
+}
+
+export function writeTopOrder(order: TopOrder): void {
+  try {
+    localStorage.setItem(TOP_ORDER, order);
   } catch {
     // view state is best effort
   }

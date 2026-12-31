@@ -6,9 +6,12 @@ const restState = z.object({
   resumeAt: z.number().nullable(),
 });
 const healthResponse = z.object({
+  time: z.number().default(() => Date.now()),
   rest: restState,
   clock: z.object({ offsetMs: z.number().nullable(), warning: z.boolean() }),
   warnings: z.array(z.string()),
+  // a server from before the gaps sends none
+  screener: z.object({ gaps: z.array(z.object({ from: z.number(), to: z.number() })).default([]) }).default({ gaps: [] }),
 });
 
 export type HealthSummary = z.infer<typeof healthResponse>;

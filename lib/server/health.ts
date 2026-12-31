@@ -9,6 +9,8 @@ export interface ScreenerStats {
   started: boolean;
   /** Symbols in the asset list / screener. */
   symbols: number;
+  /** The times without prices since the start of the server, oldest first: it slept, or the stream was down. */
+  gaps: { from: number; to: number }[];
   /** Focus: the listed symbols on the trader's charts, as last reported within `focus.ttlSec` (PRD §3). */
   focus: string[];
   /** Candidates: Universe symbols with an active Signal (PRD §10.1). */

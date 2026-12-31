@@ -12,6 +12,7 @@ import { CalculatorCard } from "@/components/reversal/calculator-card";
 import { ReversalPanel } from "@/components/reversal/reversal-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { AssetList } from "@/components/terminal/asset-list";
+import { GapBanner } from "@/components/terminal/gap-banner";
 import { RestBanner } from "@/components/terminal/rest-banner";
 import { AppTitle, TopBar } from "@/components/terminal/top-bar";
 import { TradeTape } from "@/components/terminal/trade-tape";
@@ -442,6 +443,7 @@ function TerminalView({ settings, loadFailed, saveError, update, moment }: Termi
         </div>
       )}
       {health && <RestBanner status={health.rest.status} retryAfterSec={health.rest.retryAfterSec} />}
+      {health && <GapBanner gaps={health.screener.gaps} now={health.time} />}
       <div className="flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1" data-testid="main-chart" aria-label="График">
           <CandleChart

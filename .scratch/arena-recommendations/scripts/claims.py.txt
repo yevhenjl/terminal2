@@ -1,0 +1,27 @@
+import sqlite3,json,statistics as st,collections
+db=sqlite3.connect('file:data/terminal.db?mode=ro',uri=True)
+print(db.execute('select kind,event,state,count(*) from signals group by 1,2,3').fetchall())
+# 1. flicker of the Impulse: how often one Signal goes tail -> active
+by=collections.defaultdict(list)
+for sid,ts,ev,state in db.execute("select signal_id,ts,event,state from signals where kind='impulse5m' order by ts,id"): by[sid].append((ts,state))
+turn=[];dur=[]
+for v in by.values():
+    n=0;a=None
+    for ts,s in v:
+        if s=='active': n+=1; a=ts if a is None else a
+        elif a is not None: dur.append((ts-a)/1000); a=None
+    turn.append(n)
+print('импульсов',len(by),'активаций на сигнал: среднее %.1f медиана %g макс %d'%(st.mean(turn),st.median(turn),max(turn)),'| активных отрезков',len(dur),'короче 10 с: %.0f%%'%(100*sum(d<10 for d in dur)/len(dur)),'медиана %.0f с'%st.median(dur))
+# 2. side flips in the first 15 places
+side=collections.defaultdict(list)
+for ts,sym,rk,sd in db.execute('select ts,symbol,rank,side from rating_snapshots where rank<=50 order by ts'): side[sym].append((ts,rk,sd))
+hold=[]; fl=0; hrs=0
+for v in side.values():
+    s0=v[0][2]; t0=v[0][0]; pt=v[0][0]
+    for ts,rk,sd in v[1:]:
+        if ts-pt<180000: hrs+=(ts-pt)/3.6e6
+        if sd!=s0:
+            if ts-pt<180000: hold.append((ts-t0)/60000); fl+=1
+            s0=sd;t0=ts
+        pt=ts
+print('смен стороны',fl,'на час в списке %.2f'%(fl/hrs),'сторона держится, медиана %.0f мин; до 15 мин %.0f%%, до 30 мин %.0f%%'%(st.median(hold),100*sum(h<15 for h in hold)/len(hold),100*sum(h<30 for h in hold)/len(hold)))

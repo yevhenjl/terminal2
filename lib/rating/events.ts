@@ -15,6 +15,9 @@ export interface ScalpRatingRow {
   /** SR of this recalculation before smoothing. */
   srRaw: number;
   side: Side;
+  /** Since when it is rated for this side, ms, and how often the side changed in the last hours; null from an older server. */
+  sideSince: number | null;
+  sideFlips: number;
   dSource: RatingRow["dSource"];
   /** The Signal behind d and s_setup (the row's badge); null when d comes from elsewhere. */
   signal: { kind: "breakout15m" | "impulse5m"; state?: Exclude<BreakoutState, "failed">; strength?: number } | null;
@@ -86,6 +89,8 @@ export const scalpRatingRow = z.object({
   sr: z.number(),
   srRaw: z.number(),
   side: z.enum(["long", "short"]),
+  sideSince: num.default(null),
+  sideFlips: z.number().default(0),
   dSource: z.enum(["signal", "reversalSetup", "hourReturn"]),
   signal: z.object({
     kind: z.enum(["breakout15m", "impulse5m"]),

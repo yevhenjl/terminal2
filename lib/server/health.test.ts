@@ -11,7 +11,7 @@ const base: HealthInput = {
   },
   clock: { offsetMs: 40, rttMs: 120, syncedAt: 990_000, warning: false },
   screener: {
-    started: true, symbols: 517, focus: ["BTCUSDT"], candidates: ["ETHUSDT"],
+    started: true, symbols: 517, gaps: [], focus: ["BTCUSDT"], candidates: ["ETHUSDT"],
     oiFallback: { symbols: [], requests5m: 0, cap5m: 500 },
     longShort: { symbols: 0, requests5m: 0, cap5m: 200 },
   },

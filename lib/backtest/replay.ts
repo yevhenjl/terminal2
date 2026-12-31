@@ -4,7 +4,7 @@ import { htfLevels, type HtfLevels } from "@/lib/levels/zones";
 import { pickSignals } from "@/lib/rating/rating-engine";
 import type { RatingSignal } from "@/lib/rating/score";
 import { BreakoutTracker, breakoutContext, breakoutInput, TF15_MS, type BreakoutContext, type BreakoutEvent } from "@/lib/screener/breakout";
-import { impulseCondition, ImpulseTracker, ImpulseWindow, type ImpulseEvent, type ImpulseMode } from "@/lib/screener/impulse";
+import { ImpulseTracker, ImpulseWindow, type ImpulseEvent, type ImpulseMode } from "@/lib/screener/impulse";
 import { minutePath } from "@/lib/screener/minute-path";
 import { inUniverse } from "@/lib/screener/universe";
 import type { StructureBreak } from "@/lib/reversal/tracker";
@@ -139,7 +139,7 @@ export function replay(history: SymbolHistory, opts: ReplayOptions, emit: (event
         window.push(ts / 1000, point.price);
         price = point.price;
         const metrics = scanned ? window.metrics(price) : null;
-        for (const event of impulses.step(symbol, metrics && impulseCondition(metrics, opts.impulseMode), null, ts)) {
+        for (const event of impulses.step(symbol, metrics && impulses.condition(symbol, metrics, opts.impulseMode), null, ts)) {
           emit({ kind: "impulse5m", ts, event });
         }
       }

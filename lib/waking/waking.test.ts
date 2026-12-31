@@ -17,7 +17,7 @@ const hourly = (usual: number, over: Record<number, number> = {}): HourlyTurnove
 /** A 24h turnover as of `asOf`. */
 const day = (quoteVolume24h: number, asOf: number): DayTurnover => ({ quoteVolume24h, asOf });
 const market = (symbol: string, quoteVolume24h: number, over: Partial<WakingMarket> = {}): WakingMarket => ({
-  symbol, high24h: 110, low24h: 100, change24hPct: 5, quoteVolume24h, asOf: NOW, live: true, ...over,
+  symbol, last: 105, high24h: 110, low24h: 100, change24hPct: 5, quoteVolume24h, asOf: NOW, live: true, ...over,
 });
 /** The same coins, all of them traded just now. */
 const renewed = (markets: WakingMarket[], ts: number) => markets.map((m) => ({ ...m, asOf: ts }));
@@ -66,6 +66,16 @@ describe("WakingCoins", () => {
     expect(waking.hourTurnover("AUSDT", NOW, day(5e6, NOW))?.value).toBeCloseTo(19_000);
     expect(waking.hourTurnover("AUSDT", NOW, day(5.1e6, NOW))?.value).toBeCloseTo(119_000);
     expect(waking.hourTurnover("AUSDT", NOW, day(4e6, NOW))?.value).toBe(0);
+  });
+
+  test("a row tells how far the price went since the coin came into the list, and counts anew when it comes again", () => {
+    const { step } = setup({ AUSDT: hourly(50_000) }, { AUSDT: 1e6 });
+    const at = (last: number | null, ts: number, times = 20) => step([market("AUSDT", grown(times), { last })], ts).event.rows[0]?.sincePct;
+    expect(at(100, NOW)).toBe(0);
+    expect(at(103, NOW + 5000)).toBeCloseTo(3);
+    expect(at(null, NOW + 10_000)).toBeNull();
+    expect(at(103, NOW + 15_000, 2)).toBeUndefined(); // it left the list
+    expect(at(110, NOW + 20_000)).toBe(0);
   });
 
   test("a burst of yesterday is no burst of today: its hour is asked for by the minute", async () => {
@@ -121,7 +131,7 @@ describe("WakingCoins", () => {
     expect(event.rows.map((r) => [r.symbol, Math.round(r.times)])).toEqual([["WILDUSDT", 40], ["TENUSDT", 10]]);
     expect(event).toMatchObject({ known: 5, total: 6 });
     expect(event.rows[0]).toEqual({
-      symbol: "WILDUSDT", times: expect.closeTo(40, 6), hourTurnover: expect.closeTo(2e6, 3), rangePct: expect.closeTo(10, 6), change24hPct: 5, oiChg15mPct: 1.5, pumps: null, strong: false, since: NOW,
+      symbol: "WILDUSDT", times: expect.closeTo(40, 6), hourTurnover: expect.closeTo(2e6, 3), rangePct: expect.closeTo(10, 6), change24hPct: 5, oiChg15mPct: 1.5, pumps: null, strong: false, since: NOW, sincePct: 0,
     });
   });
 

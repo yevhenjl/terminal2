@@ -8,7 +8,7 @@ const MIN = 60_000;
 const T0 = Date.UTC(2026, 11, 20, 12);
 
 const row = (rank: number, symbol: string): ScalpRatingRow => ({
-  rank, symbol, sr: 80 - rank, srRaw: 81 - rank, side: "long", dSource: "hourReturn", signal: null,
+  rank, symbol, sr: 80 - rank, srRaw: 81 - rank, side: "long", sideSince: null, sideFlips: 0, dSource: "hourReturn", signal: null,
   components: { eff: 0.5 }, points: { eff: 10 }, penalties: [{ code: "chop", points: 10 }],
   features: {
     er12: 0.5, costRatio: null, natr5: 0.5, rvolTod1h: 2, rvolSource: "tod", beta: 1.1, rs: 0.3, chop: 40, spreadBps: 1,

@@ -44,6 +44,8 @@ export interface DayTurnover {
 
 export interface WakingMarket extends DayTurnover {
   symbol: string;
+  /** The last price; null until it is known. */
+  last: number | null;
   /** Extremes of the rolling 24 h; 0 until known. */
   high24h: number;
   low24h: number;
@@ -112,7 +114,8 @@ export class WakingCoins {
   /** Coins whose last hour has to be loaded, after a start or a gap. */
   private readonly missing = new Set<string>();
 
-  private readonly since = new Map<string, number>();
+  /** When a coin came into the list, and its price then. */
+  private readonly since = new Map<string, { at: number; price: number | null }>();
   private readonly shown = new Map<string, { row: WakingRow; at: number }>();
   /** When the chat was last told of a coin; a coin already awake at the first look counts as told. */
   private readonly told = new Map<string, number>();
@@ -202,7 +205,7 @@ export class WakingCoins {
     const asked: { symbol: string; from: number; to: number }[] = [];
     let known = 0;
     for (const market of markets) {
-      const { symbol, high24h, low24h, change24hPct, live } = market;
+      const { symbol, last: price, high24h, low24h, change24hPct, live } = market;
       const usual = this.known.get(symbol)?.usual ?? null;
       const estimate = usual === null || !live || low24h <= 0 ? null : this.hourTurnover(symbol, ts, market);
       const rangePct = (high24h / low24h - 1) * 100;
@@ -221,9 +224,11 @@ export class WakingCoins {
       this.looked.add(symbol);
       if (hourTurnover < least || rangePct >= CFG.maxRangePct) continue;
       kept.add(symbol);
-      if (!this.since.has(symbol)) this.since.set(symbol, ts);
+      if (!this.since.has(symbol)) this.since.set(symbol, { at: ts, price });
+      const woke = this.since.get(symbol)!;
       const row: WakingRow = {
-        symbol, times: hourTurnover / usual, hourTurnover, rangePct, change24hPct, oiChg15mPct: null, pumps: null, strong: false, ...pumps(symbol), since: this.since.get(symbol)!,
+        symbol, times: hourTurnover / usual, hourTurnover, rangePct, change24hPct, oiChg15mPct: null, pumps: null, strong: false, ...pumps(symbol), since: woke.at,
+        sincePct: price !== null && woke.price ? (price / woke.price - 1) * 100 : null,
       };
       this.shown.set(symbol, { row, at: ts });
       rows.push(row);
