@@ -1,0 +1,10 @@
+// «10% за час»: first minute with |60m change| >=10% (again only after it fell under 8% for good, 60 min apart); move after it in its side, coin minus BTC
+import {readdirSync,readFileSync} from "node:fs";import {inflateRawSync} from "node:zlib";
+const D="/Users/yevhen/apps/terminal/data/paper/2026-12-31-arena/strizh/hist/k/",mon=process.argv[2];
+const uz=b=>{const d=new DataView(b.buffer,b.byteOffset);let p=b.length-22;while(d.getUint32(p,true)!==0x06054b50)p--;const c=d.getUint32(p+16,true),n=d.getUint32(c+20,true),o=d.getUint32(c+42,true),s=o+30+d.getUint16(o+26,true)+d.getUint16(o+28,true);return new TextDecoder().decode(inflateRawSync(b.subarray(s,s+n)))};
+const load=f=>uz(readFileSync(D+f)).split("\n").filter(l=>l&&l[0]!=="o").map(l=>{const x=l.split(",");return [+x[0],+x[1],+x[4],+x[7]]});
+const btc=new Map(load(`BTCUSDT-${mon}.zip`).map(x=>[x[0],x[1]]));const R={};const t0=Date.now();let used=0;
+for(const f of readdirSync(D).filter((f,i)=>f.endsWith(mon+".zip")&&!f.startsWith("BTCUSDT"))){if(Date.now()-t0>80000)break;used++;const k=load(f);let q=0,ok=true,last=-999;
+ for(let i=0;i<k.length-242;i++){q+=k[i][3];if(i>=1440)q-=k[i-1440][3];if(i<1440)continue;const c=(k[i][2]/k[i-60][2]-1)*100;if(Math.abs(c)<8)ok=true;if(Math.abs(c)<10||!ok||i-last<60||q<1e7)continue;ok=false;last=i;const d=c>0?1:-1,e=k[i+1];
+  for(const h of [15,60,240]){const z=k[i+1+h],a=btc.get(e[0]),b=btc.get(z[0]);if(!a||!b)continue;const r=((z[1]/e[1])-(b/a))*100*d;for(const g of ["все",d>0?"вверх":"вниз"])(R[`${g} ${h}м`]??=[]).push([Math.floor(e[0]/144e5),r])}}}
+for(const n of Object.keys(R).sort()){const a=R[n],m=a.reduce((x,y)=>x+y[1],0)/a.length,g={};for(const x of a)g[x[0]]=(g[x[0]]??0)+x[1]-m;const s=a.map(x=>x[1]).sort((x,y)=>x-y);console.log(mon,used,n,"n",a.length,"средн",m.toFixed(2),"±",(2*Math.sqrt(Object.values(g).reduce((x,y)=>x+y*y,0))/a.length).toFixed(2),"медиана",s[s.length>>1].toFixed(2),"дальше в",(100*a.filter(x=>x[1]>0).length/a.length).toFixed(0)+"%")}

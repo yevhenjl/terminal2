@@ -1,0 +1,32 @@
+import sqlite3,zipfile,os,collections,math,time,json
+D='data/paper/2026-12-31-arena/strizh/hist/kd/'
+db=sqlite3.connect('file:data/terminal.db?mode=ro',uri=True);P={}
+def px(s):
+    if s not in P:
+        m={}
+        for d in range(24,31):
+            f=f'{D}{s}-{d}.zip'
+            if os.path.exists(f):
+                z=zipfile.ZipFile(f)
+                for l in z.read(z.namelist()[0]).decode().split('\n'):
+                    if l and l[0]!='o': x=l.split(',',2); m[int(x[0])//60000]=float(x[1])
+        P[s]=m
+    return P[s]
+cap=[f.rsplit('-',1)[0] for f in os.listdir(D) if f.endswith('-28.zip')]
+for s in cap: px(s)
+C={}
+def mk(a,h):
+    if (a,h) not in C:
+        v=sorted(P[s][a+h]/P[s][a]-1 for s in cap if a in P[s] and a+h in P[s]); C[a,h]=v[len(v)//2] if v else None
+    return C[a,h]
+R=collections.defaultdict(list)
+for t,s,d,st in db.execute("select ts,symbol,side,state from signals where kind='breakout15m' and state in ('preparing','confirmed','breaking') order by ts"):
+    if s not in cap: continue
+    a=t//60000+1
+    for h in (15,60,240):
+        x,y=P[s].get(a),P[s].get(a+h);m=mk(a,h)
+        if x and y and m is not None: R[h,st,'24-27' if time.gmtime(t/1000).tm_mday<28 else '28-30'].append((t//3600000,(y/x-1-m)*100*(1 if d=='long' else -1)))
+for k in sorted(R):
+    v=R[k];m=sum(x for _,x in v)/len(v);g=collections.defaultdict(float)
+    for b,x in v:g[b]+=x-m
+    print(k,'n',len(v),'%+.3f ± %.3f'%(m,2*math.sqrt(sum(x*x for x in g.values()))/len(v)))
